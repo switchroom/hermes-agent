@@ -217,6 +217,13 @@ def _dispatch_hold() -> Optional[dict]:
     return _hold.read_hold()
 
 
+def dispatch_hold_banner() -> Optional[dict]:
+    """The engaged dispatch hold plus its plain-words ``message`` for the board banner, else ``None``."""
+    from hermes_cli import kanban_dispatch_hold as _hold
+    hold = _hold.read_hold()
+    return {**hold, "message": _hold.describe(hold)} if hold else None
+
+
 def _describe_capacity(at_capacity: tuple[str, int, int]) -> str:
     cap, running, limit = at_capacity
     return f"{running}/{limit} ({cap})"
