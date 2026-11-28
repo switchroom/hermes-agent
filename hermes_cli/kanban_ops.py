@@ -114,8 +114,12 @@ def _cmd_dispatch(args: argparse.Namespace) -> int:
             "skipped_locked": res.skipped_locked,
             "memory_pressure": res.memory_pressure,
             "at_capacity": kbd.describe_capacity([res]) or None,
+            "dispatch_hold": res.dispatch_hold,
         }, ascii=True)
         return 0
+    if res.dispatch_hold is not None:
+        from hermes_cli import kanban_dispatch_hold as _hold
+        print(_hold.describe(res.dispatch_hold))
     print(f"Reclaimed:    {res.reclaimed}")
     if res.reaped_terminal_workers:
         print(f"Reaped workers of finished tasks: {', '.join(res.reaped_terminal_workers)}")
@@ -227,9 +231,16 @@ def _cmd_daemon(args: argparse.Namespace) -> int:
             now = int(time.time())
             if now - health_state["last_warn_at"] >= 300:
                 capacity = kbd.describe_capacity([res])
+                hold = kbd.describe_hold([res])
                 held = kbd.describe_suppression([res])
                 held = f" Last tick held back: {held}." if held else ""
-                if capacity:
+                if hold:
+                    print(
+                        f"[{_fmt_ts(now)}] INFO dispatcher paused: ready queue non-empty for "
+                        f"{health_state['bad_ticks']} consecutive ticks. {hold}",
+                        file=sys.stderr, flush=True,
+                    )
+                elif capacity:
                     print(
                         f"[{_fmt_ts(now)}] INFO dispatcher at capacity: ready queue non-empty for "
                         f"{health_state['bad_ticks']} consecutive ticks, running {capacity}. Ready work "

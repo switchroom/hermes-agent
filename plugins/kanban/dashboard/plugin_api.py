@@ -346,9 +346,13 @@ def get_board(
         # lane immediately, matching the assignee picker at /assignees
         # which already uses this helper.
         assignees = [entry["name"] for entry in kanban_db.known_assignees(conn)]
+        # Home-wide pause of new dispatch (``hermes kanban hold``), shown as a board banner.
+        from hermes_cli import kanban_dispatch_hold
+        hold = kanban_dispatch_hold.read_hold()
         return {
             "columns": [{"name": name, "tasks": columns[name]} for name in columns], "tenants": tenants,
-            "assignees": assignees, "latest_event_id": int(latest_event_id), "now": int(time.time())}
+            "assignees": assignees, "latest_event_id": int(latest_event_id), "now": int(time.time()),
+            "dispatch_hold": ({**hold, "message": kanban_dispatch_hold.describe(hold)} if hold else None)}
 
 
 _read_board = coalesced_read(get_board)

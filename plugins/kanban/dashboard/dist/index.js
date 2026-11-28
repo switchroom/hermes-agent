@@ -1307,6 +1307,10 @@
           },
         }) : null,
         h(OrchestrationPanel, null),
+        boardData && boardData.dispatch_hold ? h("div", {
+          className: "hermes-kanban-dispatch-hold",
+          role: "status",
+        }, "\u23F8 " + (boardData.dispatch_hold.message || "New work is paused. Running cards continue.")) : null,
         h(AttentionStrip, {
           boardData,
           onOpen: setSelectedTaskId,

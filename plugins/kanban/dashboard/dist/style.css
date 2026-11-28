@@ -1109,6 +1109,15 @@
   cursor: help;
 }
 
+/* Dispatch hold (`hermes kanban hold`): new cards are not starting. */
+.hermes-kanban-dispatch-hold {
+  border: 1px solid rgba(255, 158, 59, 0.35);
+  background: rgba(255, 158, 59, 0.06);
+  border-radius: 0.5rem;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.8125rem;
+}
+
 /* Attention strip — collapsed state is a thin bar. */
 .hermes-kanban-attention {
   border: 1px solid rgba(255, 158, 59, 0.35);

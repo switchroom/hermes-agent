@@ -156,6 +156,10 @@ class DispatchResult:
     """``(cap, running, limit)`` when running workers already fill a spawn cap
     (``cap`` is ``"kanban.max_spawn"`` or ``"kanban.max_in_progress"``), so the
     tick spawned nothing by design. Healthy: a slot frees when a worker ends."""
+    dispatch_hold: Optional[dict] = None
+    """The engaged :mod:`hermes_cli.kanban_dispatch_hold` hold that stopped this
+    tick spawning (reclaim and promotion still ran), else ``None``. By design,
+    not a profile-health problem: new work starts once the hold is released."""
 
 
 def describe_suppression(results: Iterable[Optional[DispatchResult]]) -> str:
@@ -184,12 +188,33 @@ def describe_suppression(results: Iterable[Optional[DispatchResult]]) -> str:
             pressure = res.memory_pressure
         if res.at_capacity:
             capacity = _describe_capacity(res.at_capacity)
+        if res.dispatch_hold is not None:
+            counts["dispatch_hold"] = counts.get("dispatch_hold", 0) + 1
     parts = [f"{k}={v}" for k, v in sorted(counts.items())]
     if capacity:
         parts.append(f"at_capacity={capacity}")
     if pressure:
         parts.append(f"memory_pressure={pressure}")
     return ", ".join(parts)
+
+
+def describe_hold(results: Iterable[Optional[DispatchResult]]) -> str:
+    """The board line of the dispatch hold when EVERY board that ticked was held, else ``""``.
+
+    A held dispatcher spawns nothing on purpose; the health telemetry reports it
+    as a pause rather than as a stuck dispatcher.
+    """
+    ticked = [res for res in results if res is not None]
+    if not ticked or any(res.dispatch_hold is None for res in ticked):
+        return ""
+    from hermes_cli import kanban_dispatch_hold as _hold
+    return _hold.describe(ticked[0].dispatch_hold)
+
+
+def _dispatch_hold() -> Optional[dict]:
+    """The engaged dispatch hold, read fresh every tick (``hermes kanban hold``)."""
+    from hermes_cli import kanban_dispatch_hold as _hold
+    return _hold.read_hold()
 
 
 def _describe_capacity(at_capacity: tuple[str, int, int]) -> str:
@@ -2243,6 +2268,12 @@ def _tick_spawn_budget(
     every other board count against the same budget, else N boards multiply the
     cap by N — exactly the fan-out the memory-derived default exists to prevent.
     """
+    # Dispatch hold (``hermes kanban hold``): a pending restart of this agent waits for its
+    # running cards to finish, so nothing new starts. Reclaim/promotion already ran.
+    hold = _dispatch_hold()
+    if hold is not None:
+        result.dispatch_hold = hold
+        return False, None
     # Count already-running tasks so max_spawn enforces concurrency, not a
     # per-tick budget: "running" tasks stay running until the worker makes a terminal
     # board call (kanban_complete/kanban_block/kanban_request_review) or the TTL reclaims them.
