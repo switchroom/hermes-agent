@@ -170,7 +170,9 @@ async def test_claim_refresh_coexists_with_same_session_activity(tmp_path, monke
         assert [update['title'] for update in updates] == ['auto rename 0', 'auto rename 1']
         assert updates[-1]['revision'] == revision
     if interference == 'service_tier':
-        assert frames[1]['payload'] == {'service_tier': 'auto', 'fast': False}
+        # The policy mutation's idle session.info carries the same stamps as _publish_pending.
+        assert frames[1]['payload'] == {'service_tier': 'auto', 'fast': False,
+                                        'execution_generation': 1, 'revision': 0}
     snapshots = [frame for frame in frames[1:] if 'pending' in frame['payload']]
     assert snapshots == frames[-1:], 'the claim must publish its pending and running state after the intervening events'
     frame = snapshots[0]

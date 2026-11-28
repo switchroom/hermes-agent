@@ -11,7 +11,8 @@ from tui_gateway import event_replay
 from tui_gateway.transport import FanoutTransport
 
 
-_PENDING_INFO_FIELDS = frozenset({'pending', 'running', 'execution_generation'})
+# Idle policy snapshots also carry execution_generation (publish_local_session_info); only queue fields invalidate.
+_PENDING_INFO_FIELDS = frozenset({'pending', 'running'})
 
 
 class SessionEvents:
