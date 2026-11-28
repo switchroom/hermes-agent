@@ -182,3 +182,11 @@ SHA=$(git rev-parse HEAD)
 gh run list --commit "$SHA" --json databaseId,workflowName,status,conclusion,headSha
 gh run view <RUN_ID> --json headSha,status,conclusion,jobs
 ```
+
+Fail-closed verdict (same rule as SKILL.md "Core discipline"): green only when
+the list for that SHA is non-empty, every run has `headSha` equal to it, is
+`completed` with `conclusion: success`, and every required job succeeded. An
+empty list means CI has not started; `queued`, `in_progress`, `cancelled`,
+`timed_out`, `action_required` or a SHA mismatch are not green. A 403 on an
+Actions read is a blocker to report; never fall back to check-runs or commit
+statuses.

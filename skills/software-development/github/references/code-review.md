@@ -337,6 +337,9 @@ gh pr diff 123 --name-only
 # CI: Actions runs/jobs on the exact head only (never gh pr checks or check-runs)
 SHA=$(gh pr view 123 --json headRefOid --jq .headRefOid)
 gh run list --commit "$SHA" --json databaseId,workflowName,status,conclusion,headSha
+gh run view <RUN_ID> --json headSha,status,conclusion,jobs
+# Fail-closed (see SKILL.md "Core discipline"): empty list, any run or job not
+# completed/success, a headSha mismatch, or a 403 means NOT green. No fallback.
 ```
 
 **With curl:**
