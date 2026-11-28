@@ -392,6 +392,15 @@ _SPECS = [
         _arg("--interval", type=float, default=0.5, help="Poll interval in seconds (default: 0.5)"),
     ], help="Live-stream task_events to the terminal (Ctrl+C to exit)"),
     _cmd("stats", [_json_flag()], help="Per-status + per-assignee counts + oldest-ready age"),
+    _cmd("hold", [
+        _arg("--reason", help="Why new work is paused (shown on the board)"),
+        _arg("--holder", help="Who holds it; --release with --holder removes only that holder's hold"),
+        _arg("--ttl", type=float, metavar="SECONDS",
+             help="Lapse the hold after this many seconds even if nobody releases it"),
+        _arg("--release", action="store_true", help="Release the hold: new work starts on the next tick"),
+        _arg("--status", action="store_true", help="Show the hold without changing it"),
+        _json_flag(),
+    ], help="Pause starting new cards on every board of this Hermes home (running cards continue)"),
     _cmd("notify-subscribe", [
         _TASK_ID,
         *_NOTIFY_TARGET,

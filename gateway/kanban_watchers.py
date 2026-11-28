@@ -316,8 +316,13 @@ class GatewayKanbanWatchersMixin:
                 now = int(time.time())
                 if bad_ticks >= _HEALTH_WINDOW and now - last_warn_at >= 300:
                     tick_results = [res for _slug, res in (results or [])]
+                    hold = _kbd.describe_hold(tick_results)
                     capacity = _kbd.describe_capacity(tick_results)
-                    if capacity:
+                    if hold:
+                        # Paused on purpose (`hermes kanban hold`): ready work waits for the release.
+                        logger.info("kanban dispatcher paused: ready queue non-empty for %d consecutive "
+                                    "ticks. %s", bad_ticks, hold)
+                    elif capacity:
                         # Running workers fill the cap: ready work waits for a slot, not for a fix.
                         logger.info(
                             "kanban dispatcher at capacity: ready queue non-empty for %d "

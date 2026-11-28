@@ -341,6 +341,22 @@ gateway docs). Without a running gateway, `ready` tasks stay where they are
 until one comes up — `hermes kanban create` warns about this at creation
 time.
 
+#### Pausing new work (dispatch hold)
+
+`hermes kanban hold --reason "..." [--holder NAME] [--ttl SECONDS]` stops the
+dispatcher starting new cards on every board of this Hermes home. Cards that
+are already running carry on, and each tick still reclaims crashed or stale
+workers, so the board can drain. Chat, cron and everything else keep working;
+use `hermes pause` for a full emergency stop instead.
+
+The hold shows at the top of `hermes kanban list` and `stats`, in
+`stats --json` / `dispatch --json` as `dispatch_hold`, and as a banner on the
+dashboard board. `hermes kanban hold --release` (optionally `--holder NAME`,
+which refuses to remove another holder's hold) lets new work start on the next
+tick; `--status` shows it without changing it. `--ttl` bounds a hold whose
+owner goes away. The hold lives in `<kanban home>/kanban/DISPATCH_HOLD`; a file
+there that cannot be read still holds, so a person can see and release it.
+
 #### Workers and systemd cgroups
 
 Workers are fire-and-forget processes that outlive the dispatcher tick, so
@@ -1030,6 +1046,8 @@ hermes kanban dispatch [--dry-run] [--max N]           # one-shot pass
 hermes kanban daemon --force                           # DEPRECATED — standalone dispatcher (use `hermes gateway start` instead)
         [--failure-limit N] [--pidfile PATH] [-v]
 hermes kanban stats [--json]                           # per-status + per-assignee counts
+hermes kanban hold [--reason "..."] [--holder H]       # pause starting new cards on every board of
+        [--ttl SECS] [--status | --release] [--json]   #   this home; running cards continue
 hermes kanban log <id> [--tail BYTES]                  # worker log from ~/.hermes/kanban/logs/
 hermes kanban notify-subscribe <id>                    # gateway bridge hook (used by /kanban in the gateway)
         --platform <name> --chat-id <id> [--thread-id <id>] [--user-id <id>]
