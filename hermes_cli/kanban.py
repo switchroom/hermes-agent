@@ -439,6 +439,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
         other_count = len(all_boards) - 1
         print(f"Board: {kb.get_current_board()} ({other_count} other board{'s' if other_count != 1 else ''} — "
               f"`hermes kanban boards list`)\n")
+    _print_dispatch_hold()
     if not tasks:
         print("(no matching tasks)")
         return 0
@@ -1157,11 +1158,54 @@ def _cmd_archive(args: argparse.Namespace) -> int:
                            lambda tid: f"Archived {tid}", lambda tid: f"cannot archive {tid}")
 
 
+def _print_dispatch_hold() -> None:
+    """The board's pause line (``hermes kanban hold``), printed above list/stats output."""
+    from hermes_cli import kanban_dispatch_hold as hold_mod
+
+    line = hold_mod.describe(hold_mod.read_hold())
+    if line:
+        print(f"⏸ {line}\n")
+
+
+def _cmd_hold(args: argparse.Namespace) -> int:
+    """``hermes kanban hold``: pause, show or release new Kanban dispatch for this Hermes home."""
+    from hermes_cli import kanban_dispatch_hold as hold_mod
+
+    if args.release:
+        try:
+            removed = hold_mod.release(holder=args.holder)
+        except hold_mod.HolderMismatch as exc:
+            return _err(f"not released: {exc}", 1)
+        if _json_out(args, {"released": removed, "hold": hold_mod.read_hold()}):
+            return 0
+        print("Dispatch hold released; new work starts on the next tick." if removed
+              else "No dispatch hold was engaged.")
+        return 0
+    if args.status:
+        state = hold_mod.read_hold()
+        if _json_out(args, {"hold": state}):
+            return 0
+        print(hold_mod.describe(state) or "Dispatch is not held.")
+        return 0
+    try:
+        state = hold_mod.engage(args.reason, holder=args.holder, ttl_seconds=args.ttl)
+    except (OSError, ValueError) as exc:
+        return _err(f"could not engage the dispatch hold: {exc}", 1)
+    if _json_out(args, {"hold": state}):
+        return 0
+    print(hold_mod.describe(state))
+    return 0
+
+
 def _cmd_stats(args: argparse.Namespace) -> int:
     with kbc.connect_closing() as conn:
         stats = kb.board_stats(conn)
+    if getattr(args, "json", False):
+        from hermes_cli import kanban_dispatch_hold as hold_mod
+        stats = {**stats, "dispatch_hold": hold_mod.read_hold()}
     if _json_out(args, stats):
         return 0
+    _print_dispatch_hold()
     print("By status:")
     for k in kanban_workflow.DEFAULT_WORKFLOW.keys():
         print(f"  {k:8s}  {stats['by_status'].get(k, 0)}")
@@ -1375,7 +1419,7 @@ _HANDLERS = {
     "request-review": _cmd_request_review, "request-changes": _cmd_request_changes,
     "reopen-review": _cmd_reopen_review, "promote": _cmd_promote,
     "archive": _cmd_archive, "tail": _cmd_tail, "dispatch": _cmd_dispatch,
-    "daemon": _cmd_daemon, "watch": _cmd_watch, "stats": _cmd_stats,
+    "daemon": _cmd_daemon, "watch": _cmd_watch, "stats": _cmd_stats, "hold": _cmd_hold,
     "log": _cmd_log, "runs": _cmd_runs, "heartbeat": _cmd_heartbeat,
     "assignees": _cmd_assignees, "notify-subscribe": _cmd_notify_subscribe,
     "notify-list": _cmd_notify_list, "notify-unsubscribe": _cmd_notify_unsubscribe,
