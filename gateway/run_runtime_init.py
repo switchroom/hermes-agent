@@ -185,9 +185,6 @@ class GatewayRuntimeInitMixin:
         self._configured_runtime_profile_name = configured_runtime_profile or None
         self._profile_service_stop = asyncio.Event()
         self._profile_service_tasks = []
-        # Teams meeting pipeline runtime (bound later when msgraph_webhook adapter exists).
-        self._teams_pipeline_runtime = None
-        self._teams_pipeline_runtime_error: Optional[str] = None
         # Failed-to-connect platforms for background reconnection: Platform -> {config, attempts, next_retry}
         self._failed_platforms: Dict[Platform, Dict[str, Any]] = {}
         # Strong refs to detached fatal-error handler tasks so the loop can't GC them mid-run.
