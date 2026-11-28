@@ -112,6 +112,82 @@ RESTART_INTERRUPT_NOTICE = ('Gateway restarting: this turn was interrupted and w
                             'Send your message again once Hermes reconnects.')
 SHUTDOWN_INTERRUPT_NOTICE = ('Gateway shutting down: this turn was interrupted and will not be run again. '
                              'Send your message again once Hermes is back.')
+# A chat turn the drain cut off is marked ``resume_pending`` before it is interrupted
+# (``_stop_interrupt_remaining_work``) and the next start finishes it in the same chat
+# (``_schedule_resume_pending_sessions``), so telling that chat to resend would be wrong (HF-867).
+RESTART_RESUME_NOTICE = ('Gateway restarting: this reply was cut off and will continue here '
+                         'once Hermes is back.')
+SHUTDOWN_RESUME_NOTICE = ('Gateway shutting down: this reply was cut off and will continue here '
+                          'when Hermes starts again.')
+
+# Session ids this process marked ``resume_pending`` during its stop drain. Process-local on
+# purpose: the marks are written moments before the interrupt whose settlement reads this, in the
+# same process; the next start reads the durable marker instead.
+_PARKED_FOR_RESUME: set[str] = set()
+
+
+def park_for_resume(session_id) -> None:
+    """Record that the stop drain marked *session_id* ``resume_pending`` (HF-867)."""
+    if isinstance(session_id, str) and session_id:
+        _PARKED_FOR_RESUME.add(session_id)
+
+
+def unpark_for_resume(session_id) -> None:
+    """Forget a park: the turn was stopped by someone other than the gateway (HF-867)."""
+    if isinstance(session_id, str):
+        _PARKED_FOR_RESUME.discard(session_id)
+
+
+def parked_for_resume(session_id) -> bool:
+    """True when this process's stop drain parked *session_id* for resume at the next start."""
+    return isinstance(session_id, str) and session_id in _PARKED_FOR_RESUME
+
+
+def _session_id_for(runner, session_key):
+    """Session id of *session_key* in the runner's store, or None (a half-built runner still stops)."""
+    entries = getattr(getattr(runner, 'session_store', None), '_entries', None)
+    return getattr(entries.get(session_key), 'session_id', None) if isinstance(entries, dict) else None
+
+
+async def park_running_turn(runner, session_key, agent, reason) -> bool:
+    """Stop drain: mark a still-running turn ``resume_pending`` so the next start finishes it (HF-867).
+
+    A turn whose non-gateway stop (``/stop``, ``/new``, a timeout) is still unwinding is not parked and
+    loses any earlier mark, so the user's Stop still abandons it. Returns True when the turn was marked."""
+    session_id = _session_id_for(runner, session_key)
+    if stopped_before_shutdown(agent):
+        unpark_for_resume(session_id)
+        await runner.async_session_store.clear_resume_pending(session_key)
+        return False
+    if await runner.async_session_store.mark_resume_pending(session_key, reason) is not False:
+        park_for_resume(session_id)  # the interrupt notice then says the reply will continue
+    return True
+
+
+async def unpark_ended_turn(runner, session_key) -> None:
+    """Drop the pre-drain mark of a turn that ended in this process during the drain (HF-867)."""
+    unpark_for_resume(_session_id_for(runner, session_key))
+    try:
+        await runner.async_session_store.clear_resume_pending(session_key)
+    except Exception as exc:  # health: allow BLE001 -- best-effort stop cleanup, logged like the code it replaced
+        logger.debug('clear_resume_pending after drain failed for %s: %s', session_key, exc)
+
+
+def stopped_before_shutdown(agent) -> bool:
+    """True when *agent* already has a non-gateway stop pending (``/stop``, ``/new``, a timeout).
+
+    Such a turn is unwinding because someone ended it, not because the gateway is going down, so
+    it must not be resumed at the next start (HF-867). Read from the instance dict so a dynamic
+    proxy (MagicMock, RPC facade) never reads as stopped."""
+    from gateway.session_state import _INTERRUPT_REASON_GATEWAY_RESTART, _INTERRUPT_REASON_GATEWAY_SHUTDOWN
+    try:
+        state = vars(agent)
+    except TypeError:
+        return False
+    if state.get('_interrupt_requested') is not True:
+        return False
+    return state.get('_interrupt_message') not in (_INTERRUPT_REASON_GATEWAY_RESTART,
+                                                   _INTERRUPT_REASON_GATEWAY_SHUTDOWN)
 
 
 def owner_stop_notice(captured, outcome, row=None):
@@ -119,7 +195,9 @@ def owner_stop_notice(captured, outcome, row=None):
     ``agent.restart_drain_timeout: 0`` a restart interrupts in-flight turns at once; the admission
     settles ``interrupted`` and is never replayed, so the viewer is told the restart did it.
     An unattended ``row`` (cron, automation, webhook) has nobody to resend it, so it gets the
-    neutral automation copy instead of resend advice (#134889 GW-20, GW-10's rule)."""
+    neutral automation copy instead of resend advice (#134889 GW-20, GW-10's rule).
+    A chat the drain parked for resume (``park_for_resume``) is told the reply will continue instead,
+    because the next start resumes it (HF-867)."""
     # The cause is the one the turn recorded when it was interrupted (stop() interrupts with these
     # reasons), never the runner's flags at publication: a user Stop whose settlement was delayed
     # until after shutdown began is still the user's Stop.
@@ -127,6 +205,11 @@ def owner_stop_notice(captured, outcome, row=None):
     cause = ((captured or {}).get('result') or {}).get('interrupt_message') if outcome == 'interrupted' else None
     notice = {_INTERRUPT_REASON_GATEWAY_RESTART: RESTART_INTERRUPT_NOTICE,
               _INTERRUPT_REASON_GATEWAY_SHUTDOWN: SHUTDOWN_INTERRUPT_NOTICE}.get(cause)
+    if notice is not None and row is not None and parked_for_resume(row.get('target_session_id')):
+        # The drain marked this chat ``resume_pending`` before interrupting it: the next start finishes
+        # the turn in the same chat, so "will not be run again / send it again" would be false (HF-867).
+        return {_INTERRUPT_REASON_GATEWAY_RESTART: RESTART_RESUME_NOTICE,
+                _INTERRUPT_REASON_GATEWAY_SHUTDOWN: SHUTDOWN_RESUME_NOTICE}.get(cause or '', notice)
     if notice is not None and row is not None:
         from gateway.session_unattended_unknown import is_unattended
         if is_unattended(row):

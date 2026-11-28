@@ -1030,37 +1030,33 @@ def build_resume_recovery_note(
     reason: Optional[str], message: str = "", *, interactive: bool = True) -> str:
     """Build the resume-pending recovery system note for an interrupted turn (empty ``message`` = auto-resume).
 
-    Interactive platforms report the restore and ask what next; non-interactive ones finish the work.
-
-    On non-interactive event platforms (webhook, API server — adapters with ``interactive_resume = False``)
-    nobody can answer; the resumed turn must instead complete the interrupted work, or the task is silently
-    abandoned behind a "restored" acknowledgement that goes nowhere (#57056).
+    The auto-resume turn finishes the work on every platform: ``resume_pending`` marks only turns the
+    restart cut off, never a user-stopped one, and asking "what next?" would write the reply off because
+    nobody resends it (HF-867). Interactive chats get one "picking up" line; non-interactive ones (webhook,
+    API server — ``interactive_resume = False``) get none (#57056). A real new ``message`` wins.
     """
     reason_phrase = (
         "a gateway restart" if reason == "restart_timeout"
         else "a gateway shutdown" if reason == "shutdown_timeout" else "a gateway interruption")
+    tail_guidance = ("Do NOT re-run tool calls whose results already "
+                     "appear in the history — resume from the first step that has no recorded result.")
     if message:
         resume_guidance = (
             "Address the user's NEW message below FIRST and focus on what the user is asking now.")
         tail_guidance = (
-            "Do NOT re-execute old tool calls — skip any unfinished work from the conversation history."
-        )
+            "Do NOT re-execute old tool calls — skip any unfinished work from the conversation history.")
     elif interactive:
         resume_guidance = (
-            "Report to the user that the session was restored "
-            "successfully and ask what they would like to do next.")
-        tail_guidance = (
-            "Do NOT re-execute old tool calls — skip any unfinished work from the conversation history."
-        )
+            f"The last request in this chat was cut off by {reason_phrase} and still needs its answer. "
+            "Tell the user in one short sentence that you are picking up where you were cut off, "
+            "then review the conversation history and CONTINUE the interrupted task to completion "
+            "in this chat. Do not stop to ask the user what to do next.")
     else:
         resume_guidance = (
             "No user is present on this non-interactive platform, "
             "so do NOT emit a 'session restored' acknowledgement "
             "or ask questions. Review the conversation history and "
             "CONTINUE the interrupted task to completion.")
-        tail_guidance = (
-            "Do NOT re-run tool calls whose results already "
-            "appear in the history — resume from the first step that has no recorded result.")
     return (
         f"[System note: The previous turn was interrupted by "
         f"{reason_phrase}; the gateway is now back online. "
