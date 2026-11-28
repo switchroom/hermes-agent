@@ -80,8 +80,10 @@ Note: The Issues API also returns PRs. Filter with `"pull_request" not in item` 
 | Re-run | POST | `/repos/{owner}/{repo}/actions/runs/{run_id}/rerun` |
 | Re-run failed | POST | `/repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs` |
 | Trigger dispatch | POST | `/repos/{owner}/{repo}/actions/workflows/{id}/dispatches` |
-| Commit status | GET | `/repos/{owner}/{repo}/commits/{sha}/status` |
-| Check runs | GET | `/repos/{owner}/{repo}/commits/{sha}/check-runs` |
+| Runs for a commit | GET | `/repos/{owner}/{repo}/actions/runs?head_sha={sha}` |
+| Jobs for a run | GET | `/repos/{owner}/{repo}/actions/runs/{run_id}/jobs` |
+
+CI evidence is Actions runs/jobs only. Never use `/commits/{sha}/check-runs`, `/check-suites` or the combined `/commits/{sha}/status`: fine-grained PATs cannot read Checks, and Actions does not post commit statuses.
 
 ## Releases
 

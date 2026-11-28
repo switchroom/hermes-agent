@@ -334,7 +334,9 @@ Get the PR metadata, description, and list of changed files to understand scope 
 ```bash
 gh pr view 123
 gh pr diff 123 --name-only
-gh pr checks 123
+# CI: Actions runs/jobs on the exact head only (never gh pr checks or check-runs)
+SHA=$(gh pr view 123 --json headRefOid --jq .headRefOid)
+gh run list --commit "$SHA" --json databaseId,workflowName,status,conclusion,headSha
 ```
 
 **With curl:**

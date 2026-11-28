@@ -42,7 +42,9 @@ Supporting assets: `scripts/gh-env.sh` + `scripts/git-credential-token.py`
   `references/auth.md` before anything else.
 - Prefer `gh` over raw REST; drop to `gh api` only for endpoints the
   porcelain lacks (the cheatsheet lists them).
-- Never report CI green without checking `gh pr checks` yourself; never
+- Never report CI green without reading exact-head Actions runs/jobs
+  yourself (`gh run list --commit <sha>`, `gh run view <id> --json jobs`;
+  never `gh pr checks`, `gh run watch` or check-runs); never
   claim merged without verifying `state,mergedAt`.
 - Read full context before writing: `gh issue view --comments` /
   `gh pr view --comments` — decisions live in threads, not titles.
