@@ -162,23 +162,28 @@ for id in $(gh api "repos/$OWNER/$REPO/actions/runs?head_sha=$SHA&per_page=100" 
 done
 ```
 
-### Poll Until Complete (git + curl)
+### Poll Until Complete
 
 ```bash
-# Simple polling loop — check every 30 seconds, up to 10 minutes
-SHA=$(git rev-parse HEAD)
-for i in $(seq 1 20); do
-  STATUS=$(curl -s \
-    -H "Authorization: token $GITHUB_TOKEN" \
-    https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/status \
-    | python -c "import sys,json; print(json.load(sys.stdin)['state'])")
-  echo "Check $i: $STATUS"
-  if [ "$STATUS" = "success" ] || [ "$STATUS" = "failure" ] || [ "$STATUS" = "error" ]; then
-    break
-  fi
-  sleep 30
+# One bounded foreground call (~9 minutes); reissue while runs are still going.
+# Never `gh run watch`: it reads check-run annotations and 403s.
+SHA=$(gh pr view $PR --json headRefOid -q .headRefOid)
+for i in $(seq 1 9); do
+  read -r total pending < <(gh run list --commit "$SHA" --limit 100 --json status \
+    -q '"\(length) \([.[]|select(.status!="completed")]|length)"')
+  echo "Check $i: $total runs, $pending not completed"
+  [ "$total" -gt 0 ] && [ "$pending" = 0 ] && break
+  sleep 60
 done
+gh run list --commit "$SHA" --limit 100 \
+  --json databaseId,workflowName,event,status,conclusion,headSha
+gh run view <RUN_ID> --json headSha,status,conclusion,jobs \
+  --jq '{headSha,conclusion,jobs:[.jobs[]|{name,status,conclusion}]}'
 ```
+
+Fail closed: zero runs means CI has not started yet, not green. Any run still
+queued or in progress, a `headSha` other than `$SHA`, or a required job that is
+missing or not `success` is not green.
 
 ## 5. Auto-Fixing CI Failures
 
