@@ -49,6 +49,9 @@ jobs:
           OPENROUTER_API_KEY: ""
           OPENAI_API_KEY: ""
           NOUS_API_KEY: ""
+          # The fork's ubuntu-latest runner takes ~370s for the plugin-identity property test
+          # (16 plugins x 120 cases), past the 300s default; same cap as the main suite (tests.yml).
+          HERMES_TEST_FILE_TIMEOUT: 600
         run: |
           set -euo pipefail
           mapfile -t FILES < <(python3 scripts/ci/catalog_test_files.py)
