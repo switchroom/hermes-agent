@@ -95,25 +95,73 @@ def test_parks_ignore_non_string_ids():
 
 
 class _Agent:
-    """Instance-dict interrupt state, as ``AIAgent`` keeps it."""
+    """Instance-dict interrupt state with the fields ``AIAgent`` keeps (``InterruptControlMixin``)."""
 
-    def __init__(self, requested=False, message=None):
+    def __init__(self, requested=False, message=None, reason=None):
         self._interrupt_requested = requested
         self._interrupt_message = message
+        self._tool_interrupt_reason = reason
 
     def interrupt(self, message=None):
         self._interrupt_requested = True
         self._interrupt_message = message
 
 
-def test_stopped_before_shutdown_reads_only_non_gateway_stops():
+def _user_stopped():
+    """A turn the user stopped, through the real ``interrupt()`` (as /stop does)."""
+    agent = _RealInterruptAgent()
+    agent.interrupt(None)
+    assert agent._tool_interrupt_reason == 'user interrupt'
+    return agent
+
+
+class _RealInterruptAgent:
+    """Bare carrier for the real ``InterruptControlMixin`` methods, so the interrupt and redirect
+    state under test is the state production code writes, not a hand-made copy."""
+
+    def __init__(self, *, model_request_active=False):
+        import threading
+
+        from agent.interrupt_control import InterruptControlMixin
+
+        self._interrupt_requested = False
+        self._interrupt_message = None
+        self._tool_interrupt_reason = None
+        self._pending_redirect = None
+        self._pending_redirect_lock = threading.Lock()
+        self._executing_tools = False
+        self._execution_thread_id = None
+        self._active_children = []
+        self._active_children_lock = threading.Lock()
+        self.quiet_mode = True
+        self._model_request_active = threading.Event()
+        if model_request_active:
+            self._model_request_active.set()
+        self.interrupt = InterruptControlMixin.interrupt.__get__(self)
+        self.redirect = InterruptControlMixin.redirect.__get__(self)
+        self.hard_interrupt = InterruptControlMixin.hard_interrupt.__get__(self)
+
+
+def _redirect_pending():
+    """A turn with a mid-request correction pending, produced by the real ``redirect()``."""
+    agent = _RealInterruptAgent(model_request_active=True)
+    assert agent.redirect('actually, use the other file') is True
+    assert (agent._interrupt_requested, agent._interrupt_message, agent._tool_interrupt_reason) == (
+        True, None, None)
+    return agent
+
+
+def test_stopped_before_shutdown_reads_only_user_stops():
     from unittest.mock import MagicMock
 
     assert stopped_before_shutdown(_Agent()) is False
-    assert stopped_before_shutdown(_Agent(True, None)) is True  # SessionAuthority Stop: no message
-    assert stopped_before_shutdown(_Agent(True, 'Stop requested')) is True
-    assert stopped_before_shutdown(_Agent(True, 'Gateway restarting')) is False
-    assert stopped_before_shutdown(_Agent(True, 'Gateway shutting down')) is False
+    assert stopped_before_shutdown(_user_stopped()) is True  # /stop
+    assert stopped_before_shutdown(_Agent(True, None, 'explicit stop requested')) is True  # hard Stop
+    assert stopped_before_shutdown(_Agent(True, 'next task', 'user sent a new message')) is True
+    # A pending redirect/steer is a correction, not a Stop: the restart cuts it off and must park it.
+    assert stopped_before_shutdown(_redirect_pending()) is False
+    assert stopped_before_shutdown(_Agent(True, 'Gateway restarting', 'gateway shutdown')) is False
+    assert stopped_before_shutdown(_Agent(True, 'Gateway shutting down', 'gateway shutdown')) is False
     assert stopped_before_shutdown(MagicMock()) is False
 
 
@@ -133,7 +181,7 @@ async def test_drain_parks_running_chat_turn_and_skips_user_stopped_one(tmp_path
     park_for_resume(stopped.session_id)
     runner._running_agents = {
         running.session_key: _Agent(),
-        stopped.session_key: _Agent(True, None),  # the user's Stop is still unwinding
+        stopped.session_key: _user_stopped(),  # the user's Stop is still unwinding
     }
 
     with patch('gateway.status.remove_pid_file'), patch('gateway.status.publish_runtime_status'):
@@ -145,6 +193,29 @@ async def test_drain_parks_running_chat_turn_and_skips_user_stopped_one(tmp_path
     assert parked_for_resume(running.session_id)
     assert store._entries[stopped.session_key].resume_pending is False
     assert not parked_for_resume(stopped.session_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('restart', [True, False])
+async def test_drain_still_parks_a_turn_with_a_redirect_pending(tmp_path, restart):
+    """A restart that lands while the user is steering (redirect pending) must not write the reply
+    off: the correction is not a Stop, so the turn and its earlier resume mark are kept (HF-867)."""
+    runner, adapter = make_restart_runner()
+    adapter.disconnect = AsyncMock()
+    runner._restart_drain_timeout = 0.05
+    runner._restart_requested = restart
+    store = SessionStore(sessions_dir=tmp_path, config=GatewayConfig())
+    steering = store.get_or_create_session(make_restart_source(chat_id='555'))
+    runner.session_store = store
+    assert store.mark_resume_pending(steering.session_key, 'restart_timeout') is True
+    park_for_resume(steering.session_id)
+    runner._running_agents = {steering.session_key: _redirect_pending()}
+
+    with patch('gateway.status.remove_pid_file'), patch('gateway.status.publish_runtime_status'):
+        await runner.stop(restart=restart)
+
+    assert store._entries[steering.session_key].resume_pending is True
+    assert parked_for_resume(steering.session_id)
 
 
 @pytest.mark.asyncio

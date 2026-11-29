@@ -174,20 +174,21 @@ async def unpark_ended_turn(runner, session_key) -> None:
 
 
 def stopped_before_shutdown(agent) -> bool:
-    """True when *agent* already has a non-gateway stop pending (``/stop``, ``/new``, a timeout).
+    """True when a human already stopped *agent*'s turn (``/stop``, ``/new``, an interrupting message).
 
-    Such a turn is unwinding because someone ended it, not because the gateway is going down, so
-    it must not be resumed at the next start (HF-867). Read from the instance dict so a dynamic
-    proxy (MagicMock, RPC facade) never reads as stopped."""
-    from gateway.session_state import _INTERRUPT_REASON_GATEWAY_RESTART, _INTERRUPT_REASON_GATEWAY_SHUTDOWN
+    Such a turn is unwinding because the user ended it, not because the gateway is going down, so it
+    must not be resumed at the next start (HF-867). A Stop is recognised the way ``interrupt_issuer``
+    does: ``interrupt()`` records a ``_tool_interrupt_reason`` in ``USER_INTERRUPT_REASONS``. A pending
+    redirect/steer (``_interrupt_requested`` with no reason) is a mid-turn correction, not a Stop, and
+    a system or gateway reason is not the user's either, so those turns are still parked. Read from the
+    instance dict so a dynamic proxy (MagicMock, RPC facade) never reads as stopped."""
+    from agent.interrupt_control import USER_INTERRUPT_REASONS
     try:
         state = vars(agent)
     except TypeError:
         return False
-    if state.get('_interrupt_requested') is not True:
-        return False
-    return state.get('_interrupt_message') not in (_INTERRUPT_REASON_GATEWAY_RESTART,
-                                                   _INTERRUPT_REASON_GATEWAY_SHUTDOWN)
+    return (state.get('_interrupt_requested') is True
+            and state.get('_tool_interrupt_reason') in USER_INTERRUPT_REASONS)
 
 
 def owner_stop_notice(captured, outcome, row=None):
