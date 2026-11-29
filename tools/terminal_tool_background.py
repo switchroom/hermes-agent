@@ -28,20 +28,23 @@ _SILENT_BACKGROUND_HINT = (
 # Homebrewed CI pollers built on `gh pr view --json statusCheckRollup` or
 # `gh pr checks | jq` fail silently in known ways (block-buffered stdout never
 # reaches capture, jq null-key edge cases exit the loop, conclusion-vs-status
-# confusion declares all-green early, TTY-only banners never appear piped).
-# Detector is deliberately narrow: the canonical column-2 awk poller is fine.
+# confusion declares all-green early, TTY-only banners never appear piped), and
+# both read the Checks API, which a fine-grained token cannot be granted.
+# Detector is deliberately narrow (statusCheckRollup, or gh pr view/checks + jq).
 _HOMEBREW_CI_POLLER_HINT = (
     'This looks like a homebrewed CI poller built from `gh pr view --json statusCheckRollup` '
     'and/or `gh pr checks | jq`. That shape has burned us repeatedly in hermes-agent dev work '
     '(PRs #31329, #31448, #31695, #31709, #31745, #32264, #33131) — stdout buffering kills '
     'output capture, jq null-key edge cases silently exit the loop, conclusion-vs-status field '
     'confusion exits early with bogus all-green verdicts, TTY-only summary banners never '
-    'appear when piped. Use the canonical snippets in the green-ci-policy skill instead: the '
-    'exit-code-driven `gh pr checks $PR >/dev/null` (rc 0 = green, 8 = pending, else fail) for '
-    'exit-on-first-fail behavior, or the column-2 awk-on-tabs poller (`awk -F"\\t" '
-    '"$2==\\"pending\\""`) for sharded matrices. Load '
-    "skill_view(name='github/hermes-agent-dev', file_path='references/green-ci-policy.md') for "
-    'the verbatim snippets. If you must roll a custom loop with rich structured output, write '
+    'appear when piped — and both read the Checks API, which a fine-grained personal access '
+    'token cannot be granted (HTTP 403 even when CI is green; `gh run watch` and plain '
+    '`gh run view` read check-run annotations too). Poll the exact head commit\'s GitHub '
+    'Actions runs instead: `while [ "$(gh run list --commit $SHA --json status -q '
+    '\'[.[]|select(.status!="completed")]|length\')" != 0 ]; do sleep 60; done; gh run list '
+    '--commit $SHA --json workflowName,status,conclusion` (an empty list means CI has not '
+    'started yet), then read failing jobs with `gh run view <id> --json jobs` or '
+    '`--log-failed`. If you must roll a custom loop with rich structured output, write '
     "each tick to a known file (`tee -a $TMPDIR/ci.log`) and rely on `process_manage(action='log')` to "
     'read THAT file — do not rely on background-process stdout capture for line-buffered shell '
     'loops.'

@@ -61,6 +61,10 @@ class _GateAuthError(RuntimeError):
     an infrastructure blip to retry."""
 
 
+# GitHub Actions' GitHub App id: the app a workflow job's check run belongs to.
+_ACTIONS_APP_ID = 15368
+
+
 # Every key gh can read a login from, github.com and GitHub Enterprise alike. All of them are
 # dropped from the launcher's env for a routed child; only _GH_GITHUB_LOGIN_KEYS come back.
 _GH_LOGIN_KEYS = (
@@ -175,36 +179,15 @@ def collect_acceptance(contract: str, published_pr: str | None,
         if not required:
             receipt["detail"] = "No repository-required checks are configured; explicitly use a local-only contract for non-CI tasks."
             return receipt
-        pages = _api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=latest",
-                     paginate=True, profile_home=profile_home)
-        runs = [run for page in pages for run in page["check_runs"]]
-        if len({r["id"] for r in runs}) != pages[0]["total_count"]:
-            raise ValueError("Incomplete check-run pagination")
+        # Check evidence comes from the Actions API, never check-runs/check-suites: a
+        # fine-grained token cannot be granted Checks, so those reads 403 even with green CI.
+        jobs = _actions_jobs(repo, sha, profile_home)
+        receipt["evidence_source"] = "actions_jobs"
         statuses = [{**s, "sha": sha} for page in _api(f"repos/{repo}/commits/{sha}/statuses?per_page=100",
                                                        paginate=True, profile_home=profile_home) for s in page]
         outcomes = []
         for context, app_id in sorted(required, key=str):
-            matching = [r for r in runs if r["name"] == context and
-                        (app_id in (None, -1) or r["app"]["id"] == app_id)]
-            # Status APIs expose an actor, not the originating integration ID.
-            observed = [s for s in statuses if s["context"] == context]
-            latest = max(observed, key=lambda s: s["id"]) if observed else None
-            selected = matching + ([latest] if latest and app_id in (None, -1) else [])
-            if not selected:
-                if latest and app_id is not None and app_id != -1:
-                    outcomes.append(_record_unverifiable_status(receipt, latest, sha, app_id))
-                else:
-                    outcomes.append("missing")
-                    receipt["checks"].append({"name": context, "classification": "missing", "head_sha": sha})
-            for check in selected:
-                is_run = "conclusion" in check
-                outcome = check.get("conclusion") if is_run else check["state"]
-                classification = _classify(check, sha, outcome, is_run)
-                outcomes.append(classification)
-                receipt["checks"].append({"name": context, "id": check["id"],
-                    "url": check.get("html_url") or check.get("target_url"),
-                    "head_sha": check.get("head_sha", check.get("sha")),
-                    "classification": classification, "conclusion": outcome})
+            outcomes += _evaluate_context(receipt, context, app_id, jobs, statuses, sha)
         # Re-read after all pages: old-head successes are never transferable.
         current = _api(f"repos/{repo}/pulls/{number}", profile_home=profile_home)
         if current["head"]["sha"] != sha or current["base"]["ref"] != branch or (current["state"] == "closed" and not current.get("merged")):
@@ -223,6 +206,80 @@ def collect_acceptance(contract: str, published_pr: str | None,
         # Never persist gh stderr (credentials/host details); the failed phase is actionable.
         receipt.update(classification="infra", detail="GitHub acceptance evidence unavailable or incomplete; check gh authentication/API access and retry.")
         return receipt
+
+
+def _actions_jobs(repo: str, sha: str, profile_home: str | None) -> list[dict]:
+    """Latest-attempt GitHub Actions jobs for every workflow run on ``sha``.
+
+    A job is the check run GitHub Actions creates (same id, name, status and
+    conclusion), so it attests only contexts the Actions app may satisfy.
+    """
+    pages = _api(f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100",
+                 paginate=True, profile_home=profile_home)
+    workflow_runs = [run for page in pages for run in page["workflow_runs"]]
+    if len({r["id"] for r in workflow_runs}) != pages[0]["total_count"]:
+        raise ValueError("Incomplete workflow-run pagination")
+    jobs = []
+    for run in workflow_runs:
+        job_pages = _api(f"repos/{repo}/actions/runs/{int(run['id']):d}/jobs?per_page=100&filter=latest",
+                         paginate=True, profile_home=profile_home)
+        run_jobs = [job for page in job_pages for job in page["jobs"]]
+        if len({j["id"] for j in run_jobs}) != job_pages[0]["total_count"]:
+            raise ValueError("Incomplete workflow-job pagination")
+        jobs += run_jobs
+    return jobs
+
+
+def _evaluate_context(receipt: dict, context: str, app_id: int | None, jobs: list[dict],
+                      statuses: list[dict], sha: str) -> list[str]:
+    """Classify one required context and append its evidence to the receipt."""
+    unpinned = app_id in (None, -1)
+    # Status APIs expose an actor, not the originating integration ID.
+    observed = [s for s in statuses if s["context"] == context]
+    latest = max(observed, key=lambda s: s["id"]) if observed else None
+    if not (unpinned or app_id == _ACTIONS_APP_ID):
+        # Only the Actions app's check runs are readable (as jobs); a context pinned to
+        # another app is never satisfied by a job or status that merely shares its name.
+        if latest:
+            return [_record_unverifiable_status(receipt, latest, sha, app_id)]
+        return [_record_unverifiable_check(receipt, context, sha, app_id)]
+    matching = [j for j in jobs if j["name"] == context]
+    if matching:
+        # Several workflow runs can carry a job of this name; the newest one wins,
+        # as filter=latest does for check runs.
+        matching = [max(matching, key=lambda j: j["id"])]
+    selected = matching + ([latest] if latest and unpinned else [])
+    if not selected:
+        receipt["checks"].append({"name": context, "classification": "missing", "head_sha": sha})
+        return ["missing"]
+    outcomes = []
+    for check in selected:
+        is_run = "conclusion" in check
+        outcome = check.get("conclusion") if is_run else check["state"]
+        classification = _classify(check, sha, outcome, is_run)
+        outcomes.append(classification)
+        receipt["checks"].append({"name": context, "id": check["id"],
+            "url": check.get("html_url") or check.get("target_url"),
+            "head_sha": check.get("head_sha", check.get("sha")),
+            "classification": classification, "conclusion": outcome})
+    return outcomes
+
+
+def _record_unverifiable_check(receipt: dict, context: str, sha: str, app_id: int) -> str:
+    """A context pinned to a non-Actions app cannot be attested by Actions job evidence."""
+    classification = "unverifiable_app"
+    receipt["checks"].append({"name": context, "head_sha": sha, "classification": classification,
+                              "required_app_id": app_id})
+    receipt["detail"] = (
+        "This required context is pinned to a GitHub App other than GitHub Actions. Acceptance "
+        "reads check evidence from GitHub Actions jobs only (the Checks API needs a permission "
+        "fine-grained tokens cannot be granted), so that app's check cannot be verified."
+    )
+    receipt["recovery"] = (
+        "Verify that app's check out of band; do not remove the source pin or force "
+        "completion. Use kanban_block to retain the task while this is unavailable."
+    )
+    return classification
 
 
 def _record_unverifiable_status(receipt: dict, status: dict, sha: str, app_id: int) -> str:
