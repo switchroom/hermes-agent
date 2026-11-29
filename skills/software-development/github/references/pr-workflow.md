@@ -164,20 +164,58 @@ done
 
 ### Poll Until Complete (git + curl)
 
+Bounded poll of the exact head's Actions runs and their latest-attempt jobs,
+applying the fail-closed CI verdict in SKILL.md "Core discipline": an empty run
+list means CI has not started; any run or job that is not `completed` with
+`success`, any `head_sha` mismatch, or a failed (403) Actions read is not
+green. It judges the newest run of each workflow. `skipped` jobs are listed,
+never counted as evidence: they pass only where the workflow skips them by
+design (path filter) and the run's aggregate or required jobs succeeded. Never
+fall back to `gh pr checks`, `statusCheckRollup`, `check-runs`, `gh run watch`
+or the combined `/commits/<sha>/status`.
+
 ```bash
-# Simple polling loop — check every 30 seconds, up to 10 minutes
+# Check every 30 seconds, up to 10 minutes
 SHA=$(git rev-parse HEAD)
+API=https://api.github.com/repos/$OWNER/$REPO
+AUTH="Authorization: token $GITHUB_TOKEN"
 for i in $(seq 1 20); do
-  STATUS=$(curl -s \
-    -H "Authorization: token $GITHUB_TOKEN" \
-    https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/status \
-    | python -c "import sys,json; print(json.load(sys.stdin)['state'])")
-  echo "Check $i: $STATUS"
-  if [ "$STATUS" = "success" ] || [ "$STATUS" = "failure" ] || [ "$STATUS" = "error" ]; then
-    break
+  VERDICT=$(curl -sf -H "$AUTH" "$API/actions/runs?head_sha=$SHA&per_page=100" \
+    | SHA=$SHA python -c "
+import json, os, sys
+runs = json.load(sys.stdin)['workflow_runs']
+if not runs: sys.exit(print('pending: no runs yet'))
+if any(r['head_sha'] != os.environ['SHA'] for r in runs): sys.exit(print('red: head_sha mismatch'))
+newest = {}
+for r in sorted(runs, key=lambda r: (r['created_at'], r['run_attempt'])):
+    newest[r['workflow_id']] = r
+runs = list(newest.values())
+if any(r['status'] != 'completed' for r in runs): sys.exit(print('pending'))
+bad = [r['name'] + '=' + r['conclusion'] for r in runs if r['conclusion'] not in ('success', 'skipped')]
+ids = [str(r['id']) for r in runs if r['conclusion'] == 'success']
+print('red: ' + ', '.join(bad) if bad else 'runs-ok ' + ' '.join(ids))
+" 2>/dev/null) || VERDICT="blocked: Actions runs read failed"
+  if [ "${VERDICT%% *}" = "runs-ok" ]; then
+    SKIPPED=""
+    for id in ${VERDICT#runs-ok}; do
+      JOBS=$(curl -sf -H "$AUTH" "$API/actions/runs/$id/jobs?filter=latest&per_page=100" \
+        | python -c "
+import json, sys
+jobs = json.load(sys.stdin)['jobs']
+bad = [j['name'] + '=' + str(j['conclusion']) for j in jobs
+       if (j['status'], j['conclusion']) not in (('completed', 'success'), ('completed', 'skipped'))]
+print('bad no jobs' if not jobs else 'bad ' + ', '.join(bad) if bad else 'skipped ' + ', '.join(j['name'] for j in jobs if j['conclusion'] == 'skipped'))
+" 2>/dev/null) || JOBS="bad Actions jobs read failed"
+      [ "${JOBS%% *}" = "bad" ] && VERDICT="red: run $id: ${JOBS#bad }" && break
+      SKIPPED="$SKIPPED ${JOBS#skipped }"
+    done
+    [ "${VERDICT%% *}" = "runs-ok" ] && VERDICT="green (skipped by design?:$SKIPPED)"
   fi
-  sleep 30
+  echo "Check $i: $VERDICT"
+  case "$VERDICT" in pending*) sleep 30 ;; *) break ;; esac
 done
+# Anything other than "green" when the loop ends (pending, red, blocked) is not
+# green. On "green", confirm every required job is in the success set, not skipped.
 ```
 
 ## 5. Auto-Fixing CI Failures
