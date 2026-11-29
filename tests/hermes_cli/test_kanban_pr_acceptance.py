@@ -11,6 +11,11 @@ from hermes_cli import kanban_db as kb
 from hermes_cli.kanban_db_connect import connect
 
 
+def _job(job_id, name, conclusion="success", status="completed", sha="a" * 40):
+    return {"id": job_id, "name": name, "status": status, "conclusion": conclusion,
+            "head_sha": sha, "html_url": f"https://github.com/acme/repo/actions/runs/1/job/{job_id}"}
+
+
 @pytest.fixture
 def github(tmp_path, monkeypatch):
     state = {"conclusion": "success", "head": "a" * 40, "reads": 0, "requests": []}
@@ -22,24 +27,37 @@ def github(tmp_path, monkeypatch):
             if self.path == "/graphql":
                 value = {"data": {"repository": {"pullRequest": {
                     "headRefOid": sha, "baseRefName": "main", "state": "OPEN",
-                    "baseRef": {"branchProtectionRule": {"requiredStatusChecks": [
-                        {"context": "required", "app": {"databaseId": 1}}]}}}}}}
+                    "baseRef": {"branchProtectionRule": {"requiredStatusChecks": state.get(
+                        "required", [{"context": "required", "app": {"databaseId": 15368}}])}}}}}}
             elif "/rules/branches/" in self.path:
                 value = [[]]
-            elif "/check-runs" in self.path:
-                run = {"id": 42, "name": "required", "head_sha": sha,
-                       "app": {"id": 1}, "status": "in_progress" if state["conclusion"] == "pending" else "completed", "conclusion": state["conclusion"],
-                       "html_url": "https://github.com/acme/repo/actions/runs/42"}
-                if state.get("stale"):
-                    run["head_sha"] = "b" * 40
-                runs = [] if state.get("missing") else [run]
-                value = [{"total_count": 100 + len(runs), "check_runs": [
-                    {**run, "id": 1000 + i, "name": "optional", "conclusion": "skipped"}
-                    for i in range(100)]}, {"total_count": 100 + len(runs), "check_runs": runs}]
-                if state.get("race"):
-                    state["race"]()
-                if state.get("head_change"):
-                    state["head"] = "b" * 40
+            elif "/check-runs" in self.path or "/check-suites" in self.path:
+                # What a fine-grained PAT gets: it cannot be granted the Checks permission.
+                self.send_error(403, "Resource not accessible by personal access token")
+                return
+            elif "/jobs" in self.path:
+                assert "filter=latest" in self.path
+                run_id = int(self.path.split("/actions/runs/")[1].split("/")[0])
+                if "workflow_runs" in state:
+                    jobs = state["workflow_runs"][run_id]
+                    value = [{"total_count": len(jobs), "jobs": jobs}]
+                else:
+                    job = _job(42, "required", state["conclusion"], sha=sha,
+                               status="in_progress" if state["conclusion"] == "pending" else "completed")
+                    if state.get("stale"):
+                        job["head_sha"] = "b" * 40
+                    jobs = [] if state.get("missing") else [job]
+                    value = [{"total_count": 100 + len(jobs), "jobs": [
+                        {**_job(1000 + i, "optional", "skipped", sha=sha)} for i in range(100)]},
+                        {"total_count": 100 + len(jobs), "jobs": jobs}]
+                    if state.get("race"):
+                        state["race"]()
+                    if state.get("head_change"):
+                        state["head"] = "b" * 40
+            elif "/actions/runs?" in self.path:
+                assert f"head_sha={sha}" in self.path
+                runs = [{"id": run_id, "head_sha": sha} for run_id in state.get("workflow_runs", [7])]
+                value = [{"total_count": len(runs), "workflow_runs": runs}]
             elif "/statuses" in self.path:
                 value = [[]]
             elif "/pulls/" in self.path:
@@ -60,9 +78,12 @@ def github(tmp_path, monkeypatch):
     shim = tmp_path / "bin"
     shim.mkdir()
     gh = shim / "gh"
-    gh.write_text(f"#!{sys.executable}\nimport sys,urllib.request\n"
+    # Like real gh, an HTTP refusal exits 1 naming the status on stderr.
+    gh.write_text(f"#!{sys.executable}\nimport sys,urllib.error,urllib.request\n"
                   f"u='http://127.0.0.1:{server.server_port}/'+sys.argv[2]\n"
-                  "print(urllib.request.urlopen(u).read().decode())\n")
+                  "try:\n    print(urllib.request.urlopen(u).read().decode())\n"
+                  "except urllib.error.HTTPError as e:\n"
+                  "    sys.exit(f'gh: {e.reason} (HTTP {e.code})')\n")
     gh.chmod(0o755)
     monkeypatch.setenv("PATH", str(shim) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
@@ -129,6 +150,48 @@ def test_acceptance_receipts_and_terminal_write_share_run_ownership(github):
             assert kb.get_task(conn, tid).status != "done"
             assert conn.execute("SELECT count(*) FROM task_events WHERE task_id=? AND kind='pr_acceptance'", (tid,)).fetchone()[0] == 0
             github.pop("race")
+
+
+def _complete_via_actions(conn, github, required, workflow_runs):
+    github.update(conclusion="success", head="a" * 40, required=required, workflow_runs=workflow_runs)
+    tid = kb.create_task(conn, title="actions", completion_contract="acme/repo")
+    ok = kb.complete_task(conn, tid, result="done",
+                          metadata={"published_pr": "https://github.com/acme/repo/pull/7"})
+    receipt = [json.loads(r[0]) for r in conn.execute(
+        "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance'", (tid,))][-1]
+    assert (kb.get_task(conn, tid).status == "done") is ok
+    return ok, receipt
+
+
+@pytest.mark.platforms("linux")
+def test_required_checks_are_read_from_latest_actions_jobs(github):
+    """A fine-grained PAT cannot be granted Checks, so check-runs/check-suites 403 even with green
+    CI. Required contexts the GitHub Actions app may satisfy are read from Actions jobs on the
+    exact head instead: the newest job of that name wins, and anything not green stays refused."""
+    actions = [{"context": "tests", "app": {"databaseId": 15368}},
+               {"context": "lint", "app": None}]
+    with connect() as conn:
+        # An older failed attempt in another workflow run is superseded by the newer green job.
+        ok, receipt = _complete_via_actions(conn, github, actions, {
+            11: [_job(500, "tests", "failure")], 12: [_job(600, "tests"), _job(601, "lint")]})
+        assert ok and receipt["classification"] == "success"
+        assert receipt["evidence_source"] == "actions_jobs"
+        assert {(c["name"], c["id"]) for c in receipt["checks"]} == {("tests", 600), ("lint", 601)}
+
+        for jobs, expected in (([_job(600, "tests", "failure"), _job(601, "lint")], "failure"),
+                               ([_job(600, "tests", None, "in_progress"), _job(601, "lint")], "pending"),
+                               ([_job(601, "lint")], "missing"),
+                               ([_job(600, "tests", sha="b" * 40), _job(601, "lint")], "stale")):
+            ok, receipt = _complete_via_actions(conn, github, actions, {12: jobs})
+            assert not ok and receipt["classification"] == expected
+
+        # A context pinned to a non-Actions app is never satisfied by an Actions job of that name.
+        ok, receipt = _complete_via_actions(conn, github, [{"context": "tests", "app": {"databaseId": 1}}],
+                                            {12: [_job(600, "tests")]})
+        assert not ok and receipt["classification"] == "unverifiable_app"
+        assert receipt["checks"] == [{"name": "tests", "head_sha": "a" * 40,
+                                      "classification": "unverifiable_app", "required_app_id": 1}]
+        assert not [r for r in github["requests"] if "/check-runs" in r or "/check-suites" in r]
 
 
 # --- #122689: acceptance must read the repo as the ASSIGNEE profile's gh login ---

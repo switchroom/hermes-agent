@@ -140,38 +140,26 @@ To create as a draft, add `"draft": true` to the JSON body.
 
 ### Check CI Status
 
-For PR acceptance, `gh pr checks` (and `/commits/<sha>/check-runs`) is not the
-source of truth when required checks are pinned to GitHub Actions. Query the
-exact PR head's Actions runs and jobs, verify workflow provenance on the base
-branch, latest attempt, pagination completeness, and reread the PR head/base
-before accepting. Do not broaden credentials or treat unsupported/mixed app
+For PR acceptance, query the exact PR head's GitHub Actions runs and jobs, not
+`gh pr checks`, `statusCheckRollup` or `/commits/<sha>/check-runs`: those read
+the Checks API, which a fine-grained personal access token cannot be granted
+(HTTP 403 even when CI is green). Verify workflow provenance on the base branch,
+latest attempt, pagination completeness, and reread the PR head/base before
+accepting. Do not broaden credentials or treat unsupported/mixed app
 requirements as satisfied. Use `gh run list`/`gh run view` for interactive
-diagnosis, not as acceptance proof.
+diagnosis, not as acceptance proof; `gh run watch` and `gh run view` without
+`--json`/`--log*` also read check-run annotations, so they 403 the same way.
 
 ```bash
-# Get the latest commit SHA on the current branch
-SHA=$(git rev-parse HEAD)
+# The exact head commit of the PR
+SHA=$(gh pr view $PR --json headRefOid -q .headRefOid)
 
-# Query the combined status
-curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
-  https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/status \
-  | python -c "
-import sys, json
-data = json.load(sys.stdin)
-print(f\"Overall: {data['state']}\")
-for s in data.get('statuses', []):
-    print(f\"  {s['context']}: {s['state']} - {s.get('description', '')}\")"
-
-# Also check GitHub Actions check runs (separate endpoint)
-curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
-  https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/check-runs \
-  | python -c "
-import sys, json
-data = json.load(sys.stdin)
-for cr in data.get('check_runs', []):
-    print(f\"  {cr['name']}: {cr['status']} / {cr['conclusion'] or 'pending'}\")"
+# GitHub Actions jobs for every workflow run on that head (latest attempt)
+for id in $(gh api "repos/$OWNER/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
+              --paginate -q '.workflow_runs[].id'); do
+  gh api "repos/$OWNER/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100" \
+    --paginate -q '.jobs[] | "  \(.name): \(.status) / \(.conclusion // "pending")"'
+done
 ```
 
 ### Poll Until Complete (git + curl)
