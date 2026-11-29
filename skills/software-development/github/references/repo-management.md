@@ -398,7 +398,7 @@ curl -s -X POST \
 ```bash
 gh workflow list
 gh run list --limit 10
-gh run view <RUN_ID>
+gh run view <RUN_ID> --json headSha,status,conclusion,jobs
 gh run view <RUN_ID> --log-failed
 gh run rerun <RUN_ID>
 gh run rerun <RUN_ID> --failed
