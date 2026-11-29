@@ -898,12 +898,14 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         # Pre-mark sessions as resume_pending BEFORE the drain wait. If the process is killed by the service
         # manager during the drain, the durable marker is already written so the next gateway boot can
         # recover in-flight sessions (#27856).
+        # A turn the user already stopped is not parked (HF-867).
+        from gateway.session_settlement_recovery import park_running_turn
         for _sk, _agent in list(self._running_agents.items()):
             if _agent is _AGENT_PENDING_SENTINEL:
                 continue
             with _log_suppressed(logging.DEBUG, "%s failed for %s: %s", log_prefix, _sk):
-                await self.async_session_store.mark_resume_pending(_sk, reason)
-                marked.append(_sk)
+                if await park_running_turn(self, _sk, _agent, reason):
+                    marked.append(_sk)
         return marked
 
     def _restart_notification_allowed(self, platform: Platform) -> bool:
@@ -1795,16 +1797,12 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
             _cron_at_start, self._active_cron_job_count(), _api_at_start, self._active_api_run_count(),
             _deferred_at_start, ctx.deferred_count(), _deleg_at_start, _active_async_delegation_count(),
         )
-        if ctx.timed_out:
-            return
-        # Graceful drain: clear the pre-drain resume_pending markers so sessions that finished
-        # during the drain window don't carry a stale flag.
+        # Clear the pre-drain marks of turns that ended (finished, failed, /stop) during the drain, also
+        # when it timed out on other work, so the next start never re-runs them (HF-867).
+        from gateway.session_settlement_recovery import unpark_ended_turn
         for _sk in _pre_drain_keys:
             if _sk not in self._running_agents:
-                try:
-                    await self.async_session_store.clear_resume_pending(_sk)
-                except Exception as _e:
-                    logger.debug("clear_resume_pending after drain failed for %s: %s", _sk, _e)
+                await unpark_ended_turn(self, _sk)
 
     async def _stop_interrupt_remaining_work(self, ctx: GatewayShutdownMixin._StopContext) -> None:
         """Drain timed out: mark resume_pending, interrupt, settle, kill tool subprocesses, notify cron."""
