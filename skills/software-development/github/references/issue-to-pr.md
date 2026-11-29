@@ -42,7 +42,7 @@ Run the formatter, lint, typecheck, and the repo's canonical test entrypoint on 
 
 ### 8. Shepherd CI honestly and close the loop
 
-Inspect live checks and failure logs via `gh pr checks` / `gh run view --log-failed`. Distinguish failures introduced by your diff from pre-existing baseline or infrastructure failures — reproduce on the default branch when unsure, and rerun once only for genuine infra flakes. Never say "green," "merged," or "released" without live evidence of that exact state. When the PR lands, comment on the issue with the PR link and a one-line explanation so the reporter gets a traceable resolution. Done when CI state, remaining blockers, and the issue thread all reflect reality.
+Inspect exact-head Actions runs, jobs and failure logs via `gh run list --commit <sha>` / `gh run view <id> --json headSha,status,conclusion,jobs` / `--log-failed` (never `gh pr checks` or check-runs), and apply the fail-closed CI verdict in SKILL.md "Core discipline". Distinguish failures introduced by your diff from pre-existing baseline or infrastructure failures — reproduce on the default branch when unsure, and rerun once only for genuine infra flakes. Never say "green," "merged," or "released" without live evidence of that exact state. When the PR lands, comment on the issue with the PR link and a one-line explanation so the reporter gets a traceable resolution. Done when CI state, remaining blockers, and the issue thread all reflect reality.
 
 ## Pitfalls
 
