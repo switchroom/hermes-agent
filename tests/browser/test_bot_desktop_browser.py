@@ -193,7 +193,7 @@ def test_running_instance_port_requires_live_pid_and_open_port(tmp_path, chromiu
 @pytest.mark.platforms("linux")
 @pytest.mark.parametrize("marker", [None, "not-a-port\n", "65536\n/devtools/browser/abc\n"])
 def test_missing_or_corrupt_marker_recovers_only_the_owner_endpoint(tmp_path, chromium_process, marker):
-    from browser import launcher as launcher
+    from browser import launcher
 
     server = _devtools_server()
     try:
@@ -212,7 +212,7 @@ def test_missing_or_corrupt_marker_recovers_only_the_owner_endpoint(tmp_path, ch
 @pytest.mark.platforms("linux")
 @pytest.mark.parametrize("exe", ["/usr/bin/chromium", "/usr/bin/brave-browser", "/usr/bin/microsoft-edge"])
 def test_supported_chromium_family_profiles_recover(tmp_path, chromium_process, exe):
-    from browser import launcher as launcher
+    from browser import launcher
 
     server = _devtools_server()
     try:
@@ -228,7 +228,7 @@ def test_supported_chromium_family_profiles_recover(tmp_path, chromium_process, 
 @pytest.mark.platforms("linux")
 @pytest.mark.parametrize("change", ["wrong_exe", "wrong_profile", "wrong_uid", "other_listener"])
 def test_recovery_refuses_unverified_profile_owner(tmp_path, chromium_process, change):
-    from browser import launcher as launcher
+    from browser import launcher
 
     server = _devtools_server()
     try:
@@ -247,7 +247,7 @@ def test_recovery_refuses_unverified_profile_owner(tmp_path, chromium_process, c
 
 @pytest.mark.platforms("linux")
 def test_cdp_probe_rejects_proxy_redirect_and_foreign_endpoint(tmp_path, monkeypatch, chromium_process):
-    from browser import launcher as launcher
+    from browser import launcher
 
     server = _devtools_server()
     try:
@@ -270,8 +270,8 @@ def test_native_session_recovers_marker_loss_and_refuses_unverified_occupied_pro
     tmp_path, monkeypatch, chromium_process, unverified,
 ):
     """The session route used by browser_exec inherits the launcher's safe attach decision."""
-    from browser import session as session
-    from browser import launcher as launcher
+    from browser import session
+    from browser import launcher
     from bots.desktop import placement
 
     server = _devtools_server()
@@ -316,8 +316,8 @@ def test_browser_exec_receives_recovered_native_cdp_and_refuses_unverified_owner
     tmp_path, monkeypatch, chromium_process,
 ):
     from tools import browser_use_cli as bu_cli
-    from browser import session as session
-    from browser import launcher as launcher
+    from browser import session
+    from browser import launcher
     from browser import session_cloud as browser_session_cloud
     from browser import session_cdp as browser_session_cdp
     from browser import session_lifecycle as browser_session_lifecycle

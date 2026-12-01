@@ -20,7 +20,7 @@ def cleanup_guard(home_key):
 
 def recorded_home(record, browser):
     """A shared browser stays on its launch home's display after holder handover."""
-    from browser import launcher as launcher
+    from browser import launcher
 
     data = launcher._load_record(record) if record.exists() else None
     if data is not None and launcher._record_is(data, browser):
@@ -31,7 +31,7 @@ def recorded_home(record, browser):
 def abandon_launch(proc, starting):
     """Release a failed/readiness-interrupted launch without evicting its viewer."""
     import shutil
-    from browser import launcher as launcher
+    from browser import launcher
     from browser.launcher_holders import records_lock
 
     with launcher._lock:
@@ -61,7 +61,7 @@ def _retain_shared_browser(key: str, *, release_holder: bool) -> bool:
     caller's ordinary exit/orphan sweep cannot mistake it for a crashed job.
     Explicit native browser stop remains available; browser state stays local.
     """
-    from browser import launcher as launcher
+    from browser import launcher
     from browser.launcher_holders import records_lock
     from utils import atomic_json_write
 
@@ -97,7 +97,7 @@ def retain_shared_browser(key: str) -> bool:
 
 def detach_profile_browsers(home_key, *, keep_keys=(), skip_keys=()):
     """Include persistent launchers used directly, outside the session cache."""
-    from browser import launcher as launcher
+    from browser import launcher
 
     with launcher._lock:
         keys = [key for key, browser in launcher._browsers.items()
@@ -106,14 +106,14 @@ def detach_profile_browsers(home_key, *, keep_keys=(), skip_keys=()):
 
 
 def _profile_occupied(directory):
-    from browser import launcher as launcher
+    from browser import launcher
     return launcher._live_local_holder(directory) is not None or launcher._foreign_holder(directory) is not None
 
 
 def _retire_profile_locked(directory, key, home_key):
     """Caller holds the profile records lock through occupancy and deletion."""
     import shutil
-    from browser import launcher as launcher
+    from browser import launcher
 
     browser = launcher._attach_running(key, directory, home_key)
     if browser is None:
@@ -150,7 +150,7 @@ def retire_shared_profile(user_data_dir, profile_home):
     """Retire a copied profile atomically against native launches and takeover."""
     import os
     from hermes_constants import hermes_home_key
-    from browser import launcher as launcher
+    from browser import launcher
     from browser.launcher_holders import records_lock
 
     directory = os.path.realpath(user_data_dir)

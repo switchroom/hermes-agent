@@ -21,7 +21,7 @@ def take_session(env, local_engine):
 
 def owner_home(session_info):
     from hermes_constants import hermes_home_key
-    from browser import launcher as launcher
+    from browser import launcher
     from tools.browser_launcher_lifecycle import recorded_home
 
     home = session_info.get("display_home_key") or session_info.get("home_key") or hermes_home_key()

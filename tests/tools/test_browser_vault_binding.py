@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from browser import launcher as launcher
-from browser import session as session
+from browser import launcher
+from browser import session
 from tools import browser_use_cli, browser_vault_tool as vault
 from browser import supervisor as browser_supervisor
 from bots.desktop import lease, runtime

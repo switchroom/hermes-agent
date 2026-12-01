@@ -14,7 +14,7 @@ import textwrap
 import pytest
 
 from tests.browser.browser_launcher_fakes import kill_fake, write_fake_chromium
-from browser import launcher as launcher
+from browser import launcher
 from bots.desktop import lease
 
 pytestmark = [pytest.mark.platforms("linux"), pytest.mark.live_system_guard_bypass]
@@ -23,8 +23,8 @@ REPO = Path(__file__).resolve().parents[2]
 CLIENT = textwrap.dedent("""\
     import os, sys
     from pathlib import Path
-    from browser import launcher as launcher
-    from browser import session as session
+    from browser import launcher
+    from browser import session
     from bots.desktop import lease
     from hermes_constants import hermes_home_key
     from tests.browser.browser_launcher_fakes import install_fake_chromium_identity
@@ -147,7 +147,7 @@ def test_cleanup_guard_serializes_a_real_cross_process_takeover(tmp_path):
 
 
 def test_detaching_one_home_preserves_another_homes_live_shared_handle(tmp_path, monkeypatch):
-    from browser import session as session
+    from browser import session
     from browser.session_lifecycle import cleanup_browser
 
     binary = write_fake_chromium(tmp_path / 'chromium')

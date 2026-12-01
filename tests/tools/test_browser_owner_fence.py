@@ -4,8 +4,8 @@ from dataclasses import replace
 import pytest
 
 from hermes_constants import hermes_home_key
-from browser import launcher as launcher
-from browser import session as session
+from browser import launcher
+from browser import session
 from bots.desktop import lease, runtime
 
 

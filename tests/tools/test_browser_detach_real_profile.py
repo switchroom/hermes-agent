@@ -9,7 +9,7 @@ import select
 import pytest
 
 from tests.browser.browser_launcher_fakes import kill_fake, write_fake_chromium
-from browser import launcher as launcher
+from browser import launcher
 from bots.desktop import lease
 
 pytestmark = [pytest.mark.platforms('linux'), pytest.mark.live_system_guard_bypass]
@@ -17,10 +17,10 @@ REPO = Path(__file__).resolve().parents[2]
 CLIENT = textwrap.dedent('''\
     import atexit, os, sys
     from pathlib import Path
-    from browser import launcher as launcher
-    from browser import session as session
+    from browser import launcher
+    from browser import session
     from tools import browser_use_cli as cli
-    from browser import lightpanda as lightpanda
+    from browser import lightpanda
     from browser import session_cloud as cloud
     from browser import session_cdp as cdp
     from browser import session_real_profile as real_profile
