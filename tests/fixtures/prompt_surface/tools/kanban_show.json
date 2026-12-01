@@ -1,0 +1,18 @@
+{
+  "description": "Read a task's full state: body, assignee, parent handoffs, attempts, comments. It also carries the title and recent events. Use this to (re)orient yourself before starting work, especially on retries. The response includes a pre-formatted ``worker_context`` string suitable for inclusion verbatim in your reasoning. Outside a dispatcher-spawned worker there is no default task: a bare call returns a pointer to ``kanban_list`` instead of task state.",
+  "name": "kanban_show",
+  "parameters": {
+    "properties": {
+      "board": {
+        "description": "Kanban board slug to target. When omitted, the call resolves the active board the usual way: HERMES_KANBAN_DB env → HERMES_KANBAN_BOARD env → the 'current' symlink under the kanban home → 'default'. Pass an explicit slug only when the caller (e.g. a Telegram routing layer) needs to override the env-pinned active board for this one call.",
+        "type": "string"
+      },
+      "task_id": {
+        "description": "Task id. If omitted, defaults to HERMES_KANBAN_TASK from the env — the task the dispatcher spawned you to work on. That default only exists for a dispatcher-spawned worker; any other caller has no default and must pass an explicit task_id (use kanban_list to discover ids).",
+        "type": "string"
+      }
+    },
+    "required": [],
+    "type": "object"
+  }
+}

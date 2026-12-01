@@ -1,0 +1,25 @@
+{
+  "description": "Unblock a Kanban task, including one that repeated blocks sent to triage. It moves to ready when all parents are done, or todo while any parent remains open. Orchestrator-only — only profiles with the kanban toolset can unblock routed work; dispatcher-spawned task workers never see this tool.",
+  "name": "kanban_unblock",
+  "parameters": {
+    "properties": {
+      "board": {
+        "description": "Kanban board slug to target. When omitted, the call resolves the active board the usual way: HERMES_KANBAN_DB env → HERMES_KANBAN_BOARD env → the 'current' symlink under the kanban home → 'default'. Pass an explicit slug only when the caller (e.g. a Telegram routing layer) needs to override the env-pinned active board for this one call.",
+        "type": "string"
+      },
+      "expected_event_id": {
+        "description": "Optional latest_event_id from show. A newer Stop or other event refuses this resume; do not refresh it on a retry.",
+        "minimum": 1,
+        "type": "integer"
+      },
+      "task_id": {
+        "description": "Blocked task id to move to ready or parent-gated todo.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "task_id"
+    ],
+    "type": "object"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "description": "Attach a file to a task by URL (Hermes downloads it server-side, max 25 MB). Use when you have a link rather than the bytes. Only http/https URLs are accepted.",
+  "name": "kanban_attach_url",
+  "parameters": {
+    "properties": {
+      "board": {
+        "description": "Kanban board slug to target. When omitted, the call resolves the active board the usual way: HERMES_KANBAN_DB env → HERMES_KANBAN_BOARD env → the 'current' symlink under the kanban home → 'default'. Pass an explicit slug only when the caller (e.g. a Telegram routing layer) needs to override the env-pinned active board for this one call.",
+        "type": "string"
+      },
+      "content_type": {
+        "description": "Optional MIME type override. Defaults to the Content-Type the server returns.",
+        "type": "string"
+      },
+      "filename": {
+        "description": "Optional name to store it under. Defaults to the URL path's leaf component.",
+        "type": "string"
+      },
+      "task_id": {
+        "description": "Task id. If omitted, defaults to HERMES_KANBAN_TASK from the env — the task the dispatcher spawned you to work on. That default only exists for a dispatcher-spawned worker; any other caller has no default and must pass an explicit task_id (use kanban_list to discover ids).",
+        "type": "string"
+      },
+      "url": {
+        "description": "http(s) URL to fetch and store.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "url"
+    ],
+    "type": "object"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "description": "List Kanban task summaries so an orchestrator can discover work to route. Supports the same core filters as the CLI: assignee, status, tenant, include_archived, and limit. Returns compact rows with ids, title, status, assignee, priority, parent/child ids, and counts. Bounded, with truncation metadata. Also recomputes ready tasks before listing, matching the CLI. Orchestrator-only — dispatcher-spawned task workers never see this tool.",
+  "name": "kanban_list",
+  "parameters": {
+    "properties": {
+      "assignee": {
+        "description": "Optional assignee/profile filter.",
+        "type": "string"
+      },
+      "board": {
+        "description": "Kanban board slug to target. When omitted, the call resolves the active board the usual way: HERMES_KANBAN_DB env → HERMES_KANBAN_BOARD env → the 'current' symlink under the kanban home → 'default'. Pass an explicit slug only when the caller (e.g. a Telegram routing layer) needs to override the env-pinned active board for this one call.",
+        "type": "string"
+      },
+      "include_archived": {
+        "default": false,
+        "description": "Include archived tasks.",
+        "type": "boolean"
+      },
+      "limit": {
+        "default": 50,
+        "description": "Optional maximum rows to return.",
+        "maximum": 200,
+        "type": "integer"
+      },
+      "status": {
+        "description": "Optional task status filter.",
+        "enum": [
+          "triage",
+          "todo",
+          "scheduled",
+          "ready",
+          "running",
+          "blocked",
+          "review",
+          "done",
+          "archived"
+        ],
+        "type": "string"
+      },
+      "tenant": {
+        "description": "Optional tenant/project namespace filter.",
+        "type": "string"
+      }
+    },
+    "required": [],
+    "type": "object"
+  }
+}

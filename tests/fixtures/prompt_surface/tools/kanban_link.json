@@ -1,0 +1,25 @@
+{
+  "description": "Add a parent→child dependency edge after both tasks already exist. The child won't promote to 'ready' until all parents are 'done'. Cycles and self-links are rejected. A running child is rejected unless the active owning worker is linking its own card for a dependency handoff.",
+  "name": "kanban_link",
+  "parameters": {
+    "properties": {
+      "board": {
+        "description": "Kanban board slug to target. When omitted, the call resolves the active board the usual way: HERMES_KANBAN_DB env → HERMES_KANBAN_BOARD env → the 'current' symlink under the kanban home → 'default'. Pass an explicit slug only when the caller (e.g. a Telegram routing layer) needs to override the env-pinned active board for this one call.",
+        "type": "string"
+      },
+      "child_id": {
+        "description": "Child task id.",
+        "type": "string"
+      },
+      "parent_id": {
+        "description": "Parent task id.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "parent_id",
+      "child_id"
+    ],
+    "type": "object"
+  }
+}
