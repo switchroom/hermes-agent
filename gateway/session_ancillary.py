@@ -288,12 +288,15 @@ async def _owned_targets(connection, ref, params, *, select):
         raise AuthorityRefusal('not_found')
     authorize(connection, ref, params, 'session:control')
 
-    live = authority.sessions[ref.session_id]
-
     def targets(lineage):
         _require_current_route(authority, ref)
         agent, records = _owner_objects(authority, ref)
         return _process_targets(authority, ref, agent, records, lineage, select=select)
+
+    def lookup():
+        live = authority.sessions[ref.session_id]
+        return locked_projection(authority, live, ref, partial(targets, _process_lineage(authority, ref, live)))
+    return await asyncio.to_thread(lookup)
 
 
 def _process_targets(authority, ref, agent, records, lineage, *, select):

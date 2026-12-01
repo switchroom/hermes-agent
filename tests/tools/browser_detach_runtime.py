@@ -87,7 +87,7 @@ def vault_binding_checks():
 
 def client(mode):
     from hermes_constants import hermes_home_key
-    from browser import launcher
+    from browser import launcher as browser_launcher
     from browser import session as browser_session
     from bots.desktop import lease
     from tools.browser_use_cli import browser_exec
@@ -142,7 +142,7 @@ def client(mode):
 def real_profile_client(action):
     from hermes_constants import get_hermes_home, hermes_home_key
     from hermes_cli import browser_connect
-    from browser import launcher
+    from browser import launcher as browser_launcher
     from browser import session as browser_session
     from browser import session_cloud as browser_session_cloud
     from tools import browser_use_cli
@@ -178,7 +178,7 @@ def real_profile_client(action):
 
 
 def check_real_profile(root, checks):
-    from browser import launcher
+    from browser import launcher as browser_launcher
 
     home = root / 'real-profile'
     home.mkdir(mode=0o700)
@@ -225,7 +225,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='native-browser-detach-') as directory:
         root = Path(directory)
         os.environ['HERMES_HOME'] = str(root / 'parent')
-        from browser import launcher
+        from browser import launcher as browser_launcher
         from tools.browser_use_cli import browser_exec_available
 
         if not browser_exec_available() or not browser_launcher._resolve_executable():

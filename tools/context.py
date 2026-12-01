@@ -294,8 +294,8 @@ def prompt_callback_accessors():
     (lazy: terminal_tool imports approval.gate at load, so a top-level import risks a cycle).
     Add a new per-thread prompt here — a callback missing from this table is silently absent on
     every parallel/timeout worker, so the tool believes nobody can answer."""
-    from agent.vault_backends import unlock as vault_unlock
-    from tools import terminal_tool as tt
+    from agent.vault_backends import unlock as vault_unlock  # health: allow PLC0415 -- agent.vault_backends imports tools at load (cycle)
+    from tools import terminal_tool as tt  # health: allow PLC0415 -- tools.terminal_tool imports this module at load (cycle)
 
     return ((tt._get_approval_callback, tt.set_approval_callback),
             (tt._get_sudo_password_callback, tt.set_sudo_password_callback),

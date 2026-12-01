@@ -53,7 +53,7 @@ def transfer_ownership(registry, session_id, *, from_owner, to_owner, to_task_id
 
 def handoff_process(session_id: str, args: dict, task_id: Optional[str]) -> dict:
     """Require a live child owner and parent before moving completion routing."""
-    from terminal_backends.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry  # health: allow PLC0415 -- registry imports this module at load (cycle)
     from agent.subagents.registry import _active_subagents, _active_subagents_lock
     from tools.terminal_tool import _resolve_container_task_id
 

@@ -38,7 +38,7 @@ def owner_home(session_info):
 def connection_session(session_info, cdp_url):
     """Capture verified display provenance before publishing a vault connection."""
     from hermes_constants import hermes_home_key
-    from browser import launcher
+    from browser import launcher as browser_launcher
 
     info = {key: session_info[key] for key in ('launcher_key', 'features') if key in session_info}
     info.update(cdp_url=cdp_url, home_key=hermes_home_key())

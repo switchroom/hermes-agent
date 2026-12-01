@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
-from agent.subagents import spawn
+from agent.subagents import spawn as delegate_tool
 from agent.subagents.child_run import _create_isolated_worktree
 from agent.subagents.worktree import resolve_repo_root
 

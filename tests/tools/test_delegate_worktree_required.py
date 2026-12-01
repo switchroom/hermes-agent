@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent.subagents import spawn
+from agent.subagents import spawn as delegate_tool
 
 
 class _Started(Exception):
