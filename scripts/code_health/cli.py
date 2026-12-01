@@ -140,7 +140,8 @@ def run(repo: Path, base: str, head: str | None, as_json: bool = False,
             parent_changes = gitio.changed_files(repo, parent, head, paths=scoped)
             parent_head_paths = sorted({c.new for c in parent_changes if c.new and in_scope(c.new)})
             parent_base_paths = sorted({c.old for c in parent_changes if c.old and in_scope(c.old)})
-            parent_measurer = Measurer(repo, ruff, known_env=gitio.known_env_names(repo, parent))
+            parent_measurer = Measurer(repo, ruff, known_env=gitio.known_env_names(repo, parent),
+                                     first_party=gitio.first_party_names(repo, parent) | gitio.first_party_names(repo, head))
             parent_m = parent_measurer.measure(parent, parent_base_paths)
             parent_head_m = parent_measurer.measure(head, parent_head_paths)
             parent_findings = {(f.path, f.rule, f.scope, f.line)
