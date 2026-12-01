@@ -79,7 +79,7 @@ class TestCompletionConsumedPrune:
     def test_prune_clears_dangling_completion_entries(self):
         """Stale entries in _completion_consumed without a backing session
         record are cleared out (belt-and-suspenders invariant)."""
-        from tools.process_registry import ProcessRegistry
+        from terminal_backends.process_registry import ProcessRegistry
 
         reg = ProcessRegistry()
         # Add a dangling entry that was never in _running or _finished.

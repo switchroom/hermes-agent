@@ -19,7 +19,7 @@ from unittest.mock import patch
 from plugins.dashboard_auth import basic as basic_plugin
 from plugins.dashboard_auth._shared import SkipRegistration
 from tools.environments.local import _sanitize_subprocess_env, build_subprocess_env, hermes_subprocess_env
-from tools.environments.local_env_policy import _ALWAYS_STRIP_KEYS, _HERMES_PROVIDER_ENV_FORCE_PREFIX
+from terminal_backends.local_env_policy import _ALWAYS_STRIP_KEYS, _HERMES_PROVIDER_ENV_FORCE_PREFIX
 
 
 _TIER1_SAMPLE = {
