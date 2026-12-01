@@ -47,6 +47,7 @@ After difficult/iterative tasks, offer to save as a skill. If a skill you loaded
     - p5js: p5.js sketches: gen art, shaders, interactive, 3D.
     - popular-web-designs: 54 real design systems (Stripe, Linear, Vercel) as HTML/CSS.
     - songwriting-and-ai-music: Songwriting craft and Suno AI music prompts.
+  - sdlc-review: Review Kanban handoffs and route verified outcomes.
   email:
     - email-inbox-triage: Triage an inbox: prioritize threads, draft replies safely.
     - himalaya: Himalaya CLI: IMAP/SMTP email from terminal.
@@ -83,7 +84,7 @@ Only proceed without loading a skill if genuinely none are relevant to the task.
 
 Active Hermes profile: default. Other profiles (if any) live under <HERMES_HOME>/profiles/<name>/. Each profile has its own skills/, plugins/, cron/, and memories/ that affect a different session than this one. Do not modify another profile's skills/plugins/cron/memories unless the user explicitly directs you to.
 
-Conversation started: Thursday, January 15, 2026 (UTC, UTC+00:00)
+Conversation started: Thursday, January 15, 2026 (Australia/Melbourne, UTC, UTC+00:00)
 Model: anthropic/claude-sonnet-4.5
 Platform: desktop
 
@@ -91,7 +92,7 @@ Platform: desktop
 
 Host: <HOST_OS>
 User home directory: <HOME>
-Current working directory: <HOME>/plain
+Current working directory: /opt/data/workspace
 Scratch directory: <HERMES_HOME>/cache/scratch (TMPDIR points here; write temporary files and probes there, never under the system temp dir; entries idle for 24h are pruned)
 
 <!-- End Hermes runtime environment -->
