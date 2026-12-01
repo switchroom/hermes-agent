@@ -464,7 +464,7 @@ def resolve_delegate_coding_root(
     ``repo_root``, is not an error: that child starts with no worktree.
     The parent checkout is a coding root only when isolation is on.
     """
-    from tools.subagent_worktree import resolve_repo_root
+    from agent.subagents.worktree import resolve_repo_root
 
     if isinstance(repo_root, str) and repo_root.strip():
         resolved = resolve_repo_root(repo_root.strip())
@@ -515,7 +515,7 @@ def _run_single_child(
     _preflight_id = getattr(child, "_subagent_id", None)
     needs_worktree = _requires_isolated_worktree(child)
     _preflight_id = _preflight_id if needs_worktree else f"delegate:{task_index}"
-    from tools.delegate_tool_resumable import release_unstarted
+    from agent.subagents.resumable import release_unstarted
     try:
         run = _ChildRun(child, parent_agent, task_index, goal, _preflight_id, child_progress_cb)
         if needs_worktree:
@@ -539,7 +539,7 @@ def _run_single_child(
         run.subagent_id = _subagent_id
         run.heartbeat = heartbeat
         if needs_worktree:  # seeded before the heartbeat existed: hook its durable checkpoint now
-            from tools.delegate_tool_resumable import checkpoint
+            from agent.subagents.resumable import checkpoint
             heartbeat.checkpoint = lambda: checkpoint(run)
     except BaseException:
         # Nothing below runs, so a continued child's durable claim is handed back here.

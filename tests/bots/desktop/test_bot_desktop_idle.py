@@ -288,8 +288,8 @@ def test_a_sealed_payload_never_gets_the_source_install_launcher_it_does_not_hav
     root = tmp_path / "opt-hermes"
     python = _sealed_payload(root)
 
-    command = _launchers.installation_command(root, module="tools.bot_desktop.idle_watch")
-    assert command == _launchers.runtime_command(root, module="tools.bot_desktop.idle_watch")
+    command = _launchers.installation_command(root, module="bots.desktop.idle_watch")
+    assert command == _launchers.runtime_command(root, module="bots.desktop.idle_watch")
     assert command[0] == str(python.resolve())
     assert not any(".hermes" in part for part in command)
     assert _launchers.installation_command(root, ["gateway", "run"]) == _launchers.runtime_command(

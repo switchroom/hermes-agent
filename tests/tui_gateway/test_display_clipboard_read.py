@@ -8,12 +8,12 @@ from __future__ import annotations
 import pytest
 
 from tests.bot_desktop_lease import reset_lease
-from tools.bot_desktop import clipboard as bd_clipboard
+from bots.desktop import clipboard as bd_clipboard
 
 
 @pytest.fixture
 def lease_mod():
-    from tools.bot_desktop import lease
+    from bots.desktop import lease
     reset_lease()
     yield lease
     reset_lease()
@@ -35,7 +35,7 @@ def _call(method, params):
 @pytest.fixture
 def viewer(monkeypatch, tmp_path):
     """A viewer id minted for this connection by display.observe."""
-    from tools.bot_desktop import runtime
+    from bots.desktop import runtime
     monkeypatch.setattr(runtime, "rfb_socket_path", lambda: tmp_path / "rfb.sock")
     return _call("display.observe", {})["result"]["viewer_id"]
 

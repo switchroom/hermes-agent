@@ -12,7 +12,7 @@ import pytest
 
 from tools import approval
 from tools import approval_context
-from tools import approval_prompt
+from approval import prompt
 from tools.approval import request_tool_approval
 from tools.computer_use import tool as cua_tool
 

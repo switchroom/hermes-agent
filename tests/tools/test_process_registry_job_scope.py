@@ -304,8 +304,8 @@ def test_helper_crash_retains_nonquiescent_receipt_and_refuses_stop_success(jobs
 def test_unresolved_native_scope_receipt_does_not_expire_with_output_history(jobs, monkeypatch):
     import time
     from agent import runtime_session_store
-    from tools.process_registry_output_log import worker_output_log
-    from tools.process_registry_results import RESULT_RETENTION_SECONDS
+    from terminal_backends.process_registry_output_log import worker_output_log
+    from terminal_backends.process_registry_results import RESULT_RETENTION_SECONDS
     from tools.process_registry_job import read_job_receipt
     job = jobs('detached')
     child = job.fixture_identity('detached')

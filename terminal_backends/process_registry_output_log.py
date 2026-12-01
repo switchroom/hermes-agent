@@ -237,7 +237,7 @@ class ProcessOutputLogMixin:
     def _collect_unit_log(self, session, *, _original_publisher=False):
         """Collect final original bytes only after native unit emptiness and reader completion."""
         from tools.process_registry_job import job_quiescent, read_job_receipt
-        from tools.process_registry_results import save_completed_result
+        from terminal_backends.process_registry_results import save_completed_result
         reader = session._reader_thread
         publisher = _original_publisher and (reader is None or reader is threading.current_thread())
         if not job_quiescent(session) or (reader is not None and not publisher and not session._completion_event.wait(1.0)):

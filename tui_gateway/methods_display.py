@@ -181,7 +181,7 @@ def _(rid, params: dict) -> dict:
     human); a watcher or an agent-held screen gets a refusal. The lease is re-read after the (blocking)
     selection read: a takeover that landed meanwhile means the text may be the new holder's, so it is dropped.
     The text is never logged."""
-    from tools.bot_desktop import clipboard as _bd_clipboard, lease as _bd_lease
+    from bots.desktop import clipboard as _bd_clipboard, lease as _bd_lease
     viewer_id = str(params.get("viewer_id") or "").strip()
     if (refused := _foreign_viewer_id(rid, viewer_id)) is not None:
         return refused

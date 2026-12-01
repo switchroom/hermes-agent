@@ -672,7 +672,7 @@ jobs:
       && needs.admit.outputs.policy == 'canary'
       && needs.publish-canary.result == 'success'
     continue-on-error: true
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ${{ github.repository == 'NousResearch/hermes-agent' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     environment: release-signing
     timeout-minutes: 20
     env:
@@ -719,7 +719,7 @@ jobs:
       && needs.candidates-linux-arm64.outputs.linux-arm64-staged == 'true'
       && needs.candidates-linux-arm64.outputs.linux-arm64-smoke-passed == 'true'
     continue-on-error: true
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ${{ github.repository == 'NousResearch/hermes-agent' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     environment: release-signing
     timeout-minutes: 15
     env:

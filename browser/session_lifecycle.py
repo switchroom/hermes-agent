@@ -164,8 +164,8 @@ def detach_shared_browsers(profile_home: Optional[str] = None) -> int:
     Shared tabs, cookies and human control outlive that client's connections.
     Cloud, sandbox and throwaway browser lifecycles remain unchanged.
     """
-    from tools.browser_launcher import detach_browser, get_browser
-    from tools.browser_session_cdp import stop_cdp_supervisor
+    from browser.launcher import detach_browser, get_browser
+    from browser.session_cdp import stop_cdp_supervisor
     from hermes_constants import hermes_home_key
 
     bs = _bs()

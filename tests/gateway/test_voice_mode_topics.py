@@ -180,7 +180,7 @@ async def test_voice_reply_is_sent_to_its_originating_topic(tmp_path):
     event = _event(thread_id="10")
 
     with patch("tools.tts_tool.text_to_speech_tool", return_value=json.dumps({"success": True, "file_path": "/x.ogg"})), \
-         patch("tools.tts_text_normalize._strip_markdown_for_tts", side_effect=lambda text: text), \
+         patch("speech.synthesis.text_normalize._strip_markdown_for_tts", side_effect=lambda text: text), \
          patch("os.path.isfile", return_value=True), patch("os.unlink"):
         await runner._send_voice_reply(event, "Hello")
 

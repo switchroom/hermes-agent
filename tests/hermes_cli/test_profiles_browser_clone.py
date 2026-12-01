@@ -11,7 +11,7 @@ import psutil
 import pytest
 
 from hermes_cli.profiles import create_profile
-from tools.browser_launcher import running_instance
+from browser.launcher import running_instance
 
 
 @pytest.mark.platforms("linux")

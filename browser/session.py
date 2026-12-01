@@ -330,7 +330,7 @@ def _publish(cache_key: str, session_info: dict[str, Any], home_key: str) -> dic
 
 def detach_shared_browsers(profile_home: Optional[str] = None) -> int:
     """Detach a short-lived caller from its profile's persistent local browser."""
-    from tools.browser_session_lifecycle import detach_shared_browsers as detach
+    from browser.session_lifecycle import detach_shared_browsers as detach
     return detach(profile_home)
 
 

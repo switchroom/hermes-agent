@@ -21,7 +21,7 @@ def payment_prompt_check():
     from agent import vault_backends
     from tools import browser_vault_tool as vault
     from tools.browser_supervisor import SUPERVISOR_REGISTRY
-    from tools.bot_desktop import lease
+    from bots.desktop import lease
 
     supervisor = SUPERVISOR_REGISTRY.get('default')
     original_backend, original_confirm = vault_backends.backend_for_handle, vault._confirm_payment_fill
@@ -59,7 +59,7 @@ def payment_prompt_check():
 
 def vault_binding_checks():
     from tools import browser_vault_tool as vault
-    from tools.bot_desktop import lease
+    from bots.desktop import lease
 
     task, viewer = 'default', 'vault-acceptance-viewer'
     lease.acquire(viewer)
@@ -87,8 +87,9 @@ def vault_binding_checks():
 
 def client(mode):
     from hermes_constants import hermes_home_key
-    from tools import browser_launcher, browser_session
-    from tools.bot_desktop import lease
+    from browser import launcher
+    from browser import session as browser_session
+    from bots.desktop import lease
     from tools.browser_use_cli import browser_exec
 
     def execute(code):
@@ -141,8 +142,11 @@ def client(mode):
 def real_profile_client(action):
     from hermes_constants import get_hermes_home, hermes_home_key
     from hermes_cli import browser_connect
-    from tools import browser_launcher, browser_session, browser_session_cloud, browser_use_cli
-    from tools import browser_session_real_profile
+    from browser import launcher
+    from browser import session as browser_session
+    from browser import session_cloud as browser_session_cloud
+    from tools import browser_use_cli
+    from browser import session_real_profile
 
     # An empty disposable copy stands in for the user's default profile. No
     # default-browser discovery or credential snapshot is permitted in this test.
@@ -174,7 +178,7 @@ def real_profile_client(action):
 
 
 def check_real_profile(root, checks):
-    from tools import browser_launcher
+    from browser import launcher
 
     home = root / 'real-profile'
     home.mkdir(mode=0o700)
@@ -221,7 +225,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='native-browser-detach-') as directory:
         root = Path(directory)
         os.environ['HERMES_HOME'] = str(root / 'parent')
-        from tools import browser_launcher
+        from browser import launcher
         from tools.browser_use_cli import browser_exec_available
 
         if not browser_exec_available() or not browser_launcher._resolve_executable():

@@ -6,7 +6,7 @@ from contextlib import closing
 
 import pytest
 
-from tools import async_delegation as ad
+from agent.subagents import background as ad
 
 
 @pytest.mark.parametrize("stopped", [False, True])

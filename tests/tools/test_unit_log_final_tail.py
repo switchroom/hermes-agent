@@ -125,7 +125,7 @@ def _assert_final_output(output):
 
 @pytest.mark.parametrize("reload_owner", [False, True], ids=["live", "cold"])
 def test_unit_stop_collects_late_original_tail_and_rejects_stale_primary_writer(unit_log_job, reload_owner):
-    from tools.process_registry_results import load_completed_results, save_completed_result
+    from terminal_backends.process_registry_results import load_completed_results, save_completed_result
 
     module, registry, session, home, reap_child = unit_log_job
     stale = load_completed_results(owns_entry=lambda row: row["id"] == session.id, strict=True)[session.id]
@@ -217,7 +217,7 @@ def test_unit_final_collection_redecodes_split_utf8_without_duplicate_tail(unit_
 
 
 def test_finalized_retained_payload_survives_later_source_read_denial(unit_log_job):
-    from tools.process_registry_results import load_completed_results
+    from terminal_backends.process_registry_results import load_completed_results
     module, registry, session, _home, reap_child = unit_log_job
     reap_child()
     assert registry.kill_process(session.id)['status'] == 'already_exited'
@@ -268,8 +268,8 @@ def test_unit_quiescence_cannot_invent_missing_original_status(unit_log_job):
 
 def test_bound_unit_original_log_does_not_expire_after_primary_exit(unit_log_job, monkeypatch):
     from agent import runtime_session_store
-    from tools import process_registry_output_log as logs
-    from tools.process_registry_results import RESULT_RETENTION_SECONDS
+    from terminal_backends import process_registry_output_log as logs
+    from terminal_backends.process_registry_results import RESULT_RETENTION_SECONDS
     import time
     _module, registry, session, _home, reap_child = unit_log_job
     log = Path(session.output_log)

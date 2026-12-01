@@ -14,8 +14,8 @@ import textwrap
 import pytest
 
 from tests.browser.browser_launcher_fakes import kill_fake, write_fake_chromium
-from tools import browser_launcher as launcher
-from tools.bot_desktop import lease
+from browser import launcher as launcher
+from bots.desktop import lease
 
 pytestmark = [pytest.mark.platforms("linux"), pytest.mark.live_system_guard_bypass]
 REPO = Path(__file__).resolve().parents[2]
@@ -23,8 +23,9 @@ REPO = Path(__file__).resolve().parents[2]
 CLIENT = textwrap.dedent("""\
     import os, sys
     from pathlib import Path
-    from tools import browser_launcher as launcher, browser_session as session
-    from tools.bot_desktop import lease
+    from browser import launcher as launcher
+    from browser import session as session
+    from bots.desktop import lease
     from hermes_constants import hermes_home_key
     from tests.browser.browser_launcher_fakes import install_fake_chromium_identity
     binary, profile, mode = sys.argv[1:]
@@ -114,7 +115,7 @@ def test_cleanup_guard_serializes_a_real_cross_process_takeover(tmp_path):
     home = tmp_path / 'home'
     code = textwrap.dedent("""\
         import fcntl, os, sys
-        from tools.bot_desktop import lease
+        from bots.desktop import lease
         path = lease._path(sys.argv[1]).with_suffix('.lock')
         with path.open('r+') as stream:
             try:
@@ -147,7 +148,7 @@ def test_cleanup_guard_serializes_a_real_cross_process_takeover(tmp_path):
 
 def test_detaching_one_home_preserves_another_homes_live_shared_handle(tmp_path, monkeypatch):
     from tools import browser_session as session
-    from tools.browser_session_lifecycle import cleanup_browser
+    from browser.session_lifecycle import cleanup_browser
 
     binary = write_fake_chromium(tmp_path / 'chromium')
     home_a, home_b = tmp_path / 'a', tmp_path / 'b'

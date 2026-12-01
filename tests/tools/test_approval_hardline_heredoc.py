@@ -13,8 +13,8 @@ import logging
 import pytest
 
 from tools.approval import check_all_command_guards
-from tools.approval_detection import detect_hardline_command
-from tools.approval_floors import _hardline_block_result
+from approval.detection.patterns import detect_hardline_command
+from approval.floors import _hardline_block_result
 
 BLOCKED = "system shutdown/reboot"
 

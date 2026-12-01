@@ -1090,7 +1090,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
             except Exception:
                 output_complete = False
                 logger.debug("PTY output flush failed", exc_info=True)
-        from tools.process_registry_output_log import pty_exit_code
+        from terminal_backends.process_registry_output_log import pty_exit_code
         self._finish_reader(
             session, decoder, ingest, "PTY",
             pty.wait, lambda: pty_exit_code(pty),
@@ -1234,7 +1234,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
 
     def is_completion_consumed(self, session_id: str) -> bool:
         """True once wait/log/kill/acked poll consumed it; keyed by the full id, never a short prefix."""
-        from tools.process_registry_results import completed_result_consumed
+        from terminal_backends.process_registry_results import completed_result_consumed
         return session_id in self._completion_consumed or completed_result_consumed(session_id)
 
     def is_session_waiting(self, session_id: str) -> bool:

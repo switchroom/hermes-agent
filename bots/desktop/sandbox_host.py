@@ -192,7 +192,7 @@ def grab_jpeg(env: Any, published: dict[str, str], max_size: tuple[int, int], qu
 def read_clipboard(env: Any, display: str, xauthority: str) -> str:
     """The sandbox screen's CLIPBOARD text, read INSIDE the sandbox (the X socket and its cookie live there)
     by running ``x11_selection`` with the sandbox's python3. Raises ``ClipboardError``."""
-    from tools.bot_desktop import x11_selection
+    from bots.desktop import x11_selection
     source = Path(x11_selection.__file__).read_text(encoding="utf-8-sig")
     try:
         proc = streams.run_in(env, ["python3", "-c", source, display, xauthority], user=_user_for(env), timeout=15)

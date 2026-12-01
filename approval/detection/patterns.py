@@ -489,7 +489,7 @@ def _power_scan_source(command: str) -> str:
     A positive rule on purpose: anything after the heredoc, or any file write, could run the body later."""
     if "<<" not in command:
         return command
-    from tools.shell_heredoc import mask_heredoc_bodies_for_power_scan
+    from approval.detection.shell_heredoc import mask_heredoc_bodies_for_power_scan
     return mask_heredoc_bodies_for_power_scan(command)
 
 

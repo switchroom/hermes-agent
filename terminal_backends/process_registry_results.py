@@ -57,7 +57,7 @@ def _refresh_complete_payload(session, record):
     """Retry actual final data collected while this snapshot waited for file locks."""
     from agent.redact import redact_terminal_output
     from tools.process_registry import MAX_OUTPUT_CHARS
-    from tools.process_registry_output_log import unit_log_pending
+    from terminal_backends.process_registry_output_log import unit_log_pending
     with session._lock:
         if (not session._result_complete or type(session.exit_code) is not int
                 or session.completion_reason == 'lost' or unit_log_pending(session)
@@ -107,7 +107,7 @@ def save_completed_result(session) -> bool:
         from tools.process_registry import _checkpoint_path
         from tools.process_registry_handoff import merge_ownership, OWNERSHIP_FIELDS
         from tools.process_registry_job import inherit_job_scope
-        from tools.process_registry_output_log import inherit_unit_log, merge_unit_log_result, unit_log_pending
+        from terminal_backends.process_registry_output_log import inherit_unit_log, merge_unit_log_result, unit_log_pending
         checkpoint = _checkpoint_path()
         # Match the checkpoint writer's lock order. A retired/cached reader can
         # finish after handoff; merge its immutable process's committed identity
@@ -284,7 +284,7 @@ def load_completed_results(prefix: str = "", *, owns_entry=None, strict=False) -
             )
             session._completion_event.set()
             session._result_complete = complete_result(record)
-            from tools.process_registry_output_log import valid_unit_log_state
+            from terminal_backends.process_registry_output_log import valid_unit_log_state
             from tools.process_registry_job import job_quiescent, read_job_receipt
             if (session._result_complete and valid_unit_log_state(session.output_log_state)
                     and session.output_log_state['final'] and job_quiescent(session)

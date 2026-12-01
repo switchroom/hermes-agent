@@ -492,7 +492,7 @@ def _resolve_real_profile_cdp(env: dict, force_local: bool) -> Optional[str]:
     cdp, err = real_profile_cdp()
     if cdp and not err:
         from tools.browser_session_fence import remember_session
-        from tools.browser_session_real_profile import real_profile_key
+        from browser.session_real_profile import real_profile_key
         remember_session(env, {"features": {"local": True}, "cdp_url": cdp,
                                "launcher_key": real_profile_key()})
         _set_cdp_env(env, cdp)

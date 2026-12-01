@@ -9,19 +9,22 @@ import select
 import pytest
 
 from tests.browser.browser_launcher_fakes import kill_fake, write_fake_chromium
-from tools import browser_launcher as launcher
-from tools.bot_desktop import lease
+from browser import launcher as launcher
+from bots.desktop import lease
 
 pytestmark = [pytest.mark.platforms('linux'), pytest.mark.live_system_guard_bypass]
 REPO = Path(__file__).resolve().parents[2]
 CLIENT = textwrap.dedent('''\
     import atexit, os, sys
     from pathlib import Path
-    from tools import browser_launcher as launcher, browser_session as session
-    from tools import browser_use_cli as cli, browser_lightpanda as lightpanda
-    from tools import browser_session_cloud as cloud, browser_session_cdp as cdp
-    from tools import browser_session_real_profile as real_profile
-    from tools.bot_desktop import lease
+    from browser import launcher as launcher
+    from browser import session as session
+    from tools import browser_use_cli as cli
+    from browser import lightpanda as lightpanda
+    from tools import browser_session_cloud as cloud
+    from browser import session_cdp as cdp
+    from browser import session_real_profile as real_profile
+    from bots.desktop import lease
     from hermes_cli import browser_connect
     from tests.browser.browser_launcher_fakes import install_fake_chromium_identity
     binary, profile, mode = sys.argv[1:]
@@ -83,7 +86,8 @@ def test_direct_real_profile_exit_retains_and_consent_off_respects_human(tmp_pat
 
 def test_concurrent_holder_started_before_consent_cleanup_keeps_its_data(tmp_path, monkeypatch):
     from hermes_cli import browser_connect
-    from tools import browser_session_cloud as cloud, browser_session_real_profile as real_profile
+    from tools import browser_session_cloud as cloud
+    from browser import session_real_profile as real_profile
     from tests.browser.browser_launcher_fakes import install_fake_chromium_identity
 
     binary = write_fake_chromium(tmp_path / 'chromium')
@@ -142,7 +146,7 @@ def test_snapshot_deletion_keeps_the_native_cross_process_launch_lock(tmp_path, 
         if Path(path) == profile:
             state = launcher._shared_state_dir(str(profile))
             code = "from pathlib import Path; import sys; " \
-                   "from tools.browser_launcher_holders import records_lock; " \
+                   "from browser.launcher_holders import records_lock; " \
                    "\nwith records_lock(Path(sys.argv[1]),blocking=False) as held: print(held)"
             result = subprocess.run([sys.executable, '-c', code, str(state)], cwd=REPO,
                                     capture_output=True, text=True, timeout=20, check=True)

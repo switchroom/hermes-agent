@@ -65,7 +65,7 @@ class ProcessCheckpointMixin:
                     if not self._collect_unit_log(session):
                         raise OSError('original native unit output is not collected')
                 else:
-                    from tools.process_registry_results import save_completed_result
+                    from terminal_backends.process_registry_results import save_completed_result
                     if ((session._reader_thread is not None and not session._completion_event.wait(1.0))
                             or not session.exited
                             or not save_completed_result(session)):
@@ -81,7 +81,7 @@ class ProcessCheckpointMixin:
     def _refuse_backend_stop(self, session, consume_output):
         """The opaque wrapper API supplies no birth-bound job/tree cleanup proof."""
         from tools.process_registry import _completion_output
-        from tools.process_registry_results import save_completed_result
+        from terminal_backends.process_registry_results import save_completed_result
         with session._lock:
             session._scope_stop_pending = True
             if consume_output:
@@ -161,7 +161,7 @@ class ProcessCheckpointMixin:
             # table is not a cleanup verdict for another interpreter's processes.
             with _FileLock(path.with_name(path.name + ".lock")):
                 from tools.process_registry_handoff import merge_ownership, OWNERSHIP_FIELDS
-                from tools.process_registry_results import completed_ownership
+                from terminal_backends.process_registry_results import completed_ownership
                 try:
                     previous = json.loads(path.read_text(encoding='utf-8-sig'))
                 except FileNotFoundError:
@@ -187,7 +187,7 @@ class ProcessCheckpointMixin:
                 updates = merge_ownership(entries, previous)
                 updates.update(merge_ownership(entries, receipts))
                 capabilities = inherit_job_scope(entries, [*previous, *receipts])
-                from tools.process_registry_output_log import inherit_unit_log, finalized_unit_result
+                from terminal_backends.process_registry_output_log import inherit_unit_log, finalized_unit_result
                 inherit_unit_log(entries, [*previous, *receipts])
                 retained = {entry['id']: entry for entry in receipts}
                 for entry in entries:

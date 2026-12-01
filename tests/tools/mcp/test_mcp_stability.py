@@ -275,10 +275,10 @@ class TestStdioPgroupReaping:
 
     def test_kill_orphaned_signals_group_after_leader_exits(self):
         """A dead leader's marked descendants get TERM and KILL through stable pidfds."""
-        from tools.mcp_tool_lifecycle import (
+        from tools.mcp.lifecycle import (
             _kill_orphaned_mcp_children, _orphan_stdio_pids, _stdio_pgids,
             _stdio_spawn_markers, _stdio_starttimes)
-        from tools.mcp_tool import _lock
+        from tools.mcp.client import _lock
 
         self._reset_state()
         fake_pid = 484848
@@ -288,12 +288,12 @@ class TestStdioPgroupReaping:
             _stdio_starttimes[fake_pid] = 444444
             _stdio_spawn_markers[fake_pid] = "original-spawn"
 
-        with patch("tools.mcp_tool_lifecycle._leader_start_time", return_value=None), \
-             patch("tools.mcp_tool.os.killpg") as mock_killpg, \
-             patch("tools.mcp_tool_lifecycle._marked_group_pids", return_value=[fake_pid + 1]), \
-             patch("tools.mcp_tool_lifecycle._signal_marked_group") as mock_signal_marked, \
+        with patch("tools.mcp.lifecycle._leader_start_time", return_value=None), \
+             patch("tools.mcp.client.os.killpg") as mock_killpg, \
+             patch("tools.mcp.lifecycle._marked_group_pids", return_value=[fake_pid + 1]), \
+             patch("tools.mcp.lifecycle._signal_marked_group") as mock_signal_marked, \
              patch("gateway.status._pid_exists", return_value=False), \
-             patch("tools.mcp_tool.time.sleep"):
+             patch("tools.mcp.client.time.sleep"):
             _kill_orphaned_mcp_children()
 
         mock_signal_marked.assert_any_call(fake_pid, "original-spawn", signal.SIGTERM)
@@ -302,10 +302,10 @@ class TestStdioPgroupReaping:
 
     def test_dead_recycled_group_without_marker_is_not_signalled(self):
         """An unrelated group with the same PGID and no spawn marker is skipped."""
-        from tools.mcp_tool_lifecycle import (
+        from tools.mcp.lifecycle import (
             _kill_orphaned_mcp_children, _orphan_stdio_pids, _stdio_pgids,
             _stdio_spawn_markers, _stdio_starttimes)
-        from tools.mcp_tool import _lock
+        from tools.mcp.client import _lock
 
         self._reset_state()
         fake_pid = 484849
@@ -314,12 +314,12 @@ class TestStdioPgroupReaping:
             _stdio_pgids[fake_pid] = fake_pid
             _stdio_starttimes[fake_pid] = 444444
             _stdio_spawn_markers[fake_pid] = "old-spawn"
-        with patch("tools.mcp_tool_lifecycle._leader_start_time", return_value=None), \
-             patch("tools.mcp_tool_lifecycle._marked_group_pids", return_value=[]), \
-             patch("tools.mcp_tool_lifecycle._signal_marked_group") as mock_signal_marked, \
-             patch("tools.mcp_tool.os.killpg") as mock_killpg, \
+        with patch("tools.mcp.lifecycle._leader_start_time", return_value=None), \
+             patch("tools.mcp.lifecycle._marked_group_pids", return_value=[]), \
+             patch("tools.mcp.lifecycle._signal_marked_group") as mock_signal_marked, \
+             patch("tools.mcp.client.os.killpg") as mock_killpg, \
              patch("gateway.status._pid_exists", return_value=False), \
-             patch("tools.mcp_tool.time.sleep"):
+             patch("tools.mcp.client.time.sleep"):
             _kill_orphaned_mcp_children()
         mock_signal_marked.assert_called_once_with(fake_pid, "old-spawn", signal.SIGTERM)
         mock_killpg.assert_not_called()
@@ -582,10 +582,10 @@ class TestStdioPgroupReaping:
 
         if not sys.platform.startswith("linux") or not hasattr(os, "pidfd_open"):
             pytest.skip("group identity check uses Linux /proc and pidfds")
-        from tools.mcp_tool_lifecycle import (
+        from tools.mcp.lifecycle import (
             _SPAWN_MARKER_ENV, _kill_orphaned_mcp_children, _orphan_stdio_pids,
             _stdio_pgids, _stdio_spawn_markers, _stdio_starttimes)
-        from tools.mcp_tool import _lock
+        from tools.mcp.client import _lock
 
         child_pid_file = tmp_path / "unrelated.pid"
         parent_script = tmp_path / "unrelated_parent.py"

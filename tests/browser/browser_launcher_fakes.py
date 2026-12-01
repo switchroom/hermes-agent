@@ -79,7 +79,7 @@ def install_fake_chromium_identity(script: Path) -> None:
     """
     import psutil
 
-    from tools import browser_launcher as launcher
+    from browser import launcher as launcher
 
     original = launcher._verified_local_chromium
 

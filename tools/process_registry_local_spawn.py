@@ -27,7 +27,7 @@ def spawn_local_pipe(registry, session, safe_command, env_vars, pty_scope_attemp
     output = facade.open_output_log(log) if log else facade.subprocess.PIPE
     try:
         if log and session.systemd_unit:
-            from tools.process_registry_output_log import bind_unit_log
+            from terminal_backends.process_registry_output_log import bind_unit_log
             bind_unit_log(session, output)
         proc = registry._spawn_job(
             session, argv, session.persist_on_release,
