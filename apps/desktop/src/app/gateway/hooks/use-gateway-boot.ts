@@ -560,6 +560,44 @@ export function useGatewayBoot({
       probe: () => probeGatewayLiveness(gateway)
     })
 
+    // After a successful re-dial: drop state keyed by the dead runtime ids and refresh what the
+    // restarted backend owns. Split out of attemptReconnect to keep its branch count under the cap.
+    const resyncAfterReconnect = async (
+      conn: Parameters<typeof primaryRuntimeConnectionId>[0],
+      manual?: { profile: string; activationEpoch: number }
+    ) => {
+      // A respawned backend re-mints (recycles) runtime ids, so any tile's
+      // bound runtime id is now stale — drop them so each tile re-resumes.
+      // A legacy remote primary has no registry identity to scope by; fall
+      // back to preserving only Bot runtimes owned by provably-live
+      // secondaries so the restarted backend's own tiles still rebind.
+      const primaryConnectionId = primaryRuntimeConnectionId(conn)
+      resetTileRuntimeBindings(
+        manual && primaryConnectionId
+          ? { connectionId: primaryConnectionId, profile: manual.profile }
+          : (primaryConnectionId ?? { liveConnectionIds: liveSecondaryConnectionIds() })
+      )
+      // The status-stack poll guard latches session ids the OLD runtime
+      // reported gone (4001). A respawned backend re-mints runtimes, so
+      // those ids may be live again after re-resume — clear the latch with
+      // the same lifetime as the runtime bindings it shadows.
+      resetBackgroundPollingGuard()
+
+      // Same staleness, other half: pre-reconnect busy flags are keyed by
+      // those dead runtime ids and would never receive their terminal
+      // busy:false — clear them or the sidebar running arc lies forever
+      // (#53902/#73082). A genuinely live turn re-asserts busy on its next
+      // post-reconnect event.
+      // A manual retry may finish after the user has moved to another route.
+      if (!manual || (isActivePrimary() && gatewayActivationEpoch() === manual.activationEpoch)) {
+        reconcileBusyStatesOnReconnect()
+        await Promise.all([
+          callbacksRef.current.refreshHermesConfig().catch(() => undefined),
+          callbacksRef.current.refreshSessions().catch(() => undefined)
+        ])
+      }
+    }
+
     const attemptReconnect = async (
       manual?: { profile: string; activationEpoch: number },
       source: ReconnectAttemptSource = 'backoff'
@@ -644,36 +682,7 @@ export function useGatewayBoot({
           return
         }
 
-        // A respawned backend re-mints (recycles) runtime ids, so any tile's
-        // bound runtime id is now stale — drop them so each tile re-resumes.
-        // A legacy remote primary has no registry identity to scope by; fall
-        // back to preserving only Bot runtimes owned by provably-live
-        // secondaries so the restarted backend's own tiles still rebind.
-        const primaryConnectionId = primaryRuntimeConnectionId(conn)
-        resetTileRuntimeBindings(
-          manual && primaryConnectionId
-            ? { connectionId: primaryConnectionId, profile: manual.profile }
-            : (primaryConnectionId ?? { liveConnectionIds: liveSecondaryConnectionIds() })
-        )
-        // The status-stack poll guard latches session ids the OLD runtime
-        // reported gone (4001). A respawned backend re-mints runtimes, so
-        // those ids may be live again after re-resume — clear the latch with
-        // the same lifetime as the runtime bindings it shadows.
-        resetBackgroundPollingGuard()
-
-        // Same staleness, other half: pre-reconnect busy flags are keyed by
-        // those dead runtime ids and would never receive their terminal
-        // busy:false — clear them or the sidebar running arc lies forever
-        // (#53902/#73082). A genuinely live turn re-asserts busy on its next
-        // post-reconnect event.
-        // A manual retry may finish after the user has moved to another route.
-        if (!manual || (isActivePrimary() && gatewayActivationEpoch() === manual.activationEpoch)) {
-          reconcileBusyStatesOnReconnect()
-          await Promise.all([
-            callbacksRef.current.refreshHermesConfig().catch(() => undefined),
-            callbacksRef.current.refreshSessions().catch(() => undefined)
-          ])
-        }
+        await resyncAfterReconnect(conn, manual)
       } catch (err) {
         // OAuth session expired mid-reconnect: surface the actionable "sign in
         // again" recovery overlay once instead of silently looping the backoff
