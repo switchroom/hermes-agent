@@ -192,7 +192,7 @@ class TestReapUntrackedGroupGuard:
         recorded at spawn; no group primitive is consulted or signalled."""
         from unittest.mock import MagicMock
 
-        from tools.process_registry import ProcessRegistry, ProcessSession
+        from terminal_backends.process_registry import ProcessRegistry, ProcessSession
 
         reg = ProcessRegistry()
         proc = MagicMock()
@@ -215,7 +215,7 @@ class TestReapUntrackedGroupGuard:
     def test_group_leader_child_is_reaped(self, monkeypatch):
         """Control: a real start_new_session child whose recorded start time
         still matches is terminated."""
-        from tools.process_registry import ProcessRegistry, ProcessSession
+        from terminal_backends.process_registry import ProcessRegistry, ProcessSession
 
         monkeypatch.setattr(ProcessRegistry, "_daemon_term_grace_seconds",
                             staticmethod(lambda: 0.5))
@@ -239,7 +239,7 @@ class TestReapUntrackedGroupGuard:
         """Regression: a group leader whose recorded start time does not match
         (the recycled-PID shape: same numeric pid, different process) must NOT
         be signalled, even though getpgid(pid) == pid authorized the old arm."""
-        from tools.process_registry import ProcessRegistry, ProcessSession
+        from terminal_backends.process_registry import ProcessRegistry, ProcessSession
 
         monkeypatch.setattr(ProcessRegistry, "_daemon_term_grace_seconds",
                             staticmethod(lambda: 0.5))

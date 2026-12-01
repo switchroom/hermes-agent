@@ -15,7 +15,7 @@ import time
 
 
 def job_receipt_path(session_id):
-    from tools.process_registry import _checkpoint_path
+    from terminal_backends.process_registry import _checkpoint_path
     return _checkpoint_path().parent / 'logs' / 'process-output' / (session_id + '.scope.exit')
 
 
@@ -50,7 +50,7 @@ def read_job_receipt(session):
 
 def checkpoint_retains_receipt(path):
     """A scope verdict remains needed until its existing checkpoint is retired."""
-    from tools.process_registry import _checkpoint_path
+    from terminal_backends.process_registry import _checkpoint_path
     try:
         entries = json.loads(_checkpoint_path().read_text(encoding='utf-8-sig'))
         return any(path.name in (row['session_id'] + '.scope.exit', row['session_id'] + '.exit') for row in entries)

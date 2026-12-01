@@ -270,7 +270,7 @@ def test_native_session_recovers_marker_loss_and_refuses_unverified_occupied_pro
     tmp_path, monkeypatch, chromium_process, unverified,
 ):
     """The session route used by browser_exec inherits the launcher's safe attach decision."""
-    from tools import browser_session as session
+    from browser import session as session
     from browser import launcher as launcher
     from bots.desktop import placement
 
@@ -315,9 +315,10 @@ def test_native_session_recovers_marker_loss_and_refuses_unverified_occupied_pro
 def test_browser_exec_receives_recovered_native_cdp_and_refuses_unverified_owner(
     tmp_path, monkeypatch, chromium_process,
 ):
-    from tools import browser_session as session, browser_use_cli as bu_cli
+    from tools import browser_use_cli as bu_cli
+    from browser import session as session
     from browser import launcher as launcher
-    from tools import browser_session_cloud
+    from browser import session_cloud as browser_session_cloud
     from browser import session_cdp as browser_session_cdp
     from browser import session_lifecycle as browser_session_lifecycle
     from browser import lightpanda as browser_lightpanda

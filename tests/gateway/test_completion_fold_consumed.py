@@ -29,7 +29,7 @@ def _texts(queued):
 
 @pytest.mark.asyncio
 async def test_a_result_behind_a_consumed_waiting_result_queues_alone(tmp_path, monkeypatch):
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
     authority, human, complete, queued = await _discord_session(tmp_path, monkeypatch)
     try:
         await complete('proc_a')
@@ -47,7 +47,7 @@ async def test_a_result_behind_a_consumed_waiting_result_queues_alone(tmp_path, 
 
 @pytest.mark.asyncio
 async def test_a_result_that_is_itself_consumed_is_still_refused(tmp_path, monkeypatch):
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
     authority, _human, complete, queued = await _discord_session(tmp_path, monkeypatch)
     try:
         await complete('proc_a')

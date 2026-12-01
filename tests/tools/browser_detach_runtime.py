@@ -20,7 +20,7 @@ def payment_prompt_check():
     from types import SimpleNamespace
     from agent import vault_backends
     from tools import browser_vault_tool as vault
-    from tools.browser_supervisor import SUPERVISOR_REGISTRY
+    from browser.supervisor import SUPERVISOR_REGISTRY
     from bots.desktop import lease
 
     supervisor = SUPERVISOR_REGISTRY.get('default')

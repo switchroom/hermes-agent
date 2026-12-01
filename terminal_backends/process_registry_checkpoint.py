@@ -46,13 +46,13 @@ class ProcessCheckpointMixin:
             adopted = getattr(session, '_adopted_popen', False) and session.process is not None
             stopped = job_quiescent(session) or (adopted and session.process.poll() is not None)
             if stopped and session.exited:
-                from tools.process_registry import save_completed_result
+                from terminal_backends.process_registry import save_completed_result
                 stopped = ((session._reader_thread is None or session._completion_event.wait(1.0))
                            and save_completed_result(session))
             session._scope_stop_pending = not stopped
             self._write_checkpoint()
             return stopped
-        from tools.process_registry import _stop_systemd_unit
+        from terminal_backends.process_registry import _stop_systemd_unit
         proven = unit_quiescent(session)
         stopped = proven or _stop_systemd_unit(session.systemd_unit)
         session._scope_stop_pending = not stopped
@@ -80,7 +80,7 @@ class ProcessCheckpointMixin:
 
     def _refuse_backend_stop(self, session, consume_output):
         """The opaque wrapper API supplies no birth-bound job/tree cleanup proof."""
-        from tools.process_registry import _completion_output
+        from terminal_backends.process_registry import _completion_output
         from terminal_backends.process_registry_results import save_completed_result
         with session._lock:
             session._scope_stop_pending = True

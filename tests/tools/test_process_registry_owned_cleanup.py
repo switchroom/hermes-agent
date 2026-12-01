@@ -1,5 +1,5 @@
 """Native timeout cleanup preserves earlier work and carries the captured owner scope."""
-from tools.process_registry import ProcessRegistry
+from terminal_backends.process_registry import ProcessRegistry
 from tests.tools.test_process_registry import _make_session
 
 

@@ -54,7 +54,7 @@ def _process_start_known(value):
 
 def completion_consumed(runner, event):
     """The running turn (process log/wait) or a Stop's kill already consumed this completion."""
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
     return process_registry.is_completion_consumed(event.get('session_id'))
 
 
@@ -763,7 +763,7 @@ async def admit_automation(authority, adapter, event, identity, replaces=None, f
     def producer_gate():
         # Owner memory only: a malformed completion identity, or a result the running turn (or a
         # Stop's kill) already consumed, refuses this new write.
-        from tools.process_registry import process_registry
+        from terminal_backends.process_registry import process_registry
         for producer in completions:
             if len(producer) != 3 or not _process_start_known(producer[2]):
                 return GateRefusal('invalid_params')

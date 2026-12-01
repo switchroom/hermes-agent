@@ -315,7 +315,7 @@ def _eval_js_secret(task_id: str, expression: str) -> dict[str, Any]:
             return _page_eval(page, task_id, expression, secret=True)
         # Plugin-owned pages have no captured CDP socket. Preserve their
         # transport and re-admit the task's display lease at the write.
-        from tools.browser_session import session_for_task
+        from browser.session import session_for_task
         from tools.browser_session_fence import run_fenced
         out = run_fenced(session_for_task(task_id), lambda: _page_eval(page, task_id, expression, secret=True))
         return {**out, "error_type": out["code"]} if out.get("code") and not out.get("success") else out
@@ -355,7 +355,7 @@ def _human_lease_refusal(task_id: str) -> Optional[dict[str, Any]]:
 
 
 def _bot_desktop_browser_session(task_id: Optional[str]) -> bool:
-    from tools.browser_session import session_for_task, shares_bot_desktop_browser
+    from browser.session import session_for_task, shares_bot_desktop_browser
     return shares_bot_desktop_browser(session_for_task(task_id))
 
 

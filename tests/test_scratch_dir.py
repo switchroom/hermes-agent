@@ -712,7 +712,7 @@ def test_prune_keeps_entry_a_registered_hermes_process_works_in_but_reaps_orphan
     process registry's ``processes.json``) is never reaped, and the idle entry it works in is
     kept with an audit line. The orphaned grandchild of a registered shell that already exited
     is no longer Hermes' — it is still reaped and its entry removed. Red on the cwd-only reap."""
-    from tools.process_registry import ProcessRegistry, _find_shell
+    from terminal_backends.process_registry import ProcessRegistry, _find_shell
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     scratch = get_scratch_dir(tmp_path, prune=False)
@@ -824,7 +824,7 @@ def test_prune_owner_lookup_survives_symlinked_scratch_and_drops_orphaned_mcp_he
 @pytest.mark.platforms('linux')
 def test_prune_keeps_native_lane_descendants_until_actual_scope_stop(tmp_path, monkeypatch):
     """A primary shell exit leaves its detached descendants inside the native job."""
-    from tools.process_registry import ProcessRegistry
+    from terminal_backends.process_registry import ProcessRegistry
     from tools.process_registry_job import read_job_receipt, job_quiescent
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
     scratch = get_scratch_dir(tmp_path, prune=False)

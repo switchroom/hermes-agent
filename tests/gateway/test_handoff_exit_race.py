@@ -12,7 +12,7 @@ from tests.waiting import wait_until
 @pytest.mark.asyncio
 @pytest.mark.parametrize("write_refused", [False, True])
 async def test_handoff_ack_requires_durable_parent_if_reader_exits_during_commit(tmp_path, monkeypatch, write_refused):
-    from tools import process_registry as module
+    from terminal_backends import process_registry as module
     from agent.subagents.spawn import _unregister_subagent
     from tools.process_registry_handoff import handoff_process
     registry = module.ProcessRegistry()

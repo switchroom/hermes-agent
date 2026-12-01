@@ -10,7 +10,7 @@ from tests.waiting import wait_until
 @pytest.mark.parametrize('refuse_final', [False, True], ids=['final-written', 'final-refused'])
 @pytest.mark.parametrize('cached_writer', [False, True], ids=['original-object', 'cached-reloaded-partial'])
 def test_late_partial_stop_writer_cannot_overwrite_original_final_result(tmp_path, monkeypatch, cached_writer, refuse_final):
-    from tools import process_registry as module
+    from terminal_backends import process_registry as module
     from terminal_backends import process_registry_results as results
     from agent import redact
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))

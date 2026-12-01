@@ -104,7 +104,7 @@ def _context_pruned_argument_paths(tool_name: str, args: Any) -> list[str]:
 
 def record_persisted_path_for_stub(agent, tool_call_id: str, function_result) -> None:
     """Record the spillover file path so a later result-reference stub can't dangle (best-effort)."""
-    from tools.tool_result_storage import extract_persisted_path
+    from tools.results import extract_persisted_path
 
     try:
         candidates = [function_result] if isinstance(function_result, str) else [

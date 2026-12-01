@@ -7,7 +7,8 @@ import pytest
 
 from browser import launcher as launcher
 from browser import session as session
-from tools import browser_supervisor, browser_use_cli, browser_vault_tool as vault
+from tools import browser_use_cli, browser_vault_tool as vault
+from browser import supervisor as browser_supervisor
 from bots.desktop import lease, runtime
 
 pytestmark = pytest.mark.platforms('linux')

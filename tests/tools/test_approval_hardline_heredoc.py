@@ -12,7 +12,7 @@ import logging
 
 import pytest
 
-from tools.approval import check_all_command_guards
+from approval.gate import check_all_command_guards
 from approval.detection.patterns import detect_hardline_command
 from approval.floors import _hardline_block_result
 
@@ -140,7 +140,7 @@ def test_other_hardline_rules_still_read_data_bodies():
 
 def test_a_blocked_command_is_logged_in_full_but_bounded(caplog):
     command = "reboot " + "x" * 6000
-    with caplog.at_level(logging.WARNING, logger="tools.approval"):
+    with caplog.at_level(logging.WARNING, logger="approval.gate"):
         result = _hardline_block_result(BLOCKED, command)
     assert result["hardline"] is True
     (record,) = [r for r in caplog.records if "Hardline block" in r.getMessage()]

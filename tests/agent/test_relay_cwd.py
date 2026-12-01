@@ -126,7 +126,7 @@ def test_absolute_local_symlink_keeps_logical_cwd(tmp_path, monkeypatch):
         "gateway.session_context.get_session_env", lambda _name, default: default
     )
     monkeypatch.setattr(
-        "tools.terminal_scope.terminal_env", lambda _name, default: default
+        "terminal_backends.terminal_scope.terminal_env", lambda _name, default: default
     )
 
     assert logical.resolve() == target

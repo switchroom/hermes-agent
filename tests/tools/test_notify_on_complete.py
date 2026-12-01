@@ -177,7 +177,7 @@ class TestCheckpointNotify:
         """Old checkpoint entries without the field default to False."""
         import shlex
         import sys
-        from tools import process_registry as module
+        from terminal_backends import process_registry as module
         monkeypatch.setenv('HERMES_HOME', str(tmp_path))
         monkeypatch.setattr(module, '_systemd_run_user_scope_available', lambda: False)
         session = registry.spawn_local('exec ' + shlex.join([

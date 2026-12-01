@@ -68,7 +68,7 @@ class Parent:
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['native', 'cold', 'late-finalize'])
 async def test_handoff_after_child_retirement_survives_stale_writers_and_stop(tmp_path, monkeypatch, mode):
-    from tools import process_registry as module
+    from terminal_backends import process_registry as module
     from agent.subagents.spawn import _unregister_subagent
     from tools.process_registry_handoff import handoff_process
     from terminal_backends.process_registry_results import load_completed_results, save_completed_result
@@ -158,7 +158,7 @@ async def test_handoff_after_child_retirement_survives_stale_writers_and_stop(tm
 
 
 def test_failed_handoff_write_retains_child_identity(tmp_path, monkeypatch):
-    from tools import process_registry as module
+    from terminal_backends import process_registry as module
     from agent.subagents.spawn import _unregister_subagent
     from tools.process_registry_handoff import handoff_process
     import utils

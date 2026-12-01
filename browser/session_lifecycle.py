@@ -170,7 +170,7 @@ def detach_shared_browsers(profile_home: Optional[str] = None) -> int:
 
     bs = _bs()
     home_key = hermes_home_key(profile_home) if profile_home else hermes_home_key()
-    from tools.browser_supervisor import SUPERVISOR_REGISTRY
+    from browser.supervisor import SUPERVISOR_REGISTRY
     SUPERVISOR_REGISTRY.stop_shared_home(home_key)
     with bs._cleanup_lock:
         sessions = list(bs._active_sessions.items())

@@ -28,7 +28,8 @@ async def spawn(registry, root, command, *, parent='s', route='route'):
 async def test_original_reader_keeps_metadata_out_of_later_profile(tmp_path, monkeypatch, explicit_home):
     from gateway.session_ancillary import stop_session_processes
     from hermes_constants import get_hermes_home, set_hermes_home_override, reset_hermes_home_override
-    from tools import process_registry as module, process_registry_job as jobs
+    from tools import process_registry_job as jobs
+    from terminal_backends import process_registry as module
     home_a, home_b = tmp_path / 'prior', tmp_path / 'current'
     home_a.mkdir()
     home_b.mkdir()

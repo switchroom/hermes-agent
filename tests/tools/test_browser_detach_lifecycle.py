@@ -147,7 +147,7 @@ def test_cleanup_guard_serializes_a_real_cross_process_takeover(tmp_path):
 
 
 def test_detaching_one_home_preserves_another_homes_live_shared_handle(tmp_path, monkeypatch):
-    from tools import browser_session as session
+    from browser import session as session
     from browser.session_lifecycle import cleanup_browser
 
     binary = write_fake_chromium(tmp_path / 'chromium')

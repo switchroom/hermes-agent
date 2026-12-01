@@ -108,7 +108,7 @@ def refresh_ownership(registry):
     """
     import json
     from hermes_cli.active_sessions import _FileLock
-    from tools.process_registry import _checkpoint_path
+    from terminal_backends.process_registry import _checkpoint_path
     from terminal_backends.process_registry_results import completed_ownership
     with registry._lock:
         entries = [dict(session_id=p.id, **dict(zip((*OWNERSHIP_FIELDS, 'pid', 'host_start_time'), ownership_identity(p))))
@@ -220,8 +220,8 @@ def prune_finished(registry):
     """Drop expired, then oldest-over-cap finished sessions (caller holds the registry lock); keep
     systemd-scoped sessions, pending scope stops and unpublished notices."""
     import time
-    from tools import process_registry as facade
-    from tools.process_registry_awaiting import retained_for_delivery
+    from terminal_backends import process_registry as facade
+    from agent.completion_notices.awaiting import retained_for_delivery
     now = time.time()
     prunable = {sid: s for sid, s in registry._finished.items()
                 if not s.systemd_unit and not getattr(s, "_scope_stop_pending", False)

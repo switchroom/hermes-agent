@@ -15,7 +15,7 @@ pytestmark = pytest.mark.platforms('linux')
 
 @pytest.mark.parametrize('failure', ['pipe-read', 'pty-read', 'decoder-final', 'append'])
 def test_original_stream_failure_never_becomes_a_complete_empty_result(tmp_path, monkeypatch, failure):
-    from tools import process_registry as module
+    from terminal_backends import process_registry as module
     from tools.process_registry_job import job_quiescent
     monkeypatch.setattr(module, 'worker_output_log', lambda session_id: None)
     monkeypatch.setattr(module, '_systemd_run_user_scope_available', lambda: False)

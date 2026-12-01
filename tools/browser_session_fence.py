@@ -59,7 +59,7 @@ def profile_matches(session_info):
 
 def run_vault_io(supervisor, task_id, operation):
     """Re-admit page I/O on its captured socket after prompts or connection replacement."""
-    from tools.browser_session import session_for_task
+    from browser.session import session_for_task
 
     info = getattr(supervisor, "browser_session_info", None)  # a bare test double has none
     if info is None:
@@ -68,7 +68,7 @@ def run_vault_io(supervisor, task_id, operation):
 
 
 def connect_vault(task_id, info, endpoint, policy, timeout):
-    from tools.browser_supervisor import SUPERVISOR_REGISTRY
+    from browser.supervisor import SUPERVISOR_REGISTRY
 
     def attach():
         return {'supervisor': SUPERVISOR_REGISTRY.get_or_start(

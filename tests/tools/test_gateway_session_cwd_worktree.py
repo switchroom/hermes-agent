@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools.approval_context import reset_current_session_key, set_current_session_key
+from approval.context import reset_current_session_key, set_current_session_key
 from agent.subagents.child_run import _create_isolated_worktree
 from tools.terminal_tool import (
     clear_session_cwd,
@@ -217,7 +217,7 @@ def test_sibling_readers_use_the_gateway_session_key(tmp_path, cwd_keys, monkeyp
     token = set_current_session_key(session_key)
     try:
         from tools.code_execution_env import _resolve_child_cwd
-        from tools.file_tools_paths import _authoritative_workspace_root
+        from terminal_backends.workspace_paths import _authoritative_workspace_root
 
         assert _authoritative_workspace_root(session_id) == str(repo)
         assert _resolve_child_cwd("project", str(plain), session_id) == str(repo)
@@ -242,7 +242,7 @@ def test_child_worktree_wins_over_inherited_gateway_key(tmp_path, cwd_keys, monk
     monkeypatch.setenv("TERMINAL_CWD", str(parent_repo))
     token = set_current_session_key(session_key)
     try:
-        from tools.file_tools_paths import _authoritative_workspace_root
+        from terminal_backends.workspace_paths import _authoritative_workspace_root
 
         assert _authoritative_workspace_root(child_id) == str(worktree)
         plan = _plan_execution("pwd", task_id=child_id, timeout=30, background=False, _host_local=False)

@@ -298,7 +298,7 @@ class WorkerControls:
                 or len(frame['value']) > 16384):
             raise ValueError('invalid_managed_control')
         if frame['type'] == 'approval':
-            from tools.approval import resolve_gateway_approval
+            from approval.gate import resolve_gateway_approval
             if frame['value'] not in {'once', 'deny', 'session', 'always'}:
                 raise ValueError('invalid_managed_control')
             resolve_gateway_approval(self.route, frame['value'], request_id=frame['prompt_id'])

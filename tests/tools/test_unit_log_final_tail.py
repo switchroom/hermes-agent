@@ -18,7 +18,7 @@ pytestmark = pytest.mark.platforms("linux")
 
 @pytest.fixture
 def unit_log_job(tmp_path, monkeypatch, request):
-    from tools import process_registry as module
+    from terminal_backends import process_registry as module
 
     # Adopt and reap the actual detached child rather than leaving a zombie behind.
     libc = ctypes.CDLL(None, use_errno=True)

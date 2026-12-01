@@ -447,7 +447,7 @@ class TestSlackClarifyChoiceAction:
 
     @pytest.mark.asyncio
     async def test_numeric_choice_preserves_every_prompt_section_in_update(self):
-        from tools import clarify_gateway as cm
+        from approval import clarify_gateway as cm
 
         adapter = _make_adapter()
         _attach_auth_runner(adapter)
@@ -533,7 +533,7 @@ class TestSlackClarifyOtherFlow:
 
     @pytest.mark.asyncio
     async def test_other_preserves_every_prompt_section_in_update(self):
-        from tools import clarify_gateway as cm
+        from approval import clarify_gateway as cm
 
         adapter = _make_adapter()
         _attach_auth_runner(adapter)

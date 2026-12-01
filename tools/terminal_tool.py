@@ -299,7 +299,7 @@ def resolve_recorded_session_cwd(task_id: Optional[str] = None) -> Optional[str]
     Empty keys are skipped so a miss does not read the shared ``default``
     bucket.
     """
-    from tools.approval_context import get_current_session_key
+    from approval.context import get_current_session_key
 
     task = str(task_id).strip() if task_id else ""
     if task:
@@ -328,7 +328,7 @@ def record_execution_cwd(task_id: Optional[str], cwd: Optional[str]) -> None:
     shell historically recorded under. A delegate child inherits that key via
     ``copy_context`` and must not move the parent's directory.
     """
-    from tools.approval_context import get_current_session_key
+    from approval.context import get_current_session_key
 
     task = str(task_id).strip() if task_id else ""
     if task:

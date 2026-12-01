@@ -16,7 +16,7 @@ from tests.waiting import wait_until
 
 @pytest.fixture
 def registry(monkeypatch):
-    from tools import process_registry as module
+    from terminal_backends import process_registry as module
     registry = module.ProcessRegistry()
     monkeypatch.setattr(module, 'process_registry', registry)
     yield registry

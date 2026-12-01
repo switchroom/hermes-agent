@@ -16,7 +16,7 @@ import pytest
 
 from hermes_cli import env_loader
 from tests.tools._child_env_fixtures import child_env, observe_child
-from tools import env_passthrough
+from terminal_backends import env_passthrough
 from terminal_backends import local, local_env_policy
 
 # Source-hydrated names no blocklist enumerates, one of them case-folded.

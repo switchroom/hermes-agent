@@ -56,7 +56,7 @@ def _result_paths():
 def _refresh_complete_payload(session, record):
     """Retry actual final data collected while this snapshot waited for file locks."""
     from agent.redact import redact_terminal_output
-    from tools.process_registry import MAX_OUTPUT_CHARS
+    from terminal_backends.process_registry import MAX_OUTPUT_CHARS
     from terminal_backends.process_registry_output_log import unit_log_pending
     with session._lock:
         if (not session._result_complete or type(session.exit_code) is not int
@@ -104,7 +104,7 @@ def save_completed_result(session) -> bool:
         assert_named_profile_home_live(directory)
         make_user_dir(directory, mode=0o700, parents=True, exist_ok=True)
         from hermes_cli.active_sessions import _FileLock
-        from tools.process_registry import _checkpoint_path
+        from terminal_backends.process_registry import _checkpoint_path
         from tools.process_registry_handoff import merge_ownership, OWNERSHIP_FIELDS
         from tools.process_registry_job import inherit_job_scope
         from terminal_backends.process_registry_output_log import inherit_unit_log, merge_unit_log_result, unit_log_pending

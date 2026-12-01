@@ -23,7 +23,7 @@ class ProcessTerminationMixin:
     def _kill_hosted(self, session, source: str, consume_output: bool) -> dict:
         """A hosted agent's process runs in its sandbox: that sandbox's own exec ends it. The host-job
         proofs (pid, birth identity, cgroup scope) describe host processes and do not apply to it."""
-        from tools.process_registry import _completion_output
+        from terminal_backends.process_registry import _completion_output
         if not session.exited and session.env_ref and session.pid:
             session.env_ref.execute(f"kill {session.pid} 2>/dev/null", timeout=5)
         with session._lock:

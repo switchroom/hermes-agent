@@ -21,7 +21,7 @@ CLIENT = textwrap.dedent('''\
     from browser import session as session
     from tools import browser_use_cli as cli
     from browser import lightpanda as lightpanda
-    from tools import browser_session_cloud as cloud
+    from browser import session_cloud as cloud
     from browser import session_cdp as cdp
     from browser import session_real_profile as real_profile
     from bots.desktop import lease
@@ -86,7 +86,7 @@ def test_direct_real_profile_exit_retains_and_consent_off_respects_human(tmp_pat
 
 def test_concurrent_holder_started_before_consent_cleanup_keeps_its_data(tmp_path, monkeypatch):
     from hermes_cli import browser_connect
-    from tools import browser_session_cloud as cloud
+    from browser import session_cloud as cloud
     from browser import session_real_profile as real_profile
     from tests.browser.browser_launcher_fakes import install_fake_chromium_identity
 

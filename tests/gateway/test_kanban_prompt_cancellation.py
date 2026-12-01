@@ -29,7 +29,7 @@ async def _check_withdrawal(tmp_path, monkeypatch, failure, fixture):
     from hermes_cli import kanban_db as kb
     from hermes_cli.kanban_db_connect import connect_closing
     from gateway.session_authority import admission_row
-    from tools import clarify_gateway as clarify
+    from approval import clarify_gateway as clarify
 
     process = worker = None
     try:

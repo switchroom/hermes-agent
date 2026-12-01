@@ -135,7 +135,7 @@ class _Job:
         )
 
     def stop(self):
-        from tools.process_registry import ProcessRegistry
+        from terminal_backends.process_registry import ProcessRegistry
         from tools.process_registry_job import request_job_stop
 
         assert request_job_stop(ProcessRegistry(), self.session)
@@ -221,7 +221,7 @@ def test_primary_exit_retains_double_fork_setsid_child_until_it_is_reaped(jobs):
 
 @pytest.mark.platforms("linux")
 def test_stop_reaps_term_ignoring_and_late_fork_children_without_touching_neighbor(jobs):
-    from tools.process_registry import ProcessRegistry
+    from terminal_backends.process_registry import ProcessRegistry
     from tools.process_registry_job import request_job_stop
 
     neighbor = jobs("detached")
@@ -266,7 +266,7 @@ def test_missing_receipt_is_not_quiescence_proof_after_real_helper_exit(jobs):
 def test_helper_crash_retains_nonquiescent_receipt_and_refuses_stop_success(jobs):
     import ctypes
 
-    from tools.process_registry import ProcessRegistry
+    from terminal_backends.process_registry import ProcessRegistry
     from tools.process_registry_job import job_quiescent, request_job_stop
 
     # Adopt this fixture's orphan ourselves, so even the intentional helper crash
@@ -323,7 +323,7 @@ def test_unresolved_native_scope_receipt_does_not_expire_with_output_history(job
 
 @pytest.mark.platforms('linux')
 def test_zero_grace_preserves_no_escalation_and_reports_unknown(jobs, monkeypatch):
-    from tools.process_registry import ProcessRegistry
+    from terminal_backends.process_registry import ProcessRegistry
     from tools.process_registry_job import job_quiescent, request_job_stop
     job = jobs('stop', grace=0)
     primary = job.fixture_identity('primary')
@@ -346,7 +346,7 @@ def test_zero_grace_preserves_no_escalation_and_reports_unknown(jobs, monkeypatc
 @pytest.mark.platforms('linux')
 def test_stop_waits_for_ready_receipt_within_existing_native_deadline(jobs, monkeypatch):
     from tools import process_registry_job as native
-    from tools.process_registry import ProcessRegistry
+    from terminal_backends.process_registry import ProcessRegistry
     job = jobs('crash')
     job.fixture_identity('primary')
     read = native.read_job_receipt
