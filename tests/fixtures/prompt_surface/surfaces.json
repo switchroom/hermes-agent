@@ -1,11 +1,11 @@
 {
   "cli-code.claude": {
     "prompt_tokens": {
-      "context": 0,
-      "stable": 1225,
-      "volatile": 1292
+      "context": 134,
+      "stable": 1829,
+      "volatile": 1268
     },
-    "tool_tokens": 16249,
+    "tool_tokens": 9552,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -13,20 +13,6 @@
       "clarify",
       "delegate_task",
       "execute_code",
-      "kanban_attach",
-      "kanban_attach_url",
-      "kanban_attachments",
-      "kanban_block",
-      "kanban_comment",
-      "kanban_complete",
-      "kanban_create",
-      "kanban_heartbeat",
-      "kanban_link",
-      "kanban_list",
-      "kanban_request_changes",
-      "kanban_request_review",
-      "kanban_show",
-      "kanban_unblock",
       "memory",
       "patch",
       "read_file",
@@ -48,9 +34,9 @@
     "prompt_tokens": {
       "context": 0,
       "stable": 1225,
-      "volatile": 1292
+      "volatile": 1268
     },
-    "tool_tokens": 16249,
+    "tool_tokens": 9552,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -58,20 +44,6 @@
       "clarify",
       "delegate_task",
       "execute_code",
-      "kanban_attach",
-      "kanban_attach_url",
-      "kanban_attachments",
-      "kanban_block",
-      "kanban_comment",
-      "kanban_complete",
-      "kanban_create",
-      "kanban_heartbeat",
-      "kanban_link",
-      "kanban_list",
-      "kanban_request_changes",
-      "kanban_request_review",
-      "kanban_show",
-      "kanban_unblock",
       "memory",
       "patch",
       "read_file",
@@ -93,9 +65,9 @@
     "prompt_tokens": {
       "context": 0,
       "stable": 1646,
-      "volatile": 1291
+      "volatile": 1266
     },
-    "tool_tokens": 16249,
+    "tool_tokens": 9552,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -103,20 +75,6 @@
       "clarify",
       "delegate_task",
       "execute_code",
-      "kanban_attach",
-      "kanban_attach_url",
-      "kanban_attachments",
-      "kanban_block",
-      "kanban_comment",
-      "kanban_complete",
-      "kanban_create",
-      "kanban_heartbeat",
-      "kanban_link",
-      "kanban_list",
-      "kanban_request_changes",
-      "kanban_request_review",
-      "kanban_show",
-      "kanban_unblock",
       "memory",
       "patch",
       "read_file",
@@ -138,9 +96,9 @@
     "prompt_tokens": {
       "context": 0,
       "stable": 2420,
-      "volatile": 1288
+      "volatile": 1264
     },
-    "tool_tokens": 16249,
+    "tool_tokens": 9708,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -148,20 +106,6 @@
       "clarify",
       "delegate_task",
       "execute_code",
-      "kanban_attach",
-      "kanban_attach_url",
-      "kanban_attachments",
-      "kanban_block",
-      "kanban_comment",
-      "kanban_complete",
-      "kanban_create",
-      "kanban_heartbeat",
-      "kanban_link",
-      "kanban_list",
-      "kanban_request_changes",
-      "kanban_request_review",
-      "kanban_show",
-      "kanban_unblock",
       "memory",
       "patch",
       "read_file",
@@ -183,9 +127,9 @@
     "prompt_tokens": {
       "context": 0,
       "stable": 1225,
-      "volatile": 1292
+      "volatile": 1268
     },
-    "tool_tokens": 16249,
+    "tool_tokens": 9552,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -193,20 +137,6 @@
       "clarify",
       "delegate_task",
       "execute_code",
-      "kanban_attach",
-      "kanban_attach_url",
-      "kanban_attachments",
-      "kanban_block",
-      "kanban_comment",
-      "kanban_complete",
-      "kanban_create",
-      "kanban_heartbeat",
-      "kanban_link",
-      "kanban_list",
-      "kanban_request_changes",
-      "kanban_request_review",
-      "kanban_show",
-      "kanban_unblock",
       "memory",
       "patch",
       "read_file",
@@ -227,10 +157,10 @@
   "cron.claude": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1018,
-      "volatile": 1275
+      "stable": 1211,
+      "volatile": 1268
     },
-    "tool_tokens": 9444,
+    "tool_tokens": 9552,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -259,9 +189,9 @@
     "prompt_tokens": {
       "context": 0,
       "stable": 1495,
-      "volatile": 1293
+      "volatile": 1269
     },
-    "tool_tokens": 16905,
+    "tool_tokens": 10208,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -269,20 +199,6 @@
       "clarify",
       "delegate_task",
       "execute_code",
-      "kanban_attach",
-      "kanban_attach_url",
-      "kanban_attachments",
-      "kanban_block",
-      "kanban_comment",
-      "kanban_complete",
-      "kanban_create",
-      "kanban_heartbeat",
-      "kanban_link",
-      "kanban_list",
-      "kanban_request_changes",
-      "kanban_request_review",
-      "kanban_show",
-      "kanban_unblock",
       "memory",
       "patch",
       "react_to_message",
@@ -305,9 +221,9 @@
     "prompt_tokens": {
       "context": 0,
       "stable": 1244,
-      "volatile": 1276
+      "volatile": 1269
     },
-    "tool_tokens": 9444,
+    "tool_tokens": 9552,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -336,9 +252,9 @@
     "prompt_tokens": {
       "context": 0,
       "stable": 1330,
-      "volatile": 1293
+      "volatile": 1269
     },
-    "tool_tokens": 16249,
+    "tool_tokens": 9552,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -346,20 +262,6 @@
       "clarify",
       "delegate_task",
       "execute_code",
-      "kanban_attach",
-      "kanban_attach_url",
-      "kanban_attachments",
-      "kanban_block",
-      "kanban_comment",
-      "kanban_complete",
-      "kanban_create",
-      "kanban_heartbeat",
-      "kanban_link",
-      "kanban_list",
-      "kanban_request_changes",
-      "kanban_request_review",
-      "kanban_show",
-      "kanban_unblock",
       "memory",
       "patch",
       "read_file",

@@ -345,10 +345,6 @@ async def stop_session_processes(authority, ref, agent=None):
         logger.warning('Stop of session %s left its background processes unconfirmed', ref.session_id,
                        exc_info=True)
 
-    def lookup():
-        return locked_projection(authority, live, ref, partial(targets, _process_lineage(authority, ref, live)))
-    return await asyncio.to_thread(lookup)
-
 
 async def kill_process(connection, ref, params):
     """Desktop's per-process Stop: one process THIS session owns (the ``process.list`` rule); any
