@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import psutil
 import signal
 import sqlite3
 import subprocess
@@ -88,8 +89,7 @@ def daemon(root, home, env, *, barrier, fixture='local_recovery_daemon.py'):
     seed_offline_models_dev(env.get('HERMES_HOME', home))
     command = [sys.executable, str(root / 'tests/gateway/fixtures' / fixture)] if barrier else [sys.executable, '-m', 'gateway.run']
     with (home / ('first.log' if barrier else 'restart.log')).open('w+') as log:
-        proc = subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                start_new_session=os.name != 'nt')
+        proc = subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 120
             desc = {}
@@ -106,13 +106,19 @@ def daemon(root, home, env, *, barrier, fixture='local_recovery_daemon.py'):
             assert desc.get('state') == 'ready', log.read()
             yield proc, desc
         finally:
-            # The gateway installs plugins beside its start through child processes; killing only the daemon
-            # leaves them writing into HERMES_HOME while the caller deletes it, so take the whole session.
-            if os.name != 'nt':
-                with suppress(ProcessLookupError, PermissionError):
-                    os.killpg(proc.pid, signal.SIGKILL)
-            elif proc.poll() is None:
+            # The gateway installs plugins beside its start through child processes (uv builds into
+            # HERMES_HOME); killing only the daemon leaves them writing while the caller deletes it, so
+            # take every descendant (found before the daemon dies, while the parent links still exist).
+            try:
+                tree = psutil.Process(proc.pid).children(recursive=True)
+            except psutil.Error:
+                tree = []
+            if proc.poll() is None:
                 proc.kill()
+            for child in tree:
+                with suppress(psutil.Error):
+                    child.kill()
+            psutil.wait_procs(tree, timeout=10)
             proc.wait(timeout=10)
 
 
