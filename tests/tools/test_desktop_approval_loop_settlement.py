@@ -15,7 +15,7 @@ import time
 import pytest
 
 from approval import context as approval_context
-from tools.interrupt import set_interrupt
+from tools.context import set_interrupt
 
 
 SESSION = "desktop-approval-loop"

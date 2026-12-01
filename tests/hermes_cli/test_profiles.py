@@ -439,12 +439,17 @@ class TestCreateProfile:
         assert (cloned_browser / "Default" / "Cookies").read_text(encoding="utf-8-sig") == "jar"
 
     @pytest.mark.platforms("linux")
-    def test_clone_all_does_not_attach_to_the_source_profiles_live_browser(self, profile_env):
+    def test_clone_all_does_not_attach_to_the_source_profiles_live_browser(self, profile_env, monkeypatch):
         """Copied Chromium markers must not route the clone through the source profile's CDP port."""
         import http.server
         import threading
+        import browser.launcher as launcher
         from browser.launcher import running_instance
 
+        # This test is about which profile a clone attaches to, not about proving the lock owner is a
+        # real Chromium (tests/browser/test_bot_desktop_browser.py pins that): the pytest process holds the lock.
+        monkeypatch.setattr(launcher, "_verified_local_chromium", lambda _pid, _dir: True)
+        monkeypatch.setattr(launcher, "_owned_loopback_ports", lambda _pid: set(range(1, 65536)))
         default_home = profile_env / ".hermes"
         (default_home / "config.yaml").write_text("model: test", encoding="utf-8")
         browser_profile = default_home / "bot-desktop" / "browser-profile"
@@ -452,7 +457,8 @@ class TestCreateProfile:
 
         class _Version(http.server.BaseHTTPRequestHandler):  # a live DevTools /json/version answer
             def do_GET(self):
-                body = b'{"webSocketDebuggerUrl": "ws://127.0.0.1/devtools/browser/source"}'
+                port = self.server.server_address[1]
+                body = b'{"webSocketDebuggerUrl": "ws://127.0.0.1:%d/devtools/browser/source"}' % port
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()

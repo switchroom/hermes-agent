@@ -205,7 +205,7 @@ def _install_fake_tools_package():
     class _DummyExecutionUnknown(Exception):
         pass
 
-    sys.modules["terminal_backends.base"] = types.SimpleNamespace(
+    sys.modules["terminal_backends.environment"] = types.SimpleNamespace(
         BaseEnvironment=_DummyEnvironment,
         EnvironmentConnectionError=_DummyConnectionError,
         CommandExecutionUnknown=_DummyExecutionUnknown,

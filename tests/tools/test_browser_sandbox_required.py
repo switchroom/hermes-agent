@@ -1,7 +1,7 @@
 """Profile-scoped required Chromium sandbox policy across canonical launchers."""
 from hermes_cli.config import atomic_config_write
 from browser import launcher
-from bots.desktop import browser
+from browser import desktop_profile as browser
 import pytest
 
 
