@@ -598,6 +598,30 @@ export function useGatewayBoot({
       }
     }
 
+    // Surface a non-blocking warning once the reconnect loop has been failing for a while.
+    const escalateIfFailingLong = () => {
+      if (reconnectFailingSince === null) {
+        reconnectFailingSince = Date.now()
+      }
+
+      if (Date.now() - reconnectFailingSince >= RECONNECT_ESCALATE_AFTER_MS && !escalated) {
+        escalated = true
+        // Non-blocking: chat stays readable/draftable while we keep retrying.
+        // Settings / Gateway menu remain reachable without a modal lockout.
+        notify({
+          kind: 'warning',
+          title: translateNow('boot.errors.gatewayConnectionLost'),
+          message: translateNow('boot.errors.gatewayConnectionLostDetail'),
+          durationMs: 0,
+          action: {
+            label: translateNow('boot.errors.reconnectNow'),
+            onClick: () => void reconnectGateway().catch(() => undefined)
+          },
+          secondaryAction: RECOVERY_ACTIONS.openGateways()
+        })
+      }
+    }
+
     const attemptReconnect = async (
       manual?: { profile: string; activationEpoch: number },
       source: ReconnectAttemptSource = 'backoff'
@@ -699,26 +723,7 @@ export function useGatewayBoot({
         const retryAction = wakeRecovery.finishReconnectAttempt(attempt)
 
         if (retryAction !== 'none') {
-          if (reconnectFailingSince === null) {
-            reconnectFailingSince = Date.now()
-          }
-
-          if (Date.now() - reconnectFailingSince >= RECONNECT_ESCALATE_AFTER_MS && !escalated) {
-            escalated = true
-            // Non-blocking: chat stays readable/draftable while we keep retrying.
-            // Settings / Gateway menu remain reachable without a modal lockout.
-            notify({
-              kind: 'warning',
-              title: translateNow('boot.errors.gatewayConnectionLost'),
-              message: translateNow('boot.errors.gatewayConnectionLostDetail'),
-              durationMs: 0,
-              action: {
-                label: translateNow('boot.errors.reconnectNow'),
-                onClick: () => void reconnectGateway().catch(() => undefined)
-              },
-              secondaryAction: RECOVERY_ACTIONS.openGateways()
-            })
-          }
+          escalateIfFailingLong()
 
           if (retryAction === 'prompt') {
             clearReconnectTimer()
