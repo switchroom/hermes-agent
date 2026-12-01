@@ -146,7 +146,7 @@ def real_profile_client(action):
     from browser import session as browser_session
     from browser import session_cloud as browser_session_cloud
     from tools import browser_use_cli
-    from browser import session_real_profile
+    from browser import session_real_profile as browser_session_real_profile
 
     # An empty disposable copy stands in for the user's default profile. No
     # default-browser discovery or credential snapshot is permitted in this test.
