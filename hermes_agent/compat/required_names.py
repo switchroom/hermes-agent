@@ -137,6 +137,7 @@ REQUIRED_NAMES: dict[str, str] = {
     # prompt. tools.approval and tools.clarify_gateway are also on the published plugin API.
     "tools.approval": "module",  # v0.21.6..v0.23.5: gateway/run_turn_runner.py:1081@v0.23.5; plugins: hermes_cli/data/plugin_api.json:157
     "tools.approval_context": "module",  # v0.21.6..v0.23.5: model_tools.py:846@v0.23.5
+    "tools.approval_gateway_wait": "module",  # v0.23.2..v0.23.5: switchroom fleet integration proofs import it (tests/linear_native_input_seam)
     "tools.approval_notify_lease": "module",  # v0.23.2..v0.23.5: tools/approval.py:685@v0.23.5
     "tools.approval_wrappers": "module",  # v0.23.2..v0.23.5: tools/approval_detection.py:441@v0.23.5
     "tools.approval_yolo": "module",  # v0.21.6..v0.23.5: gateway/run_turn_prepare.py:785@v0.23.5

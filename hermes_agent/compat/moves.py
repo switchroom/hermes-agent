@@ -14,6 +14,7 @@ MOVES: dict[str, str] = {
     "tools.ansi_strip": "utils.text",
     "tools.approval": "approval.gate",
     "tools.approval_context": "approval.context",
+    "tools.approval_gateway_wait": "approval.gateway_wait",
     "tools.approval_notify_lease": "approval.notify_lease",
     "tools.approval_wrappers": "approval.detection.wrappers",
     "tools.approval_yolo": "approval.yolo",

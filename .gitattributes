@@ -49,6 +49,7 @@ tests/fixtures/prompt_surface/** text eol=lf
 /tools/ansi_strip.py linguist-generated=true
 /tools/approval.py linguist-generated=true
 /tools/approval_context.py linguist-generated=true
+/tools/approval_gateway_wait.py linguist-generated=true
 /tools/approval_notify_lease.py linguist-generated=true
 /tools/approval_wrappers.py linguist-generated=true
 /tools/approval_yolo.py linguist-generated=true
