@@ -2796,5 +2796,6 @@ from hermes_cli import kanban_db_workspace as _kbw
 # Sibling import is last too: ``kanban_db_respawn_guard`` defers its own
 # ``_kb`` import, so this binds even while ``kanban_db`` is mid-import, and it
 # keeps ``kanban_db_dispatch.check_respawn_guard`` patchable for tests.
+from hermes_cli.kanban_db_respawn_guard import _RESPAWN_GUARD_PR_URL_RE  # noqa: F401 -- the switchroom Linear bridge pins its PR-link regex against this name
 from hermes_cli.kanban_db_respawn_guard import check_respawn_guard
 from hermes_cli import kanban_db_guard_wait as _guard_wait
