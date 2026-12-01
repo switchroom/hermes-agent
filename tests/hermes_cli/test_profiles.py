@@ -443,7 +443,7 @@ class TestCreateProfile:
         """Copied Chromium markers must not route the clone through the source profile's CDP port."""
         import http.server
         import threading
-        import browser.launcher as launcher
+        from browser import launcher
         from browser.launcher import running_instance
 
         # This test is about which profile a clone attaches to, not about proving the lock owner is a
