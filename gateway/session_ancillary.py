@@ -707,7 +707,8 @@ def _process_lineage(authority, ref, live):
             raise AuthorityRefusal('not_found') from None
         raise
     store = authority_persistence(authority)
-    return {target, *_compression_lineage(store, store.lineage.tip(target) or target)}
+    tip = store.lineage.tip(target) if store is not None else None  # no storage handle: nothing to walk
+    return {target, *_compression_lineage(store, tip or target)}
 
 
 def _ownership(authority, ref, agent, records, lineage):

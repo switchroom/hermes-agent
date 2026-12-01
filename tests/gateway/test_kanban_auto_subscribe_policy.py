@@ -90,7 +90,9 @@ async def test_idempotent_create_preserves_explicit_delivery_mode(tmp_path, monk
         await runner._handle_kanban_command(MessageEvent(text=command, source=source))
         with kbc.connect() as conn:
             task = next(task for task in kb.list_tasks(conn) if task.title == "idem")
-            assert kbn.list_notify_subs(conn, task.id)[0]["delivery_mode"] == "notify+wake"
+            # The fork delivers a chat completion once: slash-created subscriptions wake, not ping+wake
+            # (tests/gateway/test_kanban_route_anchor_capture.py); this test is about not replacing it.
+            assert kbn.list_notify_subs(conn, task.id)[0]["delivery_mode"] == "wake"
             kbn.add_notify_sub(
                 conn,
                 task_id=task.id,
