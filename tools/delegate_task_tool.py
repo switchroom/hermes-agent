@@ -173,6 +173,12 @@ DELEGATE_TASK_SCHEMA = {
                             "them finish; a task with its own group returns alone when it finishes. Does not order "
                             "execution; if B needs A's output, dispatch B after A returns.",
                         ),
+                        "repo_root": _p(
+                            "string",
+                            "Absolute path of the git checkout this child may edit. Omit for review, gh, or research. "
+                            "When set, the child gets one linked worktree under that repo (shared object store, not a "
+                            "clone). A path that is not a git checkout fails the spawn with a named error.",
+                        ),
                     },
                     "required": ["goal"],
                 },
