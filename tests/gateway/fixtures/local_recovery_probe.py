@@ -108,16 +108,16 @@ def daemon(root, home, env, *, barrier, fixture='local_recovery_daemon.py'):
         finally:
             # The gateway installs plugins beside its start through child processes (uv builds into
             # HERMES_HOME); killing only the daemon leaves them writing while the caller deletes it, so
-            # take every descendant (found before the daemon dies, while the parent links still exist).
+            # take every descendant (killed before the daemon, while the parent links still exist).
             try:
                 tree = psutil.Process(proc.pid).children(recursive=True)
             except psutil.Error:
                 tree = []
-            if proc.poll() is None:
-                proc.kill()
-            for child in tree:
+            for child in tree:  # before the daemon: a reparented orphan is outside the test's process subtree
                 with suppress(psutil.Error):
                     child.kill()
+            if proc.poll() is None:
+                proc.kill()
             psutil.wait_procs(tree, timeout=10)
             proc.wait(timeout=10)
 
