@@ -84,7 +84,7 @@ async def deliver(authority, ref, row, policy, worker, frame):
     """
     from gateway.session_envelope import restore_native_source
     from gateway.session_managed_worker import _prompt_frame
-    from tools import clarify_gateway as clarify
+    from approval import clarify_gateway as clarify
     consumer_id, admitted, adapter = await require_consumer(authority, policy)
     source = restore_native_source(admitted['payload'], authority.runner)
     route = admitted['payload']['native_text_v1']['route']
@@ -146,7 +146,7 @@ async def deliver(authority, ref, row, policy, worker, frame):
 
 
 def retire_prompt(entry):
-    from tools import clarify_gateway as clarify
+    from approval import clarify_gateway as clarify
     clarify.resolve_gateway_clarify(entry.clarify_id, clarify.CANCELLED)
 
 

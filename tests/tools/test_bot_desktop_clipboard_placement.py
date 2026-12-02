@@ -10,7 +10,7 @@ import sys
 import pytest
 
 from tests.tools.x11_selection_fixture import XVNC, Owner, Screen
-from tools.bot_desktop import clipboard, runtime, sandbox_host
+from bots.desktop import clipboard, runtime, sandbox_host
 
 needs_xvnc = pytest.mark.skipif(XVNC is None, reason="Xvnc is not installed")
 

@@ -23,8 +23,8 @@ async def test_only_the_viewers_own_turn_skips_the_whole_script_gate(tmp_path, m
     from gateway.session_contract import SessionActor, Submission
     from gateway.session_local import create_local_session
     from gateway.session_policy import _ACTIVE_POLICY, policy_for_source
-    from tools import approval as A
-    from tools import approval_context
+    from approval import gate as A
+    from approval import context as approval_context
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     monkeypatch.setenv("HERMES_EXEC_ASK", "1")  # start_gateway() sets it process-wide
@@ -65,7 +65,11 @@ async def test_only_the_viewers_own_turn_skips_the_whole_script_gate(tmp_path, m
         gates[message] = await asyncio.to_thread(gate_in_turn_thread, authority.sessions[ref.session_id])
         return {"final_response": "ok", "messages": []}
 
-    # Keep the real handler, including its live run-generation fence.
+    # Keep the real handler, including its live run-generation fence. The /loop tick below is admitted
+    # without a stored loop, so let it hold its claim: this test is about the script gate, and the claim
+    # fence has its own tests (tests/gateway/test_loop_queued_turn.py).
+    from hermes_cli.loops import LoopManager
+    monkeypatch.setattr(LoopManager, "owns_tick", lambda self, tick: True)
     monkeypatch.setattr(runner, "_run_agent", answer)
     try:
         viewer = SessionActor("test-owner", "default", frozenset(

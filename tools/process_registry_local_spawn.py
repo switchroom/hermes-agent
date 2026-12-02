@@ -9,7 +9,7 @@ from typing import Any
 
 def spawn_local_pipe(registry, session, safe_command, env_vars, pty_scope_attempted, *, log=None):
     # Late facade lookup preserves existing platform and subprocess test seams.
-    from tools import process_registry as facade
+    from terminal_backends import process_registry as facade
     popen_kwargs: dict[str, Any] = {"creationflags": facade.windows_hide_flags()} if facade._IS_WINDOWS else {}
     suffix = f"{session.id}-pipe-fallback" if pty_scope_attempted else session.id
     argv = registry._scope_argv(
@@ -27,7 +27,7 @@ def spawn_local_pipe(registry, session, safe_command, env_vars, pty_scope_attemp
     output = facade.open_output_log(log) if log else facade.subprocess.PIPE
     try:
         if log and session.systemd_unit:
-            from tools.process_registry_output_log import bind_unit_log
+            from terminal_backends.process_registry_output_log import bind_unit_log
             bind_unit_log(session, output)
         proc = registry._spawn_job(
             session, argv, session.persist_on_release,
@@ -53,7 +53,7 @@ def spawn_local_pipe(registry, session, safe_command, env_vars, pty_scope_attemp
 def reap_untracked(registry, session, proc):
     """Post-Popen failure cannot force-kill a native job's only reaper."""
     from contextlib import suppress
-    from tools import process_registry as facade
+    from terminal_backends import process_registry as facade
     retain_failed_start(registry, session)
     if session.native_job_scope:
         from tools.process_registry_job import request_job_stop, job_quiescent

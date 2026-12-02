@@ -16,8 +16,8 @@ import pytest
 
 from hermes_cli import env_loader
 from tests.tools._child_env_fixtures import child_env, observe_child
-from tools import env_passthrough
-from tools.environments import local, local_env_policy
+from terminal_backends import env_passthrough
+from terminal_backends import local, local_env_policy
 
 # Source-hydrated names no blocklist enumerates, one of them case-folded.
 SOURCE_NAMES = ["CLOUDFLARE_API_TOKEN", "POSTIZ_API_KEY", "HA_ACCESS_TOKEN"]
@@ -132,7 +132,7 @@ from pathlib import Path
 from hermes_cli import env_loader
 home = Path(sys.argv[1])
 env_loader.load_hermes_dotenv(hermes_home=home)
-from tools.environments import local
+from terminal_backends import local
 names = json.loads(sys.argv[2])
 print(json.dumps({
     "own_record": list(env_loader.source_supplied_names()),

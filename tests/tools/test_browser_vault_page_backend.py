@@ -91,8 +91,9 @@ def test_secret_failure_never_echoes_the_script(page):
 @pytest.mark.platforms("linux")
 def test_plugin_secret_write_readmits_display_lease(page, monkeypatch):
     from hermes_constants import hermes_home_key
-    from tools import browser_session, browser_vault_tool
-    from tools.bot_desktop import lease, runtime
+    from tools import browser_vault_tool
+    from browser import session as browser_session
+    from bots.desktop import lease, runtime
 
     fake, _meta = page
     home = hermes_home_key()

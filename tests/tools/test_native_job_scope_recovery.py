@@ -11,8 +11,8 @@ import threading
 import pytest
 
 from tests.waiting import wait_until
-from tools import process_registry as module
-from tools import process_registry_results as results
+from terminal_backends import process_registry as module
+from terminal_backends import process_registry_results as results
 from tools.process_registry_job import job_quiescent, job_receipt_path, read_job_receipt
 
 
@@ -23,7 +23,7 @@ pytestmark = pytest.mark.platforms('linux')
 def test_cold_completed_job_keeps_checkpoint_until_its_output_is_durable(tmp_path, monkeypatch, refuse_result):
     monkeypatch.setattr(module, '_systemd_run_user_scope_available', lambda: False)
     code = '''import json, os, shlex, sys, time
-from tools import process_registry as m
+from terminal_backends import process_registry as m
 from tools.process_registry_job import read_job_receipt
 m._systemd_run_user_scope_available = lambda: False
 r = m.ProcessRegistry()
@@ -43,8 +43,8 @@ os._exit(0)
     # Ordinary output retention cannot delete the only native scope verdict
     # before cold recovery publishes the completed output/result.
     from agent import runtime_session_store
-    from tools.process_registry_output_log import worker_output_log
-    from tools.process_registry_results import RESULT_RETENTION_SECONDS
+    from terminal_backends.process_registry_output_log import worker_output_log
+    from terminal_backends.process_registry_results import RESULT_RETENTION_SECONDS
     import time
     receipt_path = job_receipt_path(entry['session_id'])
     old = time.time() - RESULT_RETENTION_SECONDS - 1

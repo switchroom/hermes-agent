@@ -1,4 +1,4 @@
-"""A real Xvnc plus a raw-protocol selection owner, for tests of ``tools.bot_desktop.x11_selection``.
+"""A real Xvnc plus a raw-protocol selection owner, for tests of ``bots.desktop.x11_selection``.
 
 Nothing here mocks the X wire: the server is the installed ``Xvnc`` and the owner speaks the protocol
 through the module's own handshake. Skipped by callers when ``Xvnc`` is not installed.
@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from tools.bot_desktop import x11_selection as x11
+from bots.desktop import x11_selection as x11
 
 XVNC = shutil.which("Xvnc")
 _SELECTION_REQUEST = 30

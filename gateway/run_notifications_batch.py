@@ -43,7 +43,7 @@ class GatewayCompletionBatchMixin:
             if scope is None:
                 return None
             async with scope:
-                from tools.process_registry_notifications import should_surface_notification
+                from agent.completion_notices.rendering import should_surface_notification
                 if not should_surface_notification(evt):
                     return None
             if self._completion_notification_batches_stopping:

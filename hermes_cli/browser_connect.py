@@ -794,7 +794,7 @@ def snapshot_real_profile(browser: str, src: str | None = None) -> tuple[str | N
 
 def cleanup_real_profile_snapshots() -> None:
     """Retire inactive copied profiles when consent is OFF (idempotent)."""
-    from tools.browser_session_real_profile import retire_profile_snapshots
+    from browser.session_real_profile import retire_profile_snapshots
     retire_profile_snapshots(get_hermes_home())
 
 

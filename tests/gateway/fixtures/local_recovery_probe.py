@@ -1,10 +1,11 @@
 """Real daemon restart driver; model and preclaim crash barriers are owned fixtures."""
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import psutil
 import signal
 import sqlite3
 import subprocess
@@ -105,8 +106,19 @@ def daemon(root, home, env, *, barrier, fixture='local_recovery_daemon.py'):
             assert desc.get('state') == 'ready', log.read()
             yield proc, desc
         finally:
+            # The gateway installs plugins beside its start through child processes (uv builds into
+            # HERMES_HOME); killing only the daemon leaves them writing while the caller deletes it, so
+            # take every descendant (killed before the daemon, while the parent links still exist).
+            try:
+                tree = psutil.Process(proc.pid).children(recursive=True)
+            except psutil.Error:
+                tree = []
+            for child in tree:  # before the daemon: a reparented orphan is outside the test's process subtree
+                with suppress(psutil.Error):
+                    child.kill()
             if proc.poll() is None:
                 proc.kill()
+            psutil.wait_procs(tree, timeout=10)
             proc.wait(timeout=10)
 
 

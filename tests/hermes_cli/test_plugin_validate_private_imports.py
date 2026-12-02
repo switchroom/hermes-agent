@@ -72,15 +72,16 @@ def test_documented_public_stdlib_and_own_package_imports_are_not_flagged(tmp_pa
 
 
 _PLATFORM_PLUGIN_SEAMS = (
+    ("hermes_time", "deadline_clock"),
     ("gateway.platforms.access_policy_mixin", "OwnAccessPolicyMixin"),
-    ("tools.approval", "resolve_gateway_approval"),
-    ("tools.clarify_gateway", "get_pending"),
-    ("tools.clarify_gateway", "resolve_gateway_clarify"),
-    ("tools.clarify_gateway", "mark_awaiting_text"),
+    ("approval.gate", "resolve_gateway_approval"),
+    ("approval.clarify_gateway", "get_pending"),
+    ("approval.clarify_gateway", "resolve_gateway_clarify"),
+    ("approval.clarify_gateway", "mark_awaiting_text"),
     ("gateway.platforms.helpers", "platform_http_client"),
     ("gateway.platforms.base", "ssrf_redirect_guard"),
-    ("tools.url_safety", "create_ssrf_safe_async_client"),
-    ("tools.url_safety", "is_safe_url"),
+    ("utils.url_safety", "create_ssrf_safe_async_client"),
+    ("utils.url_safety", "is_safe_url"),
     ("gateway.platforms._http_client_limits", "platform_httpx_limits"),
     ("hermes_cli.gateway_setup_wizard", "print_setup_header"),
     ("hermes_cli.gateway_setup_wizard", "confirm_reconfigure"),
@@ -94,8 +95,10 @@ def test_platform_plugin_seams_are_public_and_exist(tmp_path):
     """The documented platform-plugin helpers import cleanly AND raise no private-import finding."""
     import importlib
 
+    from hermes_agent.compat.paths import current_module
+
     for module, name in _PLATFORM_PLUGIN_SEAMS:
-        assert hasattr(importlib.import_module(module), name), f"{module}.{name}"
+        assert hasattr(importlib.import_module(current_module(module)), name), f"{module}.{name}"
     imports = "".join(f"from {module} import {name}\n" for module, name in _PLATFORM_PLUGIN_SEAMS)
     plugin = _plugin(tmp_path / "chatplat", {"adapter.py": imports})
 

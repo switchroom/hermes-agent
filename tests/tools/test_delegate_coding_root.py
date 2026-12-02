@@ -9,9 +9,9 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
-from tools import delegate_tool
-from tools.delegate_tool_child_run import _create_isolated_worktree
-from tools.subagent_worktree import resolve_repo_root
+from agent.subagents import spawn as delegate_tool
+from agent.subagents.child_run import _create_isolated_worktree
+from agent.subagents.worktree import resolve_repo_root
 
 
 def _git(args, cwd: Path) -> None:

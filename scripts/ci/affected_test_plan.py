@@ -202,7 +202,7 @@ def python_plan(files: list[str], *, root: Path, fork: bool, enabled: bool, base
         (root / path).is_file() for path in (*files, "tests/tools/test_mcp_cimd.py")
     ):
         # test_mcp_cimd reads the published document and validates it against
-        # tools.mcp_oauth.
+        # tools.mcp.oauth.
         selected = ["tests/tools/test_mcp_cimd.py"]
         count = 1
         reason = "selected: OAuth metadata document consumer"

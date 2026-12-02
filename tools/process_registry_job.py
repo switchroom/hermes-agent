@@ -15,7 +15,7 @@ import time
 
 
 def job_receipt_path(session_id):
-    from tools.process_registry import _checkpoint_path
+    from terminal_backends.process_registry import _checkpoint_path
     return _checkpoint_path().parent / 'logs' / 'process-output' / (session_id + '.scope.exit')
 
 
@@ -50,7 +50,7 @@ def read_job_receipt(session):
 
 def checkpoint_retains_receipt(path):
     """A scope verdict remains needed until its existing checkpoint is retired."""
-    from tools.process_registry import _checkpoint_path
+    from terminal_backends.process_registry import _checkpoint_path
     try:
         entries = json.loads(_checkpoint_path().read_text(encoding='utf-8-sig'))
         return any(path.name in (row['session_id'] + '.scope.exit', row['session_id'] + '.exit') for row in entries)
@@ -139,7 +139,7 @@ def record_stopped_unit(registry, entry):
     with registry._lock:
         cached = registry._finished.get(entry['session_id'])
     if cached is None:
-        from tools.process_registry_results import load_completed_results
+        from terminal_backends.process_registry_results import load_completed_results
         cached = load_completed_results(owns_entry=lambda row: row['id'] == entry['session_id'],
                                         strict=True).get(entry['session_id'])
         if cached is not None:
@@ -149,7 +149,7 @@ def record_stopped_unit(registry, entry):
         if cached is None or cached.systemd_unit not in ('', systemd_unit):
             raise OSError('original native unit result unavailable')
         cached.native_job_scope, cached.systemd_unit = True, systemd_unit
-    from tools.process_registry_results import save_completed_result
+    from terminal_backends.process_registry_results import save_completed_result
     if cached.output_log:
         if not registry._collect_unit_log(cached):
             raise OSError('original native unit output is not collected')

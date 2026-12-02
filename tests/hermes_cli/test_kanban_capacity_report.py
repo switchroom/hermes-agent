@@ -107,6 +107,7 @@ def _run_embedded_dispatcher(monkeypatch, caplog, *, kanban_cfg: dict, ticks: in
 
     monkeypatch.setattr(cfg_mod, "load_config", lambda: {"kanban": kanban_cfg})
     monkeypatch.setattr(cfg_mod, "load_config_readonly", lambda: {"kanban": kanban_cfg})  # the per-tick cap read
+    monkeypatch.setattr(cfg_mod, "read_raw_config", lambda: {"kanban": kanban_cfg})  # the cap re-read's file check
 
     class Runner(GatewayKanbanWatchersMixin):
         _running = True

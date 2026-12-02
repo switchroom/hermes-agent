@@ -21,7 +21,7 @@ def take_session(env, local_engine):
 
 def owner_home(session_info):
     from hermes_constants import hermes_home_key
-    from tools import browser_launcher as launcher
+    from browser import launcher
     from tools.browser_launcher_lifecycle import recorded_home
 
     home = session_info.get("display_home_key") or session_info.get("home_key") or hermes_home_key()
@@ -38,7 +38,7 @@ def owner_home(session_info):
 def connection_session(session_info, cdp_url):
     """Capture verified display provenance before publishing a vault connection."""
     from hermes_constants import hermes_home_key
-    from tools import browser_launcher
+    from browser import launcher as browser_launcher
 
     info = {key: session_info[key] for key in ('launcher_key', 'features') if key in session_info}
     info.update(cdp_url=cdp_url, home_key=hermes_home_key())
@@ -59,7 +59,7 @@ def profile_matches(session_info):
 
 def run_vault_io(supervisor, task_id, operation):
     """Re-admit page I/O on its captured socket after prompts or connection replacement."""
-    from tools.browser_session import session_for_task
+    from browser.session import session_for_task
 
     info = getattr(supervisor, "browser_session_info", None)  # a bare test double has none
     if info is None:
@@ -68,7 +68,7 @@ def run_vault_io(supervisor, task_id, operation):
 
 
 def connect_vault(task_id, info, endpoint, policy, timeout):
-    from tools.browser_supervisor import SUPERVISOR_REGISTRY
+    from browser.supervisor import SUPERVISOR_REGISTRY
 
     def attach():
         return {'supervisor': SUPERVISOR_REGISTRY.get_or_start(
@@ -95,7 +95,7 @@ def shares_desktop(session_info, home):
     if not (session_info.get("features") or {}).get("local"):
         return False
     from hermes_constants import reset_hermes_home_override, set_hermes_home_override
-    from tools.bot_desktop import lease, runtime
+    from bots.desktop import lease, runtime
 
     # Only the desktop metadata read changes scope. The caller's action and
     # secret scope remain its own, even when another home launched Chromium.
@@ -115,7 +115,7 @@ def shares_bot_desktop_browser(session_info):
 def human_holds_shared_browser(session_info):
     if not (session_info.get("features") or {}).get("local"):
         return False
-    from tools.bot_desktop import lease
+    from bots.desktop import lease
 
     home = owner_home(session_info)
     return shares_desktop(session_info, home) and lease.human_holds(home)
@@ -127,7 +127,7 @@ def run_fenced(session_info, fn):
                 'error': 'This browser connection belongs to another profile. Open a browser in this profile first.'}
     if not (session_info.get("features") or {}).get("local"):
         return fn()
-    from tools.bot_desktop import lease
+    from bots.desktop import lease
 
     home = owner_home(session_info)
     try:

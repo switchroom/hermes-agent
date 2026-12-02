@@ -4,8 +4,8 @@ from tests.gateway.test_process_handoff_stop import Parent, _child, _spawn
 
 @pytest.mark.parametrize('control', ['old-child-cleanup', 'new-parent-cleanup', 'birth-uncertain', 'pre-stopped-child'])
 def test_stale_native_control_cannot_use_pre_handoff_owner(tmp_path, monkeypatch, control):
-    from tools import process_registry as module
-    from tools.delegate_tool import _unregister_subagent
+    from terminal_backends import process_registry as module
+    from agent.subagents.spawn import _unregister_subagent
     from tools.process_registry_handoff import handoff_process
     registry = module.ProcessRegistry()
     monkeypatch.setattr(module, 'process_registry', registry)

@@ -14,8 +14,8 @@ import time
 
 import pytest
 
-from tools import approval_context
-from tools.interrupt import set_interrupt
+from approval import context as approval_context
+from tools.context import set_interrupt
 
 
 SESSION = "desktop-approval-loop"
@@ -24,7 +24,7 @@ UI = "desktop-ui"
 
 @pytest.fixture()
 def approval_env(monkeypatch):
-    from tools import approval as mod
+    from approval import gate as mod
 
     saved = {
         "HERMES_SESSION_KEY": os.environ.get("HERMES_SESSION_KEY"),

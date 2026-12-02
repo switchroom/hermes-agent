@@ -12,8 +12,8 @@ from tests.waiting import wait_until
 @pytest.mark.asyncio
 @pytest.mark.parametrize("write_refused", [False, True])
 async def test_handoff_ack_requires_durable_parent_if_reader_exits_during_commit(tmp_path, monkeypatch, write_refused):
-    from tools import process_registry as module
-    from tools.delegate_tool import _unregister_subagent
+    from terminal_backends import process_registry as module
+    from agent.subagents.spawn import _unregister_subagent
     from tools.process_registry_handoff import handoff_process
     registry = module.ProcessRegistry()
     monkeypatch.setattr(module, 'process_registry', registry)
@@ -83,7 +83,7 @@ async def test_handoff_ack_requires_durable_parent_if_reader_exits_during_commit
         assert await asyncio.to_thread(process._completion_event.wait, 20)
         event, = list(registry.completion_queue.queue)
         assert event['parent_session_id'] == ('native-child-session' if write_refused else 's')
-        from tools.process_registry_results import load_completed_results
+        from terminal_backends.process_registry_results import load_completed_results
         retained = load_completed_results(owns_entry=lambda row: row['id'] == process.id, strict=True)[process.id]
         assert retained.parent_session_id == event['parent_session_id']
         assert retained.exit_code == 0 and 'retained handoff output' in retained.output_buffer

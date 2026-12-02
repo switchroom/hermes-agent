@@ -14,8 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools.approval_context import reset_current_session_key, set_current_session_key
-from tools.delegate_tool_child_run import _create_isolated_worktree
+from approval.context import reset_current_session_key, set_current_session_key
+from agent.subagents.child_run import _create_isolated_worktree
 from tools.terminal_tool import (
     clear_session_cwd,
     get_session_cwd,
@@ -83,10 +83,10 @@ def test_worktree_creation_reads_gateway_session_key_not_session_id(
     record_session_cwd(session_key, str(repo))
     monkeypatch.setenv("TERMINAL_CWD", str(fallback))
     monkeypatch.setattr(
-        "tools.delegate_tool_child_run._get_worktree_isolation", lambda: True
+        "agent.subagents.child_run._get_worktree_isolation", lambda: True
     )
     monkeypatch.setattr(
-        "tools.subagent_worktree.local_backend_active", lambda: True
+        "agent.subagents.worktree.local_backend_active", lambda: True
     )
     token = set_current_session_key(session_key)
     try:
@@ -113,10 +113,10 @@ def test_session_that_never_entered_a_repo_fails_closed(tmp_path, monkeypatch):
     fallback.mkdir()
     monkeypatch.setenv("TERMINAL_CWD", str(fallback))
     monkeypatch.setattr(
-        "tools.delegate_tool_child_run._get_worktree_isolation", lambda: True
+        "agent.subagents.child_run._get_worktree_isolation", lambda: True
     )
     monkeypatch.setattr(
-        "tools.subagent_worktree.local_backend_active", lambda: True
+        "agent.subagents.worktree.local_backend_active", lambda: True
     )
     token = set_current_session_key("agent:main:telegram:chat")
     try:
@@ -141,10 +141,10 @@ def test_task_id_record_still_works_without_a_gateway_session_key(
     record_session_cwd(session_id, str(repo))
     monkeypatch.setenv("TERMINAL_CWD", str(fallback))
     monkeypatch.setattr(
-        "tools.delegate_tool_child_run._get_worktree_isolation", lambda: True
+        "agent.subagents.child_run._get_worktree_isolation", lambda: True
     )
     monkeypatch.setattr(
-        "tools.subagent_worktree.local_backend_active", lambda: True
+        "agent.subagents.worktree.local_backend_active", lambda: True
     )
     info = _create_isolated_worktree(_parent(fallback), session_id, "child-cli")
 
@@ -162,10 +162,10 @@ def test_writer_worktree_is_a_linked_worktree_of_the_cd_repo(
     record_session_cwd(session_key, str(repo))
     monkeypatch.setenv("TERMINAL_CWD", str(fallback))
     monkeypatch.setattr(
-        "tools.delegate_tool_child_run._get_worktree_isolation", lambda: True
+        "agent.subagents.child_run._get_worktree_isolation", lambda: True
     )
     monkeypatch.setattr(
-        "tools.subagent_worktree.local_backend_active", lambda: True
+        "agent.subagents.worktree.local_backend_active", lambda: True
     )
     token = set_current_session_key(session_key)
     try:
@@ -217,7 +217,7 @@ def test_sibling_readers_use_the_gateway_session_key(tmp_path, cwd_keys, monkeyp
     token = set_current_session_key(session_key)
     try:
         from tools.code_execution_env import _resolve_child_cwd
-        from tools.file_tools_paths import _authoritative_workspace_root
+        from terminal_backends.workspace_paths import _authoritative_workspace_root
 
         assert _authoritative_workspace_root(session_id) == str(repo)
         assert _resolve_child_cwd("project", str(plain), session_id) == str(repo)
@@ -242,7 +242,7 @@ def test_child_worktree_wins_over_inherited_gateway_key(tmp_path, cwd_keys, monk
     monkeypatch.setenv("TERMINAL_CWD", str(parent_repo))
     token = set_current_session_key(session_key)
     try:
-        from tools.file_tools_paths import _authoritative_workspace_root
+        from terminal_backends.workspace_paths import _authoritative_workspace_root
 
         assert _authoritative_workspace_root(child_id) == str(worktree)
         plan = _plan_execution("pwd", task_id=child_id, timeout=30, background=False, _host_local=False)

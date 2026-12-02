@@ -17,7 +17,7 @@ from tests.waiting import wait_until
 def _spawn(registry, root, owner, parent, route, *, logged=False, release=None):
     from gateway.session_context import clear_session_vars, set_session_vars
     from tools.process_registry_local_spawn import spawn_local_pipe
-    from tools.process_registry_output_log import output_dir
+    from terminal_backends.process_registry_output_log import output_dir
     ready = root / ('ready-' + owner + '-' + parent + '-' + route)
     body = f'import pathlib,threading,time; pathlib.Path({str(ready)!r}).touch(); end=time.monotonic()+120\n'
     if release is None:
@@ -43,7 +43,7 @@ def _spawn(registry, root, owner, parent, route, *, logged=False, release=None):
 
 def _child(parent):
     from gateway.session_context import clear_session_vars, set_session_vars
-    from tools.delegate_tool_child_run import _register_child
+    from agent.subagents.child_run import _register_child
     child = SimpleNamespace(_delegate_parent_ref=weakref.ref(parent), _subagent_id='sa-0-handoff-stop',
         _delegate_depth=1, _parent_session_id=parent.session_id, _hard_interrupt_requested=threading.Event())
     tokens = set_session_vars(session_id='s', ui_session_id='s', session_key='route')
@@ -68,10 +68,10 @@ class Parent:
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['native', 'cold', 'late-finalize'])
 async def test_handoff_after_child_retirement_survives_stale_writers_and_stop(tmp_path, monkeypatch, mode):
-    from tools import process_registry as module
-    from tools.delegate_tool import _unregister_subagent
+    from terminal_backends import process_registry as module
+    from agent.subagents.spawn import _unregister_subagent
     from tools.process_registry_handoff import handoff_process
-    from tools.process_registry_results import load_completed_results, save_completed_result
+    from terminal_backends.process_registry_results import load_completed_results, save_completed_result
     db, authority = _authority(tmp_path, monkeypatch)
     registry = module.ProcessRegistry()
     monkeypatch.setattr(module, 'process_registry', registry)
@@ -92,7 +92,7 @@ async def test_handoff_after_child_retirement_survives_stale_writers_and_stop(tm
         writes = []
         writer = None
         if mode == 'cold':
-            from tools import process_registry_checkpoint as checkpoint
+            from terminal_backends import process_registry_checkpoint as checkpoint
             redact = checkpoint.redact_sensitive_text
             def held_snapshot(*args, **kwargs):
                 if threading.current_thread().name == 'stale-native-writer':
@@ -158,8 +158,8 @@ async def test_handoff_after_child_retirement_survives_stale_writers_and_stop(tm
 
 
 def test_failed_handoff_write_retains_child_identity(tmp_path, monkeypatch):
-    from tools import process_registry as module
-    from tools.delegate_tool import _unregister_subagent
+    from terminal_backends import process_registry as module
+    from agent.subagents.spawn import _unregister_subagent
     from tools.process_registry_handoff import handoff_process
     import utils
     registry = module.ProcessRegistry()

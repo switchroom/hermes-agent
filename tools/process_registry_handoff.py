@@ -53,8 +53,8 @@ def transfer_ownership(registry, session_id, *, from_owner, to_owner, to_task_id
 
 def handoff_process(session_id: str, args: dict, task_id: Optional[str]) -> dict:
     """Require a live child owner and parent before moving completion routing."""
-    from tools.delegate_tool_registry import _active_subagents, _active_subagents_lock
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry  # health: allow PLC0415 -- registry imports this module at load (cycle)
+    from agent.subagents.registry import _active_subagents, _active_subagents_lock
     from tools.terminal_tool import _resolve_container_task_id
 
     with _active_subagents_lock:
@@ -108,8 +108,8 @@ def refresh_ownership(registry):
     """
     import json
     from hermes_cli.active_sessions import _FileLock
-    from tools.process_registry import _checkpoint_path
-    from tools.process_registry_results import completed_ownership
+    from terminal_backends.process_registry import _checkpoint_path
+    from terminal_backends.process_registry_results import completed_ownership
     with registry._lock:
         entries = [dict(session_id=p.id, **dict(zip((*OWNERSHIP_FIELDS, 'pid', 'host_start_time'), ownership_identity(p))))
                    for p in (*registry._running.values(), *registry._finished.values()) if not p.sandbox_key]  # hosted: never persisted
@@ -220,8 +220,8 @@ def prune_finished(registry):
     """Drop expired, then oldest-over-cap finished sessions (caller holds the registry lock); keep
     systemd-scoped sessions, pending scope stops and unpublished notices."""
     import time
-    from tools import process_registry as facade
-    from tools.process_registry_awaiting import retained_for_delivery
+    from terminal_backends import process_registry as facade
+    from agent.completion_notices.awaiting import retained_for_delivery
     now = time.time()
     prunable = {sid: s for sid, s in registry._finished.items()
                 if not s.systemd_unit and not getattr(s, "_scope_stop_pending", False)

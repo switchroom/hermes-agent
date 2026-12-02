@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.tools.x11_selection_fixture import XVNC, Owner, Screen
-from tools.bot_desktop import x11_selection as x11
+from bots.desktop import x11_selection as x11
 
 pytestmark = pytest.mark.skipif(XVNC is None, reason="Xvnc is not installed")
 

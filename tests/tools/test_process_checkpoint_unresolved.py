@@ -8,7 +8,7 @@ import pytest
 
 @pytest.mark.parametrize('fate', ['gone', 'recycled', 'unreadable'])
 def test_unscoped_root_fate_is_not_whole_job_cleanup_proof(tmp_path, monkeypatch, fate):
-    from tools import process_registry as module
+    from terminal_backends import process_registry as module
     registry = module.ProcessRegistry()
     path = module._checkpoint_path()
     neighbor = subprocess.Popen([sys.executable, '-c', 'import threading; threading.Event().wait(120)'])
@@ -54,7 +54,7 @@ def test_unscoped_root_fate_is_not_whole_job_cleanup_proof(tmp_path, monkeypatch
 
 
 def test_cached_unproved_process_is_never_rebound_by_writer_or_reader(tmp_path, monkeypatch):
-    from tools import process_registry as module
+    from terminal_backends import process_registry as module
     registry = module.ProcessRegistry()
     neighbor = subprocess.Popen([sys.executable, '-c', 'import threading; threading.Event().wait(120)'])
     try:

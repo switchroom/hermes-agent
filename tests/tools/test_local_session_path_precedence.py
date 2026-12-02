@@ -5,7 +5,7 @@ import shlex
 
 import pytest
 
-from tools.environments.local import LocalEnvironment
+from terminal_backends.local import LocalEnvironment
 
 
 @pytest.mark.platforms("posix")
@@ -25,7 +25,7 @@ def test_selected_toolchain_wins_after_shell_init(tmp_path, monkeypatch):
     init_file.write_text(f"export PATH={shlex.quote(str(login))}:/usr/bin:/bin\n")
     monkeypatch.setenv("PATH", str(selected) + os.pathsep + os.environ["PATH"])
     monkeypatch.setattr(
-        "tools.environments.local._read_terminal_shell_init_config",
+        "terminal_backends.local._read_terminal_shell_init_config",
         lambda: ([str(init_file)], False),
     )
     env = LocalEnvironment(cwd=str(tmp_path), timeout=15)

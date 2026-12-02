@@ -5,9 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools import browser_launcher as launcher, browser_session as session
-from tools import browser_supervisor, browser_use_cli, browser_vault_tool as vault
-from tools.bot_desktop import lease, runtime
+from browser import launcher
+from browser import session
+from tools import browser_use_cli, browser_vault_tool as vault
+from browser import supervisor as browser_supervisor
+from bots.desktop import lease, runtime
 
 pytestmark = pytest.mark.platforms('linux')
 
@@ -44,7 +46,7 @@ def bound_connection(tmp_path, monkeypatch):
     registry = browser_supervisor._SupervisorRegistry()
     monkeypatch.setattr(browser_supervisor, 'SUPERVISOR_REGISTRY', registry)
     monkeypatch.setattr(runtime, 'published_env', lambda: {'DISPLAY': ':37'})
-    monkeypatch.setattr('tools.browser_session_cdp.get_dialog_policy_config', lambda: ('dismiss', 30))
+    monkeypatch.setattr('browser.session_cdp.get_dialog_policy_config', lambda: ('dismiss', 30))
     browser = launcher.LaunchedBrowser('native', 123, 456, 'ws://127.0.0.1:1/devtools/browser/fixture',
                                        'http://127.0.0.1:1', str(tmp_path / 'profile'), True, False, str(owner))
     launcher._write_record(browser)

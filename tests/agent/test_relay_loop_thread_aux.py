@@ -30,7 +30,7 @@ def _provider_response(content: str):
 def test_smart_approve_on_running_loop_returns_verdict_in_caller_profile(tmp_path, monkeypatch):
     """Enter through the guardian. The provider must see the caller profile, off the loop thread."""
     from agent import auxiliary_client
-    from tools.approval_smart import _smart_approve
+    from approval.smart import _smart_approve
 
     caller_home = tmp_path / "caller-profile"
     caller_home.mkdir()

@@ -8,8 +8,8 @@ from tests.waiting import wait_until
 
 @pytest.mark.asyncio
 async def test_finished_writer_after_parent_commit(tmp_path, monkeypatch):
-    from tools import process_registry as module
-    from tools.delegate_tool import _unregister_subagent
+    from terminal_backends import process_registry as module
+    from agent.subagents.spawn import _unregister_subagent
     from tools.process_registry_handoff import handoff_process
     from hermes_constants import get_hermes_home
     registry = module.ProcessRegistry()

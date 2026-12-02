@@ -10,9 +10,9 @@ import pytest
 @pytest.mark.parametrize("transport,primary_exit", [("pty", False), ("log", False), ("log", True)],
                          ids=["pty", "log", "reconciled-log"])
 def test_unit_stop_waits_for_original_reader(tmp_path, monkeypatch, transport, primary_exit):
-    from tools import process_registry as module
+    from terminal_backends import process_registry as module
     from tools.process_registry_job import job_quiescent
-    from tools.process_registry_results import load_completed_results
+    from terminal_backends.process_registry_results import load_completed_results
 
     monkeypatch.setattr(module, "_checkpoint_path", lambda: tmp_path / "processes.json")
     registry = module.ProcessRegistry()

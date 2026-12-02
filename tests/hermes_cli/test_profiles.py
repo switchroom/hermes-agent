@@ -438,6 +438,52 @@ class TestCreateProfile:
             assert not (cloned_browser / process_marker).exists(), process_marker
         assert (cloned_browser / "Default" / "Cookies").read_text(encoding="utf-8-sig") == "jar"
 
+    @pytest.mark.platforms("linux")
+    def test_clone_all_does_not_attach_to_the_source_profiles_live_browser(self, profile_env, monkeypatch):
+        """Copied Chromium markers must not route the clone through the source profile's CDP port."""
+        import http.server
+        import threading
+        from browser import launcher
+        from browser.launcher import running_instance
+
+        # This test is about which profile a clone attaches to, not about proving the lock owner is a
+        # real Chromium (tests/browser/test_bot_desktop_browser.py pins that): the pytest process holds the lock.
+        monkeypatch.setattr(launcher, "_verified_local_chromium", lambda _pid, _dir: True)
+        monkeypatch.setattr(launcher, "_owned_loopback_ports", lambda _pid: set(range(1, 65536)))
+        default_home = profile_env / ".hermes"
+        (default_home / "config.yaml").write_text("model: test", encoding="utf-8")
+        browser_profile = default_home / "bot-desktop" / "browser-profile"
+        browser_profile.mkdir(parents=True)
+
+        class _Version(http.server.BaseHTTPRequestHandler):  # a live DevTools /json/version answer
+            def do_GET(self):
+                port = self.server.server_address[1]
+                body = b'{"webSocketDebuggerUrl": "ws://127.0.0.1:%d/devtools/browser/source"}' % port
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Version)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            port = server.server_address[1]
+            (browser_profile / "DevToolsActivePort").write_text(f"{port}\n/devtools/browser/source\n", encoding="utf-8")
+            (browser_profile / "SingletonLock").symlink_to(f"host-{os.getpid()}")
+            assert running_instance(str(browser_profile))[0] == port
+
+            profile_dir = create_profile("coder", clone_all=True, no_alias=True)
+            cloned_browser = profile_dir / "bot-desktop" / "browser-profile"
+
+            assert running_instance(str(cloned_browser)) is None
+            assert running_instance(str(browser_profile))[0] == port
+        finally:
+            server.shutdown()
+            server.server_close()
+
     @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="special files need a POSIX filesystem")
     def test_clone_all_skips_special_files(self, profile_env):
         # A live source profile holds special files copytree cannot copy (e.g. a suffixless
@@ -1802,7 +1848,7 @@ def _live_bot_desktop_launcher(profile_dir: Path):
     """A synthetic Bot Desktop launcher for ``profile_dir``: its own session (like launcher.sh) with the
     identity file + env runtime.status() reads, so the profile op sees a running screen."""
     import subprocess
-    from tools.bot_desktop import runtime
+    from bots.desktop import runtime
 
     proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
     sd = profile_dir / "bot-desktop"
@@ -1819,7 +1865,7 @@ def test_profile_delete_and_rename_stop_the_profiles_bot_desktop(profile_env, op
     Xvnc/Xfce session otherwise keeps running against a directory that no longer exists (or now belongs to
     another name), holding its display number and an rfb.sock nobody can reach through status()."""
     import time
-    from tools.bot_desktop import runtime
+    from bots.desktop import runtime
 
     profile_dir = create_profile("coder", no_alias=True)
     proc = _live_bot_desktop_launcher(profile_dir)

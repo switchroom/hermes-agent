@@ -84,7 +84,7 @@ async def probe():
     from gateway.run_api import start_gateway_api, stop_gateway_api
     from hermes_cli import web_server
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
     from websockets.asyncio.client import connect
     from tests.waiting import async_wait_until
     from gateway.session_authority import admission_row

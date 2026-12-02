@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools import delegate_tool
+from agent.subagents import spawn as delegate_tool
 
 
 class _Started(Exception):
@@ -35,7 +35,7 @@ def _run_stub(worktree_info):
 def test_coding_delegate_without_a_worktree_is_refused_before_start(monkeypatch):
     released: list[object] = []
     monkeypatch.setattr(delegate_tool, "_ChildRun", _run_stub(None))
-    monkeypatch.setattr("tools.delegate_tool_resumable.release_unstarted", released.append)
+    monkeypatch.setattr("agent.subagents.resumable.release_unstarted", released.append)
     monkeypatch.setattr(
         delegate_tool, "_fabricated_entry", lambda _i, status, error, *_a: {"status": status, "error": error},
     )
@@ -54,7 +54,7 @@ def test_coding_delegate_without_a_worktree_is_refused_before_start(monkeypatch)
 def test_same_subagent_id_passes_preflight_again_for_continue_and_auto_resume(monkeypatch):
     """action='continue' and delegation.auto_resume reuse the subagent id; a second launch must not be refused."""
     monkeypatch.setattr(delegate_tool, "_ChildRun", _run_stub({"path": "/isolated/worktree"}))
-    monkeypatch.setattr("tools.delegate_tool_resumable.release_unstarted", lambda _child: None)
+    monkeypatch.setattr("agent.subagents.resumable.release_unstarted", lambda _child: None)
 
     def _lease(_child):
         raise _Started
