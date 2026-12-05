@@ -32,7 +32,18 @@ EXEMPT_CI_JOBS: tuple[str, ...] = (
     "Windows E2E (real processes)",
     "Desktop core E2E (Linux)",
     "Desktop install/update E2E (Linux, *)",
+    # House fork: its own shard matrices (fromJSON, fork runners) and gate jobs; the budgets are
+    # calibrated on Nous's runners and the step is advisory (continue-on-error).
+    "Run tests",
+    "JS & TS checks",
+    "PowerShell installer tests",
+    "Review label gate",
+    "Scan lockfiles",
+    "All required checks pass",
+    "Image required checks pass",
 )
+# House fork: patterns for Nous's ``(i/n)`` shard names, which the fork's matrices do not produce.
+FORK_UNUSED_BUDGET_PATTERNS = frozenset({"JS & TS checks (*/*)", "Run tests (*/*)"})
 
 
 def test_real_budget_config_is_valid_and_passes_recent_main_timings(tmp_path):
@@ -268,7 +279,8 @@ def test_every_ci_workflow_job_is_budgeted_or_explicitly_exempt():
         elif entry is not None and exempt:
             both.append(job_name)
 
-    stale_patterns = [b.pattern for b in budgets if b.pattern not in matched_patterns]
+    stale_patterns = [b.pattern for b in budgets
+                      if b.pattern not in matched_patterns and b.pattern not in FORK_UNUSED_BUDGET_PATTERNS]
     assert not unmapped, f"CI jobs missing from ci_budgets.json and EXEMPT_CI_JOBS: {unmapped}"
     assert not both, f"CI jobs listed as both budgeted and exempt: {both}"
     assert not stale_patterns, f"Budget patterns matching no job in ci.yaml reusable workflows: {stale_patterns}"

@@ -7,6 +7,7 @@ only for the session under test and only while the drain claims, and the stall i
 loop-tick lag. The claim still takes the head the read validated.
 """
 import asyncio
+from contextlib import contextmanager
 import threading
 import time
 from types import SimpleNamespace
@@ -17,6 +18,33 @@ from tests.fixtures.storage_seed import seed_session
 from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
 
 SLOW_S = 2.0
+
+
+@contextmanager
+def _hold_pooled_readers(holder, count):
+    """Check out *count* pooled readers, one per thread: a nested ``_read_ctx`` on one thread
+    reuses that thread's connection, so a single thread holds one reader however often it enters."""
+    held, ready, release = [], threading.Semaphore(0), threading.Event()
+
+    def hold():
+        with holder._read_ctx(pooled_only=True) as conn:
+            held.append(conn)
+            ready.release()
+            release.wait(30)
+
+    threads = [threading.Thread(target=hold, daemon=True) for _ in range(count)]
+    for thread in threads:
+        thread.start()
+    try:
+        for _ in threads:
+            assert ready.acquire(timeout=10)
+        assert len(held) == count and all(conn is not None for conn in held)
+        assert len({id(conn) for conn in held}) == count
+        yield
+    finally:
+        release.set()
+        for thread in threads:
+            thread.join(10)
 
 
 @pytest.mark.asyncio
@@ -293,8 +321,7 @@ async def test_claim_without_a_pooled_reader_publishes_queued_input_before_it_se
     monkeypatch.setattr(session_finite, 'execute_finite_admission', execute)
     with db, ExitStack() as readers:
         if journal_mode == 'wal':
-            for _ in range(_READ_POOL_MAX):
-                assert readers.enter_context(holder._read_ctx(pooled_only=True)) is not None
+            readers.enter_context(_hold_pooled_readers(holder, _READ_POOL_MAX))
         receipt = await _submit(authority, 'input')
         await asyncio.wait_for(live.task, 10)
         settled = authority.persistence.admissions.get(admission_id=receipt.admission_id)
@@ -347,14 +374,19 @@ async def test_stop_does_not_wait_for_the_isolated_claim_reader(tmp_path, monkey
     connect = holder._connect_read_only
 
     def pause_connect(timeout):
-        loop.call_soon_threadsafe(reading.set)
-        release.wait(10)
+        # Hold only the claim refresh's read: other storage reads also run off the stream lock now.
+        if threading.current_thread().name.startswith('session-claim-reader'):
+            loop.call_soon_threadsafe(reading.set)
+            release.wait(10)
         return connect(timeout)
 
     with db, ExitStack() as readers:
         if journal_mode == 'wal':
-            for _ in range(_READ_POOL_MAX):
-                assert readers.enter_context(holder._read_ctx(pooled_only=True)) is not None
+            readers.enter_context(_hold_pooled_readers(holder, _READ_POOL_MAX))
+            # The pool stays full for the whole test: let every other read degrade at once instead
+            # of waiting out the bounded slot wait, so only the claim reader is slow here.
+            from persistence.sqlite._state import readpool
+            monkeypatch.setattr(readpool, '_READ_POOL_WAIT_S', 0.0)
         monkeypatch.setattr(holder, '_connect_read_only', pause_connect)
         head = await _submit(authority, 'first')
         try:
