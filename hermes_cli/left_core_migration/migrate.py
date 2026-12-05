@@ -17,7 +17,7 @@ from hermes_cli.memory_provider_migration import (
 from hermes_cli.left_core_migration import rows as table
 from hermes_cli.left_core_migration.homes import (
     _auth_store, _installed_for_good, _installing, _placed, _placed_copy_removed, _plugin_lists, _read_config,
-    _tree_lists, plugin_present,
+    _tree_lists, plugin_available, plugin_present,
 )
 from hermes_cli.left_core_migration.rows import LeftCoreFeature, feature_in_use
 from hermes_cli.left_core_migration.hints import _platform_feature, _provider_feature
@@ -51,7 +51,7 @@ def recover_for_provider(name: Optional[str]) -> None:
             say(message)
     if hermes_home_key(home) in _attempted:  # this process already tried: skip the config/auth/.env reads
         return
-    if plugin_present(feature.plugin, home) or get_provider_profile(name) is not None:
+    if plugin_available(feature.plugin, home) or get_provider_profile(name) is not None:
         return
     if feature_in_use(feature, home, process_env=True):
         recover_at_startup(say=say)
@@ -349,7 +349,7 @@ def _say_post_split(home: Path, feature: LeftCoreFeature, *, say: Callable[[str]
     config.yaml stamped at activation), or ran it in core and removed the idle copy the default installer
     placed: nothing is installed, but a home without the plugin is told where the feature went. Starts
     repeat it on the install backoff (``_note_failure``)."""
-    if plugin_present(feature.plugin, home) or (backoff and _failed_recently(home, feature.plugin)):
+    if plugin_available(feature.plugin, home) or (backoff and _failed_recently(home, feature.plugin)):
         return
     _note_failure(home, feature.plugin)
     say(_noticed(f"  ⚠ {feature.label} moved out of core into the '{feature.plugin}' plugin, which this profile "
@@ -744,6 +744,6 @@ def recover_for_command(name: Optional[str]) -> None:
     ``hermes import-agent --sync`` never starts an agent or a gateway to do it."""
     from hermes_constants import get_hermes_home
     home = Path(get_hermes_home())
-    if any(name and name in (f.cli, f.command, *f.old_cli) and not plugin_present(f.plugin, home)
+    if any(name and name in (f.cli, f.command, *f.old_cli) and not plugin_available(f.plugin, home)
            and feature_in_use(f, home) for f in table.LEFT_CORE):
         recover_at_startup(say=lambda message: print(message, file=sys.stderr))

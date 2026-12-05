@@ -178,6 +178,19 @@ def plugin_present(plugin: str, home: Path) -> bool:
     return (home / "plugins" / plugin).is_dir()
 
 
+def plugin_available(plugin: str, home: Path) -> bool:
+    """*plugin* is in *home*, or ships in the bundled plugin tree (an image's ``plugins/``, ``HERMES_BUNDLED_PLUGINS``)
+    that every home loads from. Read-only. Unlike :func:`plugin_present` this is no statement about *home*'s own tree:
+    ``_placed_copy_removed`` and the install hints stay on that."""
+    if plugin_present(plugin, home):
+        return True
+    from hermes_cli.plugin_identity import bundled_plugins_dir
+    try:
+        return (bundled_plugins_dir() / plugin).is_dir()
+    except OSError:
+        return False
+
+
 def _placed(home: Path, plugin: str) -> Path:
     """Written when a failed automatic install left *plugin*'s tree in *home* (a refused enable)."""
     return home / "cache" / f"left-core.placed-{plugin}"
@@ -209,6 +222,6 @@ def _installed_for_good(home: Path, plugin: str) -> bool:
     the next attempt enables it in place)."""
     from hermes_cli.default_plugins import left_unfinished
     if not plugin_present(plugin, home):
-        return False
+        return plugin_available(plugin, home)  # the image's bundled copy: nothing of it is owed to this home
     owed = left_core_unfinished(home, plugin) or left_unfinished(home, plugin)
     return not owed or any(_tree_lists(home, plugin))
