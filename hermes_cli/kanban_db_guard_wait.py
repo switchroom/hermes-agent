@@ -10,20 +10,6 @@ tick.
 Older builds parked such a card as a ``needs_input`` block marked
 ``source: respawn_guard``. Those parks are no longer created; ``release_parked``
 hands any still standing back to their lane, where the native guard holds them.
-
-A creation hold (``create_task(initial_status="blocked", transient_hold=True)``)
-is the other board-owned ``blocked`` event: an integration parks a card it is
-still preparing and lifts the hold itself, usually within a second. It carries
-``source: creation_hold``.
-
-An external wait is the third: a worker parks on something the world will settle
-(CI on a pushed commit, another tracker issue) with ``kind="dependency"`` and no
-open parent, and a plugin answering the ``kanban_wait_claim`` hook says it will
-resume the card itself. Core still records the wait as ``needs_input`` (nothing
-native clears it), marks it ``source: external_wait`` and does not count it toward
-the block-loop breaker. ``is_board_hold_event`` names all three, so no consumer
-(notifier, Desktop toast) reports one as a block someone must answer; a card a
-person creates blocked, or a wait no plugin claims, has no source and still does.
 """
 from __future__ import annotations
 
@@ -31,9 +17,6 @@ import sqlite3
 from typing import Any, Optional
 
 PARK_SOURCE = "respawn_guard"
-CREATION_HOLD_SOURCE = "creation_hold"
-EXTERNAL_WAIT_SOURCE = "external_wait"
-BOARD_HOLD_SOURCES = (PARK_SOURCE, CREATION_HOLD_SOURCE, EXTERNAL_WAIT_SOURCE)
 # The block-lifecycle events; the newest one says whether a park still stands.
 _LIFECYCLE = "('blocked', 'block_loop_detected', 'unblocked', 'promoted')"
 
@@ -87,41 +70,6 @@ def is_park_event(kind: str, payload: Any) -> bool:
     """A park an older build wrote for ``active_pr``. It cleared by itself, so
     the notifier neither pings nor wakes anyone for it."""
     return kind == "blocked" and isinstance(payload, dict) and payload.get("source") == PARK_SOURCE
-
-
-def is_board_hold_event(kind: str, payload: Any) -> bool:
-    """A ``blocked`` event the board wrote itself (the dispatcher's park, or an
-    integration's creation hold): nobody is asked to act on it."""
-    return kind == "blocked" and isinstance(payload, dict) and payload.get("source") in BOARD_HOLD_SOURCES
-
-
-def external_wait_claimed(task_id: str, board: str, reason: str) -> bool:
-    """A plugin answered ``kanban_wait_claim`` with ``{"resumes": True}``: it will lift this
-    worker's dependency wait itself. Fail-open: no hook, a raise or a timeout is no claim, so
-    the wait is reported as today."""
-    from hermes_cli.lifecycle import has_hook, invoke_hook
-    from hermes_cli.profiles import get_active_profile_name
-
-    if not has_hook("kanban_wait_claim"):
-        return False
-    answers = invoke_hook("kanban_wait_claim", task_id=task_id, board=board, reason=reason,
-                          profile_name=get_active_profile_name() or "default")
-    return any(isinstance(answer, dict) and answer.get("resumes") is True for answer in answers)
-
-
-def validate_transient_hold(transient_hold: bool, initial_status: str) -> None:
-    """Refuse ``transient_hold`` on a card that is not created ``blocked``."""
-    if transient_hold and initial_status != "blocked":
-        raise ValueError("transient_hold applies only to initial_status='blocked'")
-
-
-def creation_block_payload(actor: str, *, transient_hold: bool) -> dict[str, Any]:
-    """The ``blocked`` event payload of a card created blocked; a creation hold
-    carries ``source: creation_hold`` so it reads as board-owned."""
-    payload: dict[str, Any] = {"reason": "initial_status", "status": "blocked", "actor": actor}
-    if transient_hold:
-        payload["source"] = CREATION_HOLD_SOURCE
-    return payload
 
 
 def record_respawn_guard(conn: sqlite3.Connection, task_id: str, reason: str) -> None:
