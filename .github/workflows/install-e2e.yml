@@ -130,10 +130,7 @@ env:
 jobs:
   pick-releases:
     name: Pick release tags
-    # Upstream only on the schedule and tag pushes: the fork has no release
-    # process, and every scheduled run there failed for 15 min twice a day.
-    if: github.repository == 'NousResearch/hermes-agent' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     outputs:
       tags: ${{ steps.pick.outputs.tags }}
@@ -200,7 +197,7 @@ jobs:
   generate-matrix:
     name: Expand combinations
     needs: pick-releases
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     outputs:
       linux: ${{ steps.gen.outputs.linux }}
@@ -242,7 +239,7 @@ jobs:
       inputs.windows-bundle-manifest != ''
       || inputs.macos-bundle-manifest != ''
       || contains(fromJSON('["bundled", "windows-bundled", "macos-bundled"]'), inputs.route)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     outputs:
       windows: ${{ steps.inputs.outputs.windows }}
@@ -369,7 +366,7 @@ jobs:
   # looks it up by that name.
   leg-player:
     name: Upload leg player
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
@@ -397,7 +394,7 @@ jobs:
     name: Source matrix gate
     if: always() && inputs.release == true
     needs: [generate-matrix, linux, windows, macos]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - name: Evaluate source legs
@@ -439,7 +436,7 @@ jobs:
     name: Result chart
     if: always()
     needs: [leg-player, pick-releases, linux, windows, macos, bundle-inputs, windows-bundled, macos-bundled]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1

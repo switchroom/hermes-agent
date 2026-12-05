@@ -7,10 +7,10 @@ name: Windows install + update E2E
 # Each file walks one journey (one install) and asserts several user-visible cells;
 # tracked bugs are message-gated xfails (tests/e2e/core/_pending_fixes.py).
 #
-# Called from tests-os.yml when the e2e_upgrade lane is on, except on the fork:
-# windows-latest cannot finish six parallel installs, and the fleet does not
-# install with install.ps1. Pushes to wine2e-install/** still run it alone,
-# including on the fork, for a deliberate installer proof.
+# Called from tests-os.yml when a Python PR touches the install/update code
+# (the classifier's e2e_upgrade lane) and on every push to main. Pushes to
+# wine2e-install/** run it alone, for sabotage proofs and iteration without the
+# rest of CI.
 
 on:
   workflow_call:
@@ -55,7 +55,7 @@ jobs:
     # leaves each journey's lock uncontended. A new test_*.py gets its own job without editing
     # this file.
     name: Plan Windows install + update journeys
-    runs-on: ${{ github.repository == 'NousResearch/hermes-agent' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
@@ -92,9 +92,8 @@ jobs:
     # Measured over two dispatches each: the longest job (test_crash_cells.py) took 16.1-17.8 min
     # on 8 vCPU, 16.6-18.2 on 4 vCPU, and 20.4 on 2 vCPU, where its mid-git-bootstrap kill cell
     # also missed its window. One journey per runner needs no more than 4 vCPU.
-    runs-on: windows-latest
-    # Fork windows-latest is a standard 4-vCPU runner; keep the fork wait.
-    timeout-minutes: 75
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
