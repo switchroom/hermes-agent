@@ -1,4 +1,5 @@
 """Authority-local subscription ordering over the existing bounded transports/replay."""
+import asyncio
 from collections.abc import Mapping
 from copy import deepcopy
 import logging
@@ -8,8 +9,21 @@ import uuid
 from typing import Any
 import weakref
 
+from persistence.core.io_guard import MemoryLock
 from tui_gateway import event_replay
 from tui_gateway.transport import FanoutTransport
+from session_rules.hosted_rooms import room_tool_name
+
+# Finished tool calls kept per execution for a hosted room's record; the room bounds it again on publication.
+_MAX_TOOL_RECORDS = 32
+# Reads ``read_then_lock`` makes before ``Overtaken``: each retry needs a durable frame to land during the
+# read before it (an admission, a completion, a prompt), never a streamed token or a busy lock.
+READ_THEN_LOCK_READS = 8
+RETRY = object()
+
+
+class Overtaken(Exception):
+    """Durable frames kept landing during every ``read_then_lock`` read."""
 
 
 # Idle policy snapshots also carry execution_generation (publish_local_session_info); only queue fields invalidate.
@@ -18,7 +32,7 @@ _PENDING_INFO_FIELDS = frozenset({'pending', 'running'})
 
 class SessionEvents:
     def __init__(self):
-        self.lock = threading.RLock()
+        self.lock = MemoryLock('session_events', threading.RLock())  # in-memory only: the loop takes it
         self.fanout = FanoutTransport()
         # A private lifetime key prevents two profiles (or legacy TUI owners)
         # with the same persisted ID from reading each other's replay.
@@ -30,6 +44,8 @@ class SessionEvents:
         self.sequence = 0
         self.pending_version = 0
         self.viewer_revision = 0
+        # The seq of the newest frame that is not a display-only token (``durable_watermark``).
+        self.durable_sequence = 0
         self._public_id = None
         self.execution = {}
         # Synchronous same-thread recipients (API run projections): unlike fanout peers they
@@ -40,20 +56,33 @@ class SessionEvents:
         self.on_overflow = None
         # The running execution's open tool calls and its last frame time; a hosted room's info
         # poll reports them so the room shows which tool a member is in (``progress_for``).
-        self._progress = None
+        self._progress: dict[str, Any] | None = None
 
     def note_progress(self, generation, event_type, payload):
         """Record one execution frame (the caller holds ``lock`` and passed the generation fence)."""
-        progress = self._progress
+        progress: dict[str, Any] | None = self._progress
         if progress is None or progress['generation'] != generation:
-            progress = self._progress = {'generation': generation, 'tools': {}}
+            progress = self._progress = {'generation': generation, 'tools': {}, 'started': {}, 'done': []}
         payload = payload if isinstance(payload, dict) else {}
         tool_id = str(payload.get('tool_id') or '')
+        now = time.time()
         if event_type == 'tool.start':
             progress['tools'][tool_id] = str(payload.get('name') or '') or 'tool'
+            progress['started'][tool_id] = now
         elif event_type == 'tool.complete':
             progress['tools'].pop(tool_id, None)
-        progress['at'] = time.time()
+            started = progress['started'].pop(tool_id, None)
+            if len(progress['done']) < _MAX_TOOL_RECORDS:
+                # Which tool ran, its verdict and how long it took: a room's log reaches every member's
+                # gateway, so nothing derived from the call's arguments or result is kept.
+                record: dict[str, Any] = {
+                    'name': room_tool_name(str(payload.get('name') or '') or 'tool'), 'status': 'error' if payload.get('is_error') else 'ok'}
+                if started is not None:
+                    record['duration_s'] = round(max(0.0, now - started), 3)
+                progress['done'].append(record)
+            else:
+                progress['omitted'] = progress.get('omitted', 0) + 1
+        progress['at'] = now
 
     def progress_for(self, generation):
         """``{"tool", "progress_at"}`` for *generation*'s execution: the newest open tool call
@@ -64,6 +93,16 @@ class SessionEvents:
                 return {}
             tools = list(progress['tools'].values())
             return {'progress_at': progress['at'], **({'tool': tools[-1]} if tools else {})}
+
+    def tool_records_for(self, generation):
+        """The finished tool calls of *generation*'s execution, oldest first, and how many past the cap were
+        left out (``([], 0)`` for another one): what a hosted room keeps under the member's reply once the
+        turn ends. One read, so the count always belongs to the records."""
+        with self.lock:
+            progress = self._progress
+            if progress is None or progress['generation'] != generation:
+                return [], 0
+            return [dict(record) for record in progress['done']], progress.get('omitted', 0)
 
     def release(self):
         """The session ended with no viewer left (it may stay resumable): free its replay frames
@@ -77,8 +116,48 @@ class SessionEvents:
                 # The shared bounded cache evicted this session. Never reuse a
                 # sequence in the old epoch, even if publication resumes later.
                 self.epoch = uuid.uuid4().hex
-                self.sequence = 0
+                self.sequence = self.durable_sequence = 0
             return self.epoch, self.sequence
+
+    def durable_watermark(self):
+        """``(epoch, seq)`` of the newest frame other than a per-token chunk (``STREAMING_EVENT_TYPES``):
+        unchanged across a storage read, no frame that changes what a snapshot shows landed meanwhile."""
+        with self.lock:
+            return self.epoch, self.durable_sequence
+
+    def _apply_if_fresh(self, fence, facts, apply):
+        with self.lock:
+            if self.durable_watermark() == fence:
+                return apply(facts)
+        return RETRY
+
+    def read_then_lock(self, read, apply, *, reads=READ_THEN_LOCK_READS):
+        """``apply(read())`` with *read*'s storage I/O outside ``lock`` and *apply* under it (no storage I/O
+        under this lock: ``persistence.core.io_guard``). A durable frame landing during the read made it
+        stale, so it is read again; ``Overtaken`` after *reads* such reads. ``apply`` returning ``RETRY`` asks
+        for another read too (e.g. the read raced a state the frames do not cover). Call from a worker thread.
+
+        For writers following the settlement mask protocol (``LiveSession.settling``), a write whose result
+        the snapshot should show either landed before the read (the snapshot has it) or publishes its frame
+        after ``apply`` (the subscriber gets it); a write between them masks itself first and unmasks with
+        its frame under this lock."""
+        for _ in range(reads):
+            fence = self.durable_watermark()
+            result = self._apply_if_fresh(fence, read(), apply)
+            if result is not RETRY:
+                return result
+        raise Overtaken(f'{reads} reads overtaken by durable frames')
+
+    async def read_then_lock_async(self, read, apply, *, reads=READ_THEN_LOCK_READS):
+        """``read_then_lock`` from the owner loop: *read* runs in a worker, *apply* on the loop. Taking
+        ``lock`` there is cheap and bounded because no holder does storage I/O under it."""
+        for _ in range(reads):
+            fence = self.durable_watermark()
+            facts = await asyncio.to_thread(read)
+            result = self._apply_if_fresh(fence, facts, apply)
+            if result is not RETRY:
+                return result
+        raise Overtaken(f'{reads} reads overtaken by durable frames')
 
     def publish(self, session_id, payload, *, event_type="message.complete", execution=None):
         # ``execution`` stamps this frame alone; the shared stamp is read without the lock elsewhere.
@@ -98,6 +177,8 @@ class SessionEvents:
             frame['params']['session_id'] = session_id
             self._public_id = session_id
             self.sequence = frame['params']['seq']
+            if event_type not in event_replay.STREAMING_EVENT_TYPES:
+                self.durable_sequence = self.sequence
             if event_type in {'session.info', 'session.updated'} and isinstance(payload, Mapping):
                 revision = payload.get('revision')
                 if type(revision) is int:

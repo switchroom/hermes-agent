@@ -40,7 +40,7 @@ const PNPM = 'pnpm'
 // here costs DEFAULT_COST, so a new package or `check:*` script still runs in
 // exactly one shard; add its cost once CI has timed it.
 const UNIT_COSTS = {
-  'apps/desktop :: check:test:ui': { seconds: 337, split: true },
+  'apps/desktop :: check:test:ui': { seconds: 240, split: true },
   'apps/desktop :: check:lint': { seconds: 165 },
   'tests-js :: check': { seconds: 95 },
   'web :: check': { seconds: 48 },
@@ -48,6 +48,7 @@ const UNIT_COSTS = {
   'apps/desktop :: check:test:desktop:all': { seconds: 42 },
   'apps/desktop :: check:test:desktop:platforms': { seconds: 41 },
   'apps/shared :: check': { seconds: 21 },
+  'apps/desktop :: check:test:ui-node': { seconds: 15 },
   'ui-tui/packages/hermes-ink :: check': { seconds: 13 },
   'apps/bootstrap-installer :: check': { seconds: 6 },
 }
