@@ -17,7 +17,8 @@ from hermes_cli.kanban_db_connect import connect
 @pytest.fixture
 def status_api(monkeypatch):
     head = "a" * 40
-    state = {"head": head, "status_state": "success", "jobs": [], "app_id": 17}
+    # runs=None: the login is refused the Checks API (fine-grained token), so jobs are read.
+    state = {"head": head, "status_state": "success", "jobs": [], "app_id": 17, "runs": None}
 
     def api(endpoint, *, query=None, paginate=False, profile_home=None):
         if endpoint == "graphql":
@@ -29,6 +30,10 @@ def status_api(monkeypatch):
             }}}}
         if "/rules/branches/" in endpoint:
             return [[]]
+        if "/check-runs" in endpoint:
+            if state["runs"] is None:
+                raise acceptance._GateAuthError("HTTP 403 on check-runs", status="403")
+            return [{"total_count": len(state["runs"]), "check_runs": state["runs"]}]
         if "/actions/runs?" in endpoint:
             return [{"total_count": 1, "workflow_runs": [{"id": 5, "head_sha": head}]}]
         if endpoint.startswith("repos/acme/repo/actions/runs/5/jobs?"):
@@ -100,3 +105,33 @@ def test_only_actions_pinned_contexts_are_proven_by_an_actions_job(status_api, a
     raced = acceptance.collect_acceptance("acme/repo", "https://github.com/acme/repo/pull/7")
     assert raced["ok"] is False
     assert raced["classification"] == "stale"
+
+
+@pytest.mark.parametrize("app_id", [17, 18])
+def test_check_run_from_the_pinned_app_proves_it_when_checks_are_readable(status_api, app_id):
+    """With Checks readable, any CI app works: only a check run from the pinned app (17)
+    proves the context, and no Actions jobs are needed."""
+    status_api["runs"] = [{
+        "id": 99, "name": "required", "head_sha": "a" * 40,
+        "app": {"id": app_id}, "status": "completed", "conclusion": "success",
+        "html_url": "https://ci.example/runs/99",
+    }]
+    receipt = acceptance.collect_acceptance("acme/repo", "https://github.com/acme/repo/pull/7")
+    assert receipt["evidence_source"] == "checks"
+    assert receipt["ok"] is (app_id == 17)
+    assert receipt["classification"] == ("success" if app_id == 17 else "unverifiable_app")
+
+
+def test_non_403_checks_refusal_is_auth_not_an_actions_fallback(status_api, monkeypatch):
+    """Only the Checks permission refusal (403) falls back; a 404 is the login not seeing the repo."""
+    api = acceptance._api
+
+    def refuse(endpoint, **kwargs):
+        if "/check-runs" in endpoint:
+            raise acceptance._GateAuthError("HTTP 404 on check-runs", status="404")
+        assert "/actions/" not in endpoint
+        return api(endpoint, **kwargs)
+
+    monkeypatch.setattr(acceptance, "_api", refuse)
+    receipt = acceptance.collect_acceptance("acme/repo", "https://github.com/acme/repo/pull/7")
+    assert receipt["classification"] == "auth" and receipt["ok"] is False
