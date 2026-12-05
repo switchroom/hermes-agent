@@ -39,6 +39,7 @@ import { PROFILE_ID_ARG_RE } from '../../shared/src/profile-id'
 import { readStatusCode } from './api-transport'
 import { sharesHostBackend } from './host-backend-singleton'
 import { profileCollectionRoute, profileRouteSuffix } from './profile-routes'
+import { shellMessages } from './shell-wording'
 
 const AT_COOKIE_VARIANTS = ['__Host-hermes_session_at', '__Secure-hermes_session_at', 'hermes_session_at']
 const RT_COOKIE_VARIANTS = ['__Host-hermes_session_rt', '__Secure-hermes_session_rt', 'hermes_session_rt']
@@ -81,7 +82,8 @@ function normalizeRemoteBaseUrl(rawUrl) {
   try {
     parsed = new URL(value)
   } catch (error) {
-    throw new Error(`Remote gateway URL is not valid: ${error.message}`)
+    const msg = error instanceof Error ? error.message : String(error)
+    throw new Error(`Remote gateway URL is not valid: ${msg}`)
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -380,7 +382,7 @@ async function resolveTestWsUrl(baseUrl, authMode, token, deps: any = {}) {
       // keep their own copy so a saved token is not described as OAuth.
       const authMessage =
         authMode === 'oauth'
-          ? 'Reached the gateway over HTTP, but the OAuth session was rejected while minting a WebSocket ticket. Open Settings → Gateway and sign in again.'
+          ? shellMessages.ticketSessionRejected()
           : 'Reached the gateway over HTTP, but the configured gateway session token was rejected. Open Settings → Gateway and save a valid token.'
 
       const transportMessage =
@@ -431,7 +433,7 @@ function resolveRemoteSshDashboardProfile(configuredRemoteProfile, poolOrProfile
 }
 
 // Coerce a remote auth mode to one of the two supported values ('token' default).
-function normAuthMode(mode) {
+function normAuthMode(mode): 'oauth' | 'token' {
   return mode === 'oauth' ? 'oauth' : 'token'
 }
 
@@ -833,10 +835,6 @@ const LOCAL_PRIMARY_SCOPED_ROUTES = new Set([
   'GET /api/skills/hub/sources',
   'POST /api/skills/hub/uninstall',
   'POST /api/skills/hub/update',
-  // Spawns a background action polled via /api/actions/{name}/status — must
-  // live on the SAME backend as that poll family (below), or the poll asks a
-  // backend that never registered the dynamic action name and 404s.
-  'POST /api/mcp/catalog/install',
   // Gateway lifecycle: the handlers take `?profile=` and already decide, per
   // profile, whether X has its own gateway or is served by the default
   // multiplexer (409 / restart the multiplexer). Spawning from the primary keeps

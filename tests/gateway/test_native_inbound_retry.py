@@ -118,6 +118,7 @@ class NativeInboundRetryTests(unittest.IsolatedAsyncioTestCase):
         self.runner._adapter_for_source = lambda source: self.runner.adapters.get(source.platform)
         self.runner._adapter_flag = lambda *args: False
         self.runner._adapter_profile_for_source = lambda source: None
+        self.runner._authorization_home_for_source = lambda source: None
         self.runner._is_user_authorized_for_source = lambda source, **kwargs: source.user_id in self.allowed
         self.authority = await initialize_session_authority(self.runner, profile_id=str(self.home), instance_id='first')
         self.scheduled = []

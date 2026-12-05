@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from hermes_cli.config import get_hermes_home
+from agent.redaction.exact_stream import ExactValueStreamScrubber
 
 from gateway.systemd_scope import (
     _IS_LINUX, _build_systemd_scope_argv, _is_supervised_gateway_process, _stop_systemd_unit,
@@ -38,7 +39,7 @@ from terminal_backends.process_registry_env_scope import ProcessEnvScopeMixin
 from terminal_backends.process_registry_output_log import ProcessOutputLogMixin, open_output_log, record_exit_command, worker_output_log
 from terminal_backends.process_registry_ownership import ProcessOwnershipMixin
 from terminal_backends.process_registry_termination import ProcessTerminationMixin
-from terminal_backends.process_registry_results import load_completed_results, save_completed_result
+from terminal_backends.process_registry_results import load_completed_results, output_tail, save_completed_result
 from terminal_backends.process_registry_env_log import fallback_exit_code, log_delta_command, parse_log_delta_reply
 from terminal_backends.process_registry_wsl import _is_wsl_launcher_command
 from terminal_backends.process_registry_wait import max_wait_timeout
@@ -109,13 +110,6 @@ def _not_found(session_id: str) -> dict:
     return {"status": "not_found", "error": f"No process with ID {session_id}"}
 
 
-def _output_tail(session: "ProcessSession", n: int) -> str:
-    """Last *n* chars of the session output with ANSI sequences stripped."""
-    from utils.text import strip_ansi
-
-    return strip_ansi(session.output_buffer[-n:])
-
-
 def _completion_output(session: "ProcessSession") -> dict:
     """``output`` sized by the session's ``completion_output_chars`` plus ``output_cut`` when trimmed.
 
@@ -124,7 +118,7 @@ def _completion_output(session: "ProcessSession") -> dict:
     carry the same whole reply and the same cut marker (#115334)."""
     limit = session.completion_output_chars or COMPLETION_OUTPUT_CHARS
     cut = len(session.output_buffer) - limit
-    return {"output": _output_tail(session, limit), **({"output_cut": cut} if cut > 0 else {})}
+    return {"output": output_tail(session, limit), **({"output_cut": cut} if cut > 0 else {})}
 
 
 @dataclass
@@ -208,6 +202,9 @@ class ProcessSession:
     # checkpointed: after a restart the session is an opaque scope again and Stop stays fenced.
     _adopted_popen: bool = field(default=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    # Readers cut ``output_buffer``; a cut through a registered secret leaves a fragment no exact scrub
+    # matches, so values are masked on the way in. Built in the spawning tool's profile, not the reader's.
+    _scrubber: ExactValueStreamScrubber = field(default_factory=ExactValueStreamScrubber, repr=False)
     _reader_thread: Optional[threading.Thread] = field(default=None, repr=False)
     _reader_finish_requested: threading.Event = field(default_factory=threading.Event, repr=False)
     _reader_selectable: bool = field(default=False, repr=False)
@@ -235,7 +232,8 @@ class ProcessSession:
             self._append_locked(text)
         return True
 
-    def _append_locked(self, text: str) -> None:
+    def _append_locked(self, text: str, *, final: bool = False) -> None:
+        text = self._scrubber.feed(text) + (self._scrubber.flush() if final else "")  # final: stream ended
         self.output_buffer += text
         self.total_output_chars += len(text)
         if len(self.output_buffer) > self.max_output_chars:
@@ -248,6 +246,7 @@ class ProcessSession:
             # House: an exit seen without a status (None) takes the collector's later real code.
             if not (self.exit_code is None and exit_code is not None and self.completion_reason == "exited"):
                 return False
+        self._append_locked("", final=True)
         self.exited, self.exit_code, self.completion_reason = True, exit_code, reason
         self.termination_source = source or self.termination_source
         return True
@@ -614,6 +613,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         with session._lock:
             if session.exited:
                 return
+            session._append_locked("", final=True)
             session.exited = True
         with self._lock:
             if session.id in self._running:
@@ -630,6 +630,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         scope-less entry is removed: poll/list must not report a collected exit.
         """
         with session._lock:
+            session._append_locked("", final=True)
             session.exited = True
         with self._lock:
             self._running.pop(session.id, None)
@@ -992,12 +993,12 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                     output_complete &= (0 <= reply.offset <= reply.size
                                         and len(delta.encode('utf-8')) == reply.size - reply.offset)
                     if reply.offset < prev_output_bytes:
-                        output_complete = False
-                        # Log rotated/truncated: what we hold no longer lines up. Restart.
+                        output_complete = False  # log rotated/truncated: what we hold no longer lines up
                         with session._lock:
                             if session.exited:
                                 return
                             session.output_buffer = ""
+                            session._scrubber.flush()  # with any value prefix held back from the old log
                     prev_output_bytes = reply.size
                 if delta:
                     # A kill that landed after this fetch already published its output
@@ -1005,9 +1006,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                     with session._lock:
                         if session.exited:
                             return
-                        session.output_buffer += delta
-                        if len(session.output_buffer) > session.max_output_chars:
-                            session.output_buffer = session.output_buffer[-session.max_output_chars:]
+                        session._append_locked(delta)
                     self._check_watch_patterns(session, delta)
                     self._emit_output(session, delta)
 
@@ -1584,7 +1583,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         # Read with the preview under the lock the reader appends and exits under, so the
         # finalization check describes the output actually returned.
         with session._lock:
-            output_preview = _output_tail(session, 1000)
+            output_preview = output_tail(session, 1000)
             exited, finalizing = session.exited, self._reader_finalizing(session)
         result = {
             **self._status_head(session), "pid": session.pid,
@@ -1664,7 +1663,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                 result = self._exit_snapshot(session, "exited")
             elif _is_interrupted():
                 result = {
-                    "status": "interrupted", "command": session.command, "output": _output_tail(session, 1000),
+                    "status": "interrupted", "command": session.command, "output": output_tail(session, 1000),
                     "note": "User sent a new message -- wait interrupted"}
             elif _consume_yield(threading.current_thread().ident):
                 # A steer/redirect landed mid-turn: redirect() asks tool workers to YIELD so
@@ -1672,7 +1671,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                 # process is untouched and still notify-tracked; the model should read the
                 # steer text and respond, not re-issue the wait (kimi-code#3697 class).
                 result = {
-                    "status": "interrupted", "command": session.command, "output": _output_tail(session, 1000),
+                    "status": "interrupted", "command": session.command, "output": output_tail(session, 1000),
                     "process_running": True,
                     "note": ("User sent a new message -- wait released; the process is still "
                              "running and you will be notified on exit. Respond to the user now.")}
@@ -1685,7 +1684,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                 break
             session._completion_event.wait(timeout=min(1.0, remaining))
         result = {
-            "status": "timeout", "command": session.command, "output": _output_tail(session, 1000),
+            "status": "timeout", "command": session.command, "output": output_tail(session, 1000),
             # Not a failure — models re-issued identical waits after misreading this as an error.
             "process_running": True}
         base_note = (
@@ -1791,6 +1790,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
             # Capture output, mark consumed, THEN expose ``exited`` to watcher tasks —
             # closes the delayed-notification race without losing the transcript.
             with session._lock:
+                session._append_locked("", final=True)
                 output = _completion_output(session)
                 if consume_output:
                     self._completion_consumed.add(session.id)

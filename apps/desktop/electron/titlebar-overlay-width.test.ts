@@ -15,9 +15,9 @@ import {
 test('overlay refresh preserves platform policy and tolerates unsupported native controls', () => {
   for (const platform of ['windows', 'linux', 'mac', 'wslg'] as const) {
     const options = titleBarOverlayOptions({ platform, titlebarHeight: 34, darwinMajor: 25, zoomFactor: 1.2 })
-    const applied = []
+    const applied: unknown[] = []
 
-    const win = { setTitleBarOverlay: value => applied.push(value) } as unknown as Parameters<
+    const win = { setTitleBarOverlay: (value: unknown) => applied.push(value) } as unknown as Parameters<
       typeof applyTitleBarOverlay
     >[0]
 

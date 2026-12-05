@@ -55,21 +55,41 @@ def test_starlette_server_pins_and_lock_exclude_cve_2026_48710():
 
 CA_TRUST_PACKAGES = {"certifi"}
 APPROVED_SECURITY_EXEMPTION = {"brotlicffi": "1.2.1.0"}
+# Temporary quarantine exemptions for reviewed releases inside the 3-day window.
+# Each entry maps package -> (reviewed_version, fixed_utc_cutoff_rfc3339).
+# Pinning a fixed cutoff right after the reviewed upload-time (never `false`)
+# ensures uv rejects any newer release until the exemption is removed.
+# Remove each entry once its release is >= 3 days old.
+TEMPORARY_RELEASE_AGE_EXEMPTIONS: dict[str, tuple[str, str]] = {
+    "ty": ("1.1.0", "2026-12-03T12:00:00Z"),  # uploaded 2026-12-03; remove after 2026-12-06
+}
 
 
 def test_every_dependency_is_held_to_one_three_day_release_age():
     """Keep the three-day quarantine except for individually reviewed necessities.
 
-    The sole CA exception is certifi. brotlicffi 1.2.1.0 is separately approved to ship
-    immediately for GHSA-9v8h-qqgm-4m35; the exemption must not authorize any other pin.
+    The permanent exception is CA trust stores: a CA revocation must ship the day it is released.
+    brotlicffi 1.2.1.0 is separately approved to ship immediately for GHSA-9v8h-qqgm-4m35; the
+    exemption must not authorize any other pin. Temporary exemptions for reviewed releases are
+    pinned to an exact version and a fixed UTC cutoff right after that upload, so no subsequent
+    release can bypass the 3-day window.
     """
     manifest = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     uv = manifest["tool"]["uv"]
     lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
     assert uv["exclude-newer"] == "3 days"
     exempt = uv.get("exclude-newer-package", {})
-    assert set(exempt) == CA_TRUST_PACKAGES | APPROVED_SECURITY_EXEMPTION.keys(), exempt
-    assert all(value is False for value in exempt.values()), exempt
+    assert set(exempt) <= (CA_TRUST_PACKAGES | APPROVED_SECURITY_EXEMPTION.keys()
+                           | set(TEMPORARY_RELEASE_AGE_EXEMPTIONS)), exempt
+    for pkg, value in exempt.items():
+        if pkg in CA_TRUST_PACKAGES or pkg in APPROVED_SECURITY_EXEMPTION:
+            assert value is False, (pkg, value)
+        else:
+            approved_version, expected_cutoff = TEMPORARY_RELEASE_AGE_EXEMPTIONS[pkg]
+            assert value == expected_cutoff, (pkg, value, expected_cutoff)
+            locked_versions = [row["version"] for row in lock["package"] if row["name"] == pkg]
+            assert locked_versions == [approved_version], (pkg, locked_versions, approved_version)
+    assert set(APPROVED_SECURITY_EXEMPTION) <= set(exempt) and CA_TRUST_PACKAGES <= set(exempt), exempt
     assert exempt.get("brotlicffi") is False
     brotlicffi_requirements = [
         Requirement(dep)

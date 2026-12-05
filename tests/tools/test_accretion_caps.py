@@ -59,13 +59,19 @@ class TestCompletionConsumedPrune:
     def test_prune_drops_completion_entry_with_expired_session(self):
         """When a finished session is pruned, _completion_consumed is
         cleared for the same session_id."""
-        from terminal_backends.process_registry import ProcessRegistry, ProcessSession, FINISHED_TTL_SECONDS
+        from terminal_backends.process_registry import (
+            FINISHED_TTL_SECONDS,
+            ProcessRegistry,
+            ProcessSession,
+        )
         import time
 
         reg = ProcessRegistry()
         reg._finished["stale-1"] = ProcessSession(
-            id="stale-1", command="finished fixture", exited=True,
+            id="stale-1",
+            command="echo stale",
             started_at=time.time() - (FINISHED_TTL_SECONDS + 100),
+            exited=True,
         )
         reg._completion_consumed.add("stale-1")
 

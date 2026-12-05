@@ -253,26 +253,29 @@ def test_later_list_element_below_the_root_stays_approvable(cmd):
     assert detect_dangerous_command(cmd)[0], cmd
 
 
-@pytest.mark.parametrize(("unit", "reps"), [
-    ("\r", 8000),
-    (" \r", 4000),
-    ("\rri -r", 14000),
-    ("\rri x", 16000),
-    ("\rpwsh -a", 1500),
-], ids=["cr", "space-cr", "cr-delete-verb", "cr-delete-operand", "cr-launcher"])
-def test_bare_cr_runs_scan_in_linear_time(unit, reps):
-    # A bare CR starts a PowerShell statement; a run of them must not make each CR rescan the rest of the run.
-    # Compare CPU time at a quarter of the input with the full input: linear growth is ~4x, a quadratic
-    # scan is ~16x. An absolute wall-clock cap is not portable across loaded runners.
-    def cpu_seconds(count: int) -> float:
-        command = "Get-Date" + unit * count + "; x"
-        start = time.process_time()
+def _scan_cpu_seconds(command: str) -> float:
+    # This thread's CPU time, best of 3: a busy runner delays the scan but does not bill it here.
+    best = float("inf")
+    for _ in range(3):
+        start = time.thread_time()
         assert not detect_hardline_command(command)[0]
-        return time.process_time() - start
+        best = min(best, time.thread_time() - start)
+    return best
 
-    small = cpu_seconds(reps // 4)
-    large = cpu_seconds(reps)
-    assert large < 8 * max(small, 0.05), (unit, small, large)
+
+@pytest.mark.parametrize("unit, count", [
+    ("\r", 2000),
+    (" \r", 1000),
+    ("\rri -r", 3500),
+    ("\rri x", 4000),
+    ("\rpwsh -a", 1000),
+], ids=["cr", "space-cr", "cr-delete-verb", "cr-delete-operand", "cr-launcher"])
+def test_bare_cr_runs_scan_in_linear_time(unit, count):
+    # A bare CR starts a PowerShell statement; a run of them must not make each CR rescan the rest of the run.
+    # An 8x longer run costs ~8x the CPU when the scan is linear and 33-60x when each CR rescans the rest.
+    short = _scan_cpu_seconds("Get-Date" + unit * (count // 8) + "; x")
+    long_run = _scan_cpu_seconds("Get-Date" + unit * count + "; x")
+    assert long_run < 20 * short, (short, long_run)
 
 
 @pytest.mark.parametrize("cmd", [

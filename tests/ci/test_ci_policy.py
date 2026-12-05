@@ -160,7 +160,7 @@ def test_image_gate_keeps_runtime_failures_and_excludes_only_other_surfaces() ->
     assert set(selected) - set(image) == {
         "native-install-tests",
         "tests-os", "installer-tests", "rust-tests", "bootstrap-installer",
-        "e2e-desktop", "e2e-desktop-core", "e2e-desktop-update", "docs-site",
+        "e2e-desktop-core", "e2e-desktop-update", "docs-site",
     }
     assert image["repo-guards"] is True
     needs = {name: {"result": "success"} for name in image}
@@ -325,7 +325,7 @@ def test_fork_sync_does_not_select_unshipped_surfaces() -> None:
     selected = _mod.selected_jobs(lanes, "switchroom/hermes-agent", "push", release=True)
     for job in (
         "native-install-tests", "tests-os", "installer-tests", "rust-tests",
-        "bootstrap-installer", "e2e-desktop", "e2e-desktop-core", "e2e-desktop-update",
+        "bootstrap-installer", "e2e-desktop-core", "e2e-desktop-update",
         "docs-site",
     ):
         assert selected[job] is False

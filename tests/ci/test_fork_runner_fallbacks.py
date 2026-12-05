@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED = {
     ".github/workflows/tests.yml": "ubuntu-latest-96-core",
     ".github/workflows/nix.yml": "ubuntu-latest-32-core",
-    ".github/workflows/e2e-desktop.yml": "ubuntu-latest-32-core",
+    ".github/workflows/e2e-desktop-core.yml": "ubuntu-latest-32-core",
     ".github/workflows/rust-tests.yml": "ubuntu-latest-32-core",
     ".github/workflows/js-tests.yml": "ubuntu-latest-32-core",
 }
@@ -52,7 +52,7 @@ class ForkRunnerFallbackTests(unittest.TestCase):
         self.assertIn("npm run --prefix apps/desktop test:ui -- --shard=", text)
         scripts = json.loads((ROOT / "apps/desktop/package.json").read_text(encoding="utf-8"))["scripts"]
         self.assertEqual(scripts["check:test:ui"], "pnpm run test:ui")
-        self.assertEqual(scripts["test:ui"], "vitest run --project ui")
+        self.assertEqual(scripts["test:ui"], "vitest run --project ui --project ui-node")
 
     def test_fork_skips_upstream_only_packaging_workflows(self) -> None:
         for relative, entry_job in ((".github/workflows/nix.yml", "detect"),
