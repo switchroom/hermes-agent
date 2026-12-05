@@ -559,9 +559,12 @@ def _kb_poll_board(_kb, slug: str, session_key: str, stray: tuple = (), unreclai
             if not events:
                 continue
             task = _kb.get_task(conn, sub["task_id"])
-            from gateway.kanban_watchers_notifier import diagnostic_event
+            from gateway.kanban_watchers_notifier import _board_state_event, diagnostic_event
             from gateway.warning_notifications import DiagnosticText
             for ev in events:
+                # Board-owned holds and stop-requeues ask nobody to act; the claim above still advances the cursor.
+                if _board_state_event(ev):
+                    continue
                 text = _format_kanban_event_text(sub, task, ev, slug)
                 if text:
                     texts.append(DiagnosticText(text) if diagnostic_event(ev) else text)

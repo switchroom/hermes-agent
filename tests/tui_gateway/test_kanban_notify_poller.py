@@ -14,6 +14,8 @@ unsubscribe) and ``_format_kanban_event_text``.
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import kanban_db_notify as kbn
@@ -139,6 +141,28 @@ class TestCollectKanbanNotifications:
         rows = _sub_rows(tid)
         assert len(rows) == 1
         assert rows[0]["last_event_id"] > pre_cursor
+
+    @pytest.mark.parametrize("source", ["external_wait", "creation_hold", "respawn_guard"])
+    def test_board_hold_is_claimed_silently(self, source):
+        tid = _create_subscribed_task()
+        pre_cursor = _sub_rows(tid)[0]["last_event_id"]
+        conn = kbc.connect()
+        try:
+            kb.block_task(conn, tid, reason="CI gate: owner/repo@abc", source=source, count_recurrence=False)
+        finally:
+            conn.close()
+
+        assert _collect_kanban_notifications(_session()) == []
+        # The hold is consumed, not deferred: a later real block is the only line.
+        assert _sub_rows(tid)[0]["last_event_id"] > pre_cursor
+        conn = kbc.connect()
+        try:
+            kb.unblock_task(conn, tid)
+            kb.block_task(conn, tid, reason="needs Ken")
+        finally:
+            conn.close()
+        texts = _collect_kanban_notifications(_session())
+        assert len(texts) == 1 and "blocked" in texts[0] and "needs Ken" in texts[0]
 
     def test_non_tui_subscription_does_not_open_board_writable(self):
         tid = _create_subscribed_task(platform="telegram", chat_id="chat-1")
