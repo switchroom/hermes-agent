@@ -4,6 +4,7 @@ Pure-data leaf module — must not import from hermes_cli.config. Comments are t
 docs of config.yaml.
 """
 
+from typing import Any
 from hermes_cli.config_defaults_auxiliary import _aux
 from hermes_cli.config_defaults_browser import default_browser_config
 from hermes_cli.config_defaults_voice import VOICE_DEFAULTS
@@ -19,8 +20,7 @@ LEGACY_SANDBOX_IMAGE = LEGACY_SANDBOX_IMAGES[0]
 DEFAULT_VERCEL_IMAGE = "vercel/sandbox/universal:latest"
 LEGACY_VERCEL_RUNTIME = "node24"  # the seeded pre-49 default, never a user choice
 
-
-DEFAULT_CONFIG = {
+DEFAULT_CONFIG: dict[str, Any] = {
     "model": "",
     "providers": {},
     "fallback_providers": [],
@@ -486,13 +486,13 @@ DEFAULT_CONFIG = {
     # 12-15K tokens). max_lines: max `limit` one read_file call may request before clamping.
     # max_line_length: per-line cap in read_file's line-numbered view (chars).
     "tool_output": {"max_bytes": 50000, "max_lines": 2000, "max_line_length": 2000},
-    # Tool loop guardrails nudge models that repeat failed/non-progressing tool calls. Soft warnings
-    # are always on; hard stops are opt-in so interactive sessions keep flowing.
+    # Tool loop guardrails: warnings and the identical-call steer (not run again, turn continues) are
+    # on everywhere; hard_stop_enabled only governs the same_tool_failure turn halt.
     "tool_loop_guardrails": {
         "warnings_enabled": True,
         "hard_stop_enabled": False,
-        # Unattended gateway/cron platforms hard-stop by default (nobody can /stop a model that
-        # ignores warnings); interactive cli/tui/desktop/acp stay warning-only.
+        # Unattended gateway/cron platforms halt on same_tool_failure by default (nobody can /stop a
+        # model that ignores warnings); interactive cli/tui/desktop/acp stay warning-only there.
         "non_interactive_hard_stop_enabled": True,
         "warn_after": {"exact_failure": 2, "same_tool_failure": 3, "idempotent_no_progress": 2},
         "hard_stop_after": {
@@ -1513,7 +1513,7 @@ DEFAULT_CONFIG = {
     },
 
     "whatsapp": {
-        # reply_prefix: None = built-in "☤ *Hermes Agent*" header; "" disables; \n allowed.
+        # reply_prefix: None = built-in header, "" disables; web_version: "2.3000.N" pins the WhatsApp Web build.
     },
 
     "telegram": {
@@ -1549,10 +1549,10 @@ DEFAULT_CONFIG = {
     # Approvals for dangerous commands.
     # mode: manual (always prompt) | smart (aux LLM auto-approves low-risk) | off (= --yolo)
     # cron_mode / single_query_mode / unattended_mode: deny | approve — what to do when a
-    #   cron job, a -q session (HERMES_INTERACTIVE=1 but nobody to answer), or an unattended
-    #   platform (webhook, msgraph_webhook, api_server; no /approve channel) hits one.
-    #   deny blocks instantly so the agent finds another way instead of waiting out the
-    #   timeout and failing closed.
+    #   cron job, a -q session (HERMES_INTERACTIVE=1 but nobody to answer), an unattended platform
+    #   (webhook, msgraph_webhook, api_server) or a Kanban/process/delegation wake turn hits one. deny
+    #   blocks instantly (and, except a person's own -q, refuses gh pr merge, gh api writes, a push to main) instead of
+    #   waiting out the timeout and failing closed.
     # timeout: seconds before an unanswered prompt fails closed (CLI and gateway). 60s
     #   proved too tight for Telegram/Discord push notifications, hence 300.
     "approvals": {
@@ -1598,8 +1598,7 @@ DEFAULT_CONFIG = {
     "platform_hints": {},
     # Plugin enable/disable lists are omitted so an empty default never clobbers a user's lists.
     "plugins": {
-        # Deadline (seconds) for one plugin Git clone, fetch or checkout. Slow repositories may
-        # need more time; each network operation is capped at one hour.
+        # Deadline (seconds) for one plugin Git clone, fetch or checkout (capped at 1h).
         "clone_timeout_seconds": 300,
         # Wall-clock cap (seconds) for one in-process Python plugin hook callback; shell hooks keep
         # their own per-entry `timeout`. 0 = no cap (sync call on agent thread). Max 600.
@@ -1625,6 +1624,7 @@ DEFAULT_CONFIG = {
             # argv prefix the plugin host runs under, e.g. a sandbox runner. [] = plain subprocess.
             "launcher": [],
         },
+        "mcp_tools": {},  # per-server include/exclude overrides for plugin MCP servers
     },
     # Shell-script hooks: event name (pre_tool_call, post_tool_call, pre_llm_call, subagent_stop,
     # ...) -> list of {matcher, command, timeout}. First run of a new command prompts for consent;
@@ -2202,12 +2202,12 @@ DEFAULT_CONFIG = {
         # Seconds before a viewerless local session is ended once its turn settles; 0 = never. After restart, also >= 6h idle.
         "orphan_end_grace_s": 300.0,
     },
-    # First-touch onboarding hints (agent/onboarding.py), each latched under `seen` once shown.
     "onboarding": {
         "seen": {},
         "profile_build": "ask",  # first-ever message: ask = offer; off = plain intro only
         # Desktop first run, root profile only (onboarding_run.py): None = fresh install; true = next launch; false = done
         "run": None,
+        "step": None,  # preferences | model after explicit guide start; None preserves remote eligibility
     },
     # Privacy-safe aggregate metrics in this profile's local telemetry dir. Collection (`enabled`)
     # and upload to Nous (`send`) are separate keys that every consent surface sets together; see

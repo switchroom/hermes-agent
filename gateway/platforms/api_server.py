@@ -3315,7 +3315,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             return err
         try:
             include_disabled = request.query.get("include_disabled", "").lower() in {"true", "1"}
-            return web.json_response({"jobs": _cron_list(include_disabled=include_disabled)})
+            return web.json_response({"jobs": _cron_list(include_disabled=include_disabled) if _cron_list is not None else []})
         except Exception as e:
             return self._cron_error_response(e)
 
@@ -3353,7 +3353,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 kwargs["skills"] = skills
             if repeat is not None:
                 kwargs["repeat"] = repeat
-            return web.json_response({"job": _cron_create(**kwargs)})
+            return web.json_response({"job": _cron_create(**kwargs)}) if _cron_create is not None else self._cron_error_response(RuntimeError("Cron module not available"))
         except _CronSchedulerRegistrationError as e:
             return web.json_response(e.to_dict(), status=424)
         except ValueError as e:
@@ -3376,7 +3376,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         if err:
             return err
         try:
-            if not _cron_remove(job_id):
+            if _cron_remove is None or not _cron_remove(job_id):
                 return web.json_response({"error": "Job not found"}, status=404)
             _notify_cron_provider_jobs_changed()
             return web.json_response({"ok": True})
@@ -3410,7 +3410,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                     return prompt_err
                 extra_prompt = extra_prompt or None
         return self._job_response(
-            lambda jid: _cron_trigger(jid, extra_prompt=extra_prompt), job_id, notify=False)
+            lambda jid: _cron_trigger(jid, extra_prompt=extra_prompt) if _cron_trigger is not None else None, job_id, notify=False)
 
     async def _handle_cron_fire(self, request: web.Request) -> web.Response:
         """POST /api/cron/fire — Chronos fire webhook (NAS -> agent), authenticated by a
@@ -3418,17 +3418,12 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         a long turn never trips NAS's timeout; the store CAS claim guards double-fire on retry."""
         # Startup-wait budget starts here so a slow JWKS fetch cannot outlast the forwarder timeout.
         received_at = asyncio.get_running_loop().time()
-        from hermes_cli.config import cfg_get, load_config
-        from plugins.cron_providers.chronos.verify import get_fire_verifier
+        from plugins.cron_providers.chronos.verify import fire_verification_settings, get_fire_verifier
         auth = request.headers.get("Authorization", "")
         token = auth[7:].strip() if auth.startswith("Bearer ") else ""
-        cfg = load_config()
         verifier = get_fire_verifier()
-        verify_kwargs = dict(
-            token=token,
-            expected_audience=cfg_get(cfg, "cron", "chronos", "expected_audience", default=""),
-            jwks_or_key=cfg_get(cfg, "cron", "chronos", "nas_jwks_url", default="") or None,
-            issuer=cfg_get(cfg, "cron", "chronos", "portal_url", default="") or None)
+        # Root-config settings in any profile scope or launch: the token identifies the instance.
+        verify_kwargs = dict(token=token, **fire_verification_settings())
         try:
             claims = await _call_verifier(verifier, **verify_kwargs)
         except Exception:

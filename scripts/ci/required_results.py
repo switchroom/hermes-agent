@@ -41,10 +41,11 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-# Consolidated repo-guards always runs. Only the PR review lane, the deferred
-# Desktop E2E and the fork's separate PR-only native installation lane may skip.
+# Consolidated repo-guards always runs. Only the PR review lane and the fork's
+# separate PR-only native installation lane may skip in a strict release run.
 PR_ONLY_JOBS = ("review-labels",)
-DEFERRED_JOBS = ("e2e-desktop",)
+# Deferred jobs excluded from strict release mode (none currently).
+DEFERRED_JOBS: tuple[str, ...] = ()
 EXCLUDED_JOBS = frozenset((*PR_ONLY_JOBS, *DEFERRED_JOBS, "native-install-tests"))
 
 NEEDS_JSON_OUTPUT = "needs-json"
@@ -55,7 +56,7 @@ NEEDS_JSON_OUTPUT = "needs-json"
 # rather than a release.
 _UPDATE_CONSUMER_LANES = {
     "tests": ("python", "e2e", "e2e_upgrade"),
-    "tests-os": ("python", "desktop_updater", "e2e", "e2e_upgrade"),
+    "tests-os": ("python", "desktop_updater", "windows_arm64", "e2e", "e2e_upgrade"),
     "e2e-desktop-update": ("e2e_desktop_update",),
     "remote-backends": ("remote_backends",),
     "catalog-tests": ("catalog",),

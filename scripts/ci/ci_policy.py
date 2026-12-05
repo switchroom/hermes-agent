@@ -145,7 +145,6 @@ def selected_jobs(
         "installer-tests": on("installer") and not fork,
         "rust-tests": on("rust") and not fork,
         "bootstrap-installer": on("bootstrap") and not fork,
-        "e2e-desktop": False,  # existing intentional disablement
         "e2e-desktop-core": product and not fork,
         "e2e-desktop-update": product and not fork,
         "docs-site": on("site") and not fork,
