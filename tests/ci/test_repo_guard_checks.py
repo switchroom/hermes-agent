@@ -171,6 +171,30 @@ def test_only_unmapped_human_emails_fail_the_contributor_check(repo, step):
     assert status["results"][0]["detail"] == "zoe@example.net (Zoë New)"
 
 
+def test_contributor_check_skips_authors_merged_in_from_another_history(repo, step):
+    """An upstream sync brings upstream authors in through a merge's second parent.
+
+    Only the PR's own first-parent commits are checked, read from the PR head while the
+    checkout is the PR merge ref.
+    """
+    base = git(repo, "rev-parse", "HEAD").strip()
+    git(repo, "checkout", "-q", "-b", "upstream")
+    commit(repo, {"up": "1"}, author=("Upstream Dev", "upstream-dev@example.net"))
+    git(repo, "checkout", "-q", "-b", "sync", base)
+    git(repo, "merge", "-q", "--no-ff", "--no-edit", "upstream")
+    head = commit(repo, {"fix": "1"})
+    git(repo, "checkout", "-q", "--detach", base)
+    git(repo, "merge", "-q", "--no-ff", "--no-edit", head)  # the PR merge ref
+    assert step.run(repo, "check_contributor_emails.py", _HERMES_PR_HEAD_SHA=head).returncode == 0
+
+    git(repo, "checkout", "-q", "sync")
+    own = commit(repo, {"own": "1"}, author=("Zoë New", "zoe@example.net"))
+    failed = step.run(repo, "check_contributor_emails.py", _HERMES_PR_HEAD_SHA=own)
+    assert failed.returncode == 1
+    assert "zoe@example.net" in failed.stdout
+    assert "upstream-dev@example.net" not in failed.stdout
+
+
 def test_contributor_check_matches_a_mapping_whatever_case_the_commit_uses(repo, step):
     # The directory cannot hold two case variants of one email (case-collision guard),
     # so a commit stamped `Mapped@` must pass through the `mapped@` file.
