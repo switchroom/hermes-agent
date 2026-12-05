@@ -57,8 +57,7 @@ concurrency:
 jobs:
   bundle:
     name: bundle ${{ matrix.target.label }}
-    # Fork and fork-PR runs have no Nous larger runners: each target names its GitHub-hosted twin.
-    runs-on: ${{ (github.repository != 'NousResearch/hermes-agent' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && matrix.target.fork_runner || matrix.target.runner }}
+    runs-on: ${{ matrix.target.runner }}
     # Leave time for setup, cache saves and smoke tests around the wheel build.
     timeout-minutes: 180
     strategy:
@@ -67,22 +66,17 @@ jobs:
         target:
           - label: linux-x64
             runner: blacksmith-8vcpu-ubuntu-2404
-            fork_runner: ubuntu-24.04
           - label: linux-arm64
             runner: blacksmith-8vcpu-ubuntu-2404-arm
-            fork_runner: ubuntu-24.04-arm
           - label: darwin-arm64
             runner: blacksmith-12vcpu-macos-15
-            fork_runner: macos-15
           - label: win32-x64
             runner: blacksmith-8vcpu-windows-2025
-            fork_runner: windows-latest
           - label: win32-arm64
             # 8 cores: the native dependency build is not core-bound. "Prepare native
             # payload dependencies" took 980 s warm / 1235 s cold on 8 cores, 904 / 1085 s
             # on 16 and 900-1001 s on 32 (benchmark runs 46730071083, 46771413306).
             runner: windows-latest-8-core-arm
-            fork_runner: windows-latest
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:

@@ -7,9 +7,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# Upstream workflows disabled on the fork never run here, so they keep upstream's runners.
+DISABLED = {
+    line.split("#", 1)[0].strip()
+    for line in (ROOT / "scripts/ci/fork_disabled_workflows.txt").read_text(encoding="utf-8").splitlines()
+    if line.split("#", 1)[0].strip()
+}
 EXPECTED = {
     ".github/workflows/tests.yml": "ubuntu-latest-96-core",
-    ".github/workflows/nix.yml": "ubuntu-latest-32-core",
     ".github/workflows/e2e-desktop-core.yml": "ubuntu-latest-32-core",
     ".github/workflows/rust-tests.yml": "ubuntu-latest-32-core",
     ".github/workflows/js-tests.yml": "ubuntu-latest-32-core",
@@ -54,21 +59,6 @@ class ForkRunnerFallbackTests(unittest.TestCase):
         self.assertEqual(scripts["check:test:ui"], "pnpm run test:ui")
         self.assertEqual(scripts["test:ui"], "vitest run --project ui --project ui-node")
 
-    def test_fork_skips_upstream_only_packaging_workflows(self) -> None:
-        for relative, entry_job in ((".github/workflows/nix.yml", "detect"),
-                                    (".github/workflows/docker.yml", "mode")):
-            with self.subTest(workflow=relative):
-                lines = (ROOT / relative).read_text(encoding="utf-8").splitlines()
-                start = lines.index(f"  {entry_job}:")
-                block = lines[start : start + 12]
-                self.assertTrue(
-                    any(
-                        line.strip().startswith("if: github.repository == 'NousResearch/hermes-agent'")
-                        for line in block
-                    ),
-                    block,
-                )
-
     def test_upstream_large_runners_have_standard_fork_fallbacks(self) -> None:
         trust_guard = (
             "github.repository == 'NousResearch/hermes-agent' && "
@@ -95,6 +85,8 @@ class ForkRunnerFallbackTests(unittest.TestCase):
         self.assertIn("    timeout-minutes: 60", tests_lines)
         bare = []
         for path in (ROOT / ".github/workflows").glob("*.yml"):
+            if path.name in DISABLED:
+                continue
             for line in path.read_text(encoding="utf-8").splitlines():
                 stripped = line.strip()
                 if stripped in {
@@ -112,6 +104,8 @@ class ForkRunnerFallbackTests(unittest.TestCase):
             "windows-latest-32-arm-core",
         )
         for path in (ROOT / ".github/workflows").glob("*.yml"):
+            if path.name in DISABLED:
+                continue
             for line in path.read_text(encoding="utf-8").splitlines():
                 if not line.strip().startswith("runs-on:"):
                     continue
@@ -139,54 +133,6 @@ class ForkRunnerFallbackTests(unittest.TestCase):
         self.assertIn("runner.arch == 'ARM64' && '2'", workers)
         self.assertIn("'8') || '2'", workers)
 
-    def test_nested_matrix_target_runner_falls_back_on_untrusted_forks(self) -> None:
-        untrusted = (
-            "(github.repository != 'NousResearch/hermes-agent' || "
-            "(github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository))"
-        )
-        windows_only = f"startsWith(matrix.target.runner, 'windows-latest-32') && {untrusted} && 'windows-latest' || matrix.target.runner"
-        fallback = (
-            "(github.repository != 'NousResearch/hermes-agent' || "
-            "(github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository)) && "
-            "matrix.target.fork_runner || matrix.target.runner"
-        )
-        hits = []
-        for path in (ROOT / ".github/workflows").glob("*.yml"):
-            for line in path.read_text(encoding="utf-8").splitlines():
-                stripped = line.strip()
-                if not stripped.startswith("runs-on:"):
-                    continue
-                if "matrix.target.runner" not in stripped:
-                    continue
-                hits.append(f"{path.name}: {stripped}")
-                self.assertTrue(fallback in stripped or windows_only in stripped,
-                                f"unguarded nested runner: {path.name}: {stripped}")
-        self.assertIn("pm-bundle.yml: runs-on: ${{ " + fallback + " }}", hits)
-        # Every Nous runner in the nested matrix names its GitHub-hosted fork twin.
-        lines = [x.strip() for x in (ROOT / ".github/workflows/pm-bundle.yml").read_text(encoding="utf-8").splitlines()]
-        runners = [i for i, x in enumerate(lines) if x.startswith("runner:")]
-        self.assertGreater(len(runners), 0)
-        for i in runners:
-            self.assertTrue(lines[i + 1].startswith("fork_runner: "), lines[i])
-            self.assertNotIn("blacksmith", lines[i + 1])
-            self.assertNotIn("-core", lines[i + 1])
-
-    def test_docker_large_runners_reject_untrusted_fork_prs(self) -> None:
-        trust_guard = (
-            "github.repository == 'NousResearch/hermes-agent' && "
-            "(github.event_name != 'pull_request' || "
-            "github.event.pull_request.head.repo.full_name == github.repository)"
-        )
-        lines = (ROOT / ".github/workflows/docker.yml").read_text(encoding="utf-8").splitlines()
-        build_runner = f"    runs-on: ${{{{ {trust_guard} && matrix.runner || 'ubuntu-latest' }}}}"
-        publish_runner = f"    runs-on: ${{{{ {trust_guard} && 'ubuntu-latest-32-core' || 'ubuntu-latest' }}}}"
-        self.assertIn(build_runner, lines)
-        self.assertIn(publish_runner, lines)
-        publish_if = next(line for line in lines if line.strip().startswith("if: needs.mode.outputs.phase == 'publish'"))
-        self.assertIn("github.repository == 'NousResearch/hermes-agent'", publish_if)
-
     def test_blacksmith_runners_fall_back_to_hosted_on_the_fork(self) -> None:
         # Upstream runs on Blacksmith; the fork has no Blacksmith account, so a bare label queues forever.
         trust_guard = (
@@ -196,6 +142,8 @@ class ForkRunnerFallbackTests(unittest.TestCase):
         )
         unguarded = []
         for path in (ROOT / ".github/workflows").glob("*.yml"):
+            if path.name in DISABLED:
+                continue
             for line in path.read_text(encoding="utf-8").splitlines():
                 stripped = line.strip()
                 if stripped.startswith("runs-on:") and "blacksmith-" in stripped and trust_guard not in stripped:

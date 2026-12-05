@@ -376,24 +376,12 @@ def test_fork_python_lane_defaults_to_sixteen_slices():
     assert fork == {"slice": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "slices": [16]}
 
 
-@pytest.mark.parametrize(
-    "workflow,job",
-    [
-        ("install-e2e.yml", "pick-releases"),
-        ("js-autofix.yml", "generate-patch"),
-        ("ci-review-comment.yml", "comment"),
-        ("publish-e2e-evidence.yml", "publish"),
-        ("nix.yml", "detect"),
-        ("docker.yml", "mode"),
-        ("skills-index-freshness.yml", "check-freshness"),
-        ("skills-index.yml", "build-index"),
-    ],
-)
-def test_standalone_automations_are_upstream_only(workflow, job):
-    cond = _yaml(f".github/workflows/{workflow}")["jobs"][job]["if"]
-    assert "github.repository == 'NousResearch/hermes-agent'" in " ".join(cond.split())
-
-
-def test_install_e2e_stays_dispatchable_from_the_fork():
-    cond = _yaml(".github/workflows/install-e2e.yml")["jobs"]["pick-releases"]["if"]
-    assert "github.event_name == 'workflow_dispatch'" in cond
+def test_every_disabled_upstream_workflow_exists():
+    """A stale entry disables nothing; an upstream deletion should drop it from the list."""
+    names = [
+        line.split("#", 1)[0].strip()
+        for line in (ROOT / "scripts/ci/fork_disabled_workflows.txt").read_text(encoding="utf-8").splitlines()
+        if line.split("#", 1)[0].strip()
+    ]
+    assert names and len(names) == len(set(names))
+    assert [name for name in names if not (ROOT / ".github/workflows" / name).is_file()] == []

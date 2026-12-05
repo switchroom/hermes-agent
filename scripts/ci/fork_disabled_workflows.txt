@@ -20,7 +20,6 @@ live-providers.yml
 nix.yml
 plugin-catalog-ci.yml
 pm-bundle.yml
-publish-e2e-evidence.yml
 sandbox-image.yml
 skills-index-freshness.yml
 skills-index.yml
