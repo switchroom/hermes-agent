@@ -44,6 +44,7 @@ from tools.mcp.runtime import (
     _stdio_spawn_markers,
     _stdio_starttimes,
     _leader_start_time,
+    _SPAWN_MARKER_ENV,
 )
 from hermes_cli.process_identity import own_process_groups, register_child, release_process_groups
 from tools.mcp.models import _resolve_tool_timeout, get_runtime_store
@@ -222,6 +223,13 @@ def _connect_inputs(server_name: str, config: dict) -> tuple[list, set]:
         configured_header_names = {key.lower() for key in headers}
         return [url, _apply_identity_header(server_name, config, headers)], configured_header_names
     return list(_stdio_launch(config)), set()
+
+
+def _stdio_launch_env(safe_env: Optional[dict], spawn_marker: str) -> dict:
+    """The env a stdio child is spawned with: the filtered *safe_env* plus this spawn's ownership
+    marker, never the parent's whole ``os.environ``. The MCP SDK layers its own default set
+    (PATH, HOME, TERM, ...) under it, as it does for upstream's ``env=None``."""
+    return {**(safe_env or {}), _SPAWN_MARKER_ENV: spawn_marker}
 
 
 def _track_spawned_children(server_name: str, new_pids: set[int], spawn_marker: str) -> None:
