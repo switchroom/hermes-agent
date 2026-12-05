@@ -964,8 +964,9 @@ class _ChildRun:
         resumed = getattr(self.child, "_delegate_continue_workspace", None)
         resumed = resumed if isinstance(resumed, dict) else None
         with _quiet("Child cwd seed failed: %s"):
-            from tools.terminal_tool import get_session_cwd, record_session_cwd, register_container_alias
-            parent_cwd = get_session_cwd(self.parent_task_id)
+            from tools.terminal_tool import record_session_cwd, register_container_alias, resolve_recorded_session_cwd
+            # A gateway parent's ``cd`` is recorded under its platform session key, not its session id.
+            parent_cwd = resolve_recorded_session_cwd(self.parent_task_id)
             with child_profile_scope(self.child):
                 record_session_cwd(self.child_task_id, resumed["cwd"] if resumed else parent_cwd)
             register_container_alias(self.child_task_id, self.parent_task_id)
