@@ -347,6 +347,7 @@ class ToolCallGuardrailController:
         # tool -> DISTINCT failing signatures this turn. An identical repeat is the exact-failure
         # steer's job, never this halt's, so repeats add nothing here (#96247).
         self._same_tool_failure_sigs: dict[str, set[ToolCallSignature]] = {}
+        self._refusal_counts: dict[str, int] = {}  # tool -> policy refusals this turn (fork)
         # signature -> a mutating call succeeded since its last failure
         self._progress_since_failure: dict[ToolCallSignature, bool] = {}
         self._no_progress: dict[ToolCallSignature, tuple[str, int]] = {}
@@ -516,16 +517,18 @@ class ToolCallGuardrailController:
         """
         decision = self.after_call(tool_name, args, result, failed=True)
         signature = ToolCallSignature.from_call(tool_name, _coerce_args(args))
+        refusals = self._refusal_counts[tool_name] = self._refusal_counts.get(tool_name, 0) + 1
         exact_count = self._exact_failure_counts.get(signature, 0)
-        same_count = self._same_tool_failure_counts.get(tool_name, 0)
+        halt = None
         if self.config.hard_stop_enabled:
             if exact_count >= self.config.exact_failure_block_after:
-                decision = self._decide("halt", "repeated_exact_failure_block", tool_name, exact_count, signature)
-            elif same_count >= self.config.same_tool_failure_halt_after:
-                decision = self._decide("halt", "same_tool_failure_halt", tool_name, same_count, signature)
-        if decision.action in {"warn", "halt"}:
+                halt = ("repeated_exact_failure_block", exact_count)
+            elif refusals >= self.config.same_tool_failure_halt_after:
+                halt = ("same_tool_failure_halt", refusals)
+        if halt is not None or decision.action == "warn":
+            code, count = halt or (decision.code, decision.count)
             return self._decide(
-                decision.action, decision.code, tool_name, decision.count, signature,
+                "halt" if halt else "warn", code, tool_name, count, signature,
                 message=f"Policy refused {tool_name} repeatedly; the rejected calls did not execute. "
                 "Report the refusal instead of retrying it or switching tools to bypass it.",
             )
