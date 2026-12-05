@@ -10,6 +10,7 @@ import sys
 from typing import Any, Iterable, Optional
 
 from gateway.bridged_env import BRIDGED_ENV_MARKER_PREFIX
+from hermes_cli.managed_scope import load_managed_config
 
 logger = logging.getLogger(__name__)
 
@@ -447,25 +448,33 @@ def _is_hermes_internal_secret(key: str) -> bool:
 # blocklist can enumerate, so with inherit-all every terminal command, background job, cron script
 # and browser started with every vault secret in its environment: one ``env`` dump in a probe copied
 # them into tool logs, a coding CLI's shell snapshot and a Chromium crash report.
-# ``"declared"`` (default) withholds them unless declared — ``terminal.env_passthrough`` or a loaded
+# ``"inherit"`` (default, the native behaviour) passes them through like any other inherited name.
+# ``"declared"`` (opt-in) withholds them unless declared — ``terminal.env_passthrough`` or a loaded
 # skill's ``required_environment_variables`` — on the terminal-family spawns, and unconditionally on
 # the non-terminal helper spawns (browser, TTS, LSP, ACP agents), which have no passthrough contract.
-# ``"inherit"`` restores the previous behaviour. Any other value is ``"declared"``: fail closed.
+# An administrator pins it in the managed config (``/etc/hermes/config.yaml``), which wins over the
+# profile's own config.yaml. A set value other than ``"inherit"`` is ``"declared"``: fail closed.
 SOURCE_CHILD_ENV_DECLARED = "declared"
 SOURCE_CHILD_ENV_INHERIT = "inherit"
 
 
+def _configured_child_env(doc: Any) -> Any:
+    secrets = doc.get("secrets") if isinstance(doc, dict) else None
+    return secrets.get("child_env") if isinstance(secrets, dict) else None
+
+
 def source_secret_child_env_mode() -> str:
-    """The bound profile's ``secrets.child_env`` (see above). Read from the raw config.yaml via the
-    read-only reader (cached on the file signature, so cheap per spawn and current after an edit);
-    an unreadable file falls back to the newest ``good`` backup, else the safe default."""
-    try:
-        raw = _raw_config_behind_effective()
-    except OSError:  # unreadable config: fail closed
-        return SOURCE_CHILD_ENV_DECLARED
-    secrets = raw.get("secrets") if isinstance(raw, dict) else None
-    value = secrets.get("child_env") if isinstance(secrets, dict) else None
-    if isinstance(value, str) and value.strip().lower() == SOURCE_CHILD_ENV_INHERIT:
+    """The bound profile's ``secrets.child_env`` (see above): the managed config's pin, else the raw
+    config.yaml via the read-only reader (cached on the file signature, so cheap per spawn and
+    current after an edit; an unparseable file falls back to the newest ``good`` backup). Unset is
+    ``inherit``; an unreadable config.yaml with no managed pin fails closed to ``declared``."""
+    value = _configured_child_env(load_managed_config())
+    if value is None:
+        try:
+            value = _configured_child_env(_raw_config_behind_effective())
+        except OSError:  # unreadable config: fail closed
+            return SOURCE_CHILD_ENV_DECLARED
+    if value is None or (isinstance(value, str) and value.strip().lower() == SOURCE_CHILD_ENV_INHERIT):
         return SOURCE_CHILD_ENV_INHERIT
     return SOURCE_CHILD_ENV_DECLARED
 
