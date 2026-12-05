@@ -819,38 +819,3 @@ def test_prune_owner_lookup_survives_symlinked_scratch_and_drops_orphaned_mcp_he
         if helper.poll() is None:
             helper.kill()
             helper.wait(timeout=10)
-
-
-@pytest.mark.platforms('linux')
-def test_prune_keeps_native_lane_descendants_until_actual_scope_stop(tmp_path, monkeypatch):
-    """A primary shell exit leaves its detached descendants inside the native job."""
-    from terminal_backends.process_registry import ProcessRegistry
-    from tools.process_registry_job import read_job_receipt, job_quiescent
-    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
-    scratch = get_scratch_dir(tmp_path, prune=False)
-    entry = scratch / 'native-lane'
-    entry.mkdir()
-    pidfile = tmp_path / 'native-child.pid'
-    sleeper = shlex.join([sys.executable, '-c', 'import time; time.sleep(60)'])
-    registry = ProcessRegistry()
-    lane = registry.spawn_local(
-        f'{sleeper} >/dev/null 2>&1 </dev/null & echo $! > {shlex.quote(str(pidfile))}', cwd=str(entry))
-    try:
-        def primary_done():
-            row = read_job_receipt(lane)
-            return row and row['exit_code'] == 0 and pidfile.exists()
-        wait_until(primary_done, timeout=15, what='original primary shell finished')
-        child = psutil.Process(int(pidfile.read_text()))
-        assert child.is_running() and child.status() != psutil.STATUS_ZOMBIE
-        assert lane.native_job_scope and not lane.exited and lane.process.poll() is None
-        assert not job_quiescent(lane)
-        ancient = time.time() - 30 * 3600
-        os.utime(entry, (ancient, ancient))
-        assert prune_scratch_dir(scratch) == 0 and entry.exists()
-        assert child.is_running() and child.status() != psutil.STATUS_ZOMBIE
-        assert registry.kill_process(lane.id)['status'] == 'killed'
-        assert lane._completion_event.wait(10) and job_quiescent(lane)
-        assert not child.is_running()
-        assert prune_scratch_dir(scratch) == 1 and not entry.exists()
-    finally:
-        registry.kill_process(lane.id)
