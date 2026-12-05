@@ -18,7 +18,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, cast
+from typing import Any, Callable, Dict, List, Optional
 
 from hermes_constants import get_hermes_home, hermes_home_key
 from persistence.authority.coordination import (
@@ -104,10 +104,6 @@ _monitor_stop = threading.Event()
 
 _LIVE_STATES = {"running", "stalling", "finalizing"}
 _ACTIVE_STATES = ("running", "stalling")
-# A finalizer remains cancelable until its terminal SQLite transaction commits.
-# It is not _ACTIVE_STATES: callers must not run a second finalizer, sample its
-# progress, or consume a new dispatch slot while it is publishing.
-_STOPPABLE_STATES = _LIVE_STATES
 # Routing origin persisted at dispatch so a restart-recovered completion can
 # reconstruct a full SessionSource (scope_id drives relay tenant egress).
 _ROUTING_KEYS = ("scope_id", "user_id", "user_name")
@@ -189,61 +185,16 @@ def _prune_durable_records() -> None:
         store.coordination.prune_delegation_ledger()
 
 
-def _persist_completion(
-    event: dict[str, Any], result: dict[str, Any],
-    on_cancel: Optional[Callable[[], tuple[dict[str, Any], dict[str, Any]]]] = None,
-    *, delivery: str = "pending",
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Durably persist redacted completion while allowing a committed stop to win.
-
-    *delivery* ``delivered``: a unit whose every child waits on a promised automatic resume is recorded but never
-    offered (restart recovery must not resurrect it). A committed stop always reports, so it forces ``pending``."""
+def _persist_completion(event: dict[str, Any], result: dict[str, Any], *, delivery: str = "pending") -> None:
+    """*delivery* ``delivered``: a unit whose every child waits on a promised automatic resume is recorded but never
+    offered (restart recovery must not resurrect it)."""
+    event, result = redact_completion_event(event), redact_child_result(result)
     if remote := worker_ledger():
-        remote.complete(redact_completion_event(event), redact_child_result(result), delivery)
-        return event, result  # the caller unpacks ``(persisted, result)`` and checks ``persisted is evt``
-    cancelled: list[tuple[dict[str, Any], dict[str, Any]]] = []
-
-    def _cancelled():
-        # Runs inside the completion write when a durable stop intent committed first.
-        cancel_event, cancel_result = on_cancel()
-        cancelled.append((cancel_event, cancel_result))
-        return (cancel_event.get("status", "interrupted"), redact_completion_event(cancel_event),
-                redact_child_result(cancel_result))
+        return remote.complete(event, result, delivery)
     with _DB_LOCK, _ledger() as store:
         store.coordination.record_delegation_completion(
             delegation_id=event["delegation_id"], state=event.get("status", "completed"),
-            completed_at=event.get("completed_at", time.time()), event=redact_completion_event(event),
-            result=redact_child_result(result), delivery=delivery,
-            on_cancel=_cancelled if on_cancel is not None else None)
-    # The caller's own objects (``persisted is evt`` tells it no stop replaced them); only storage is redacted.
-    return cancelled[-1] if cancelled else (event, result)
-
-
-def _persist_stop_intents(targets: list[dict[str, Any]], reason: str) -> set[str]:
-    """Atomically record cancellation BEFORE signalling descendants.
-
-    A DB failure deliberately fails closed: an unjournalled stop can leave a
-    child action unaccounted after a parent crash, which is worse than keeping
-    it live for the caller to retry.  The returned ids are the only children a
-    caller may signal.
-    """
-    ids = [str(record.get("delegation_id") or "") for record in targets]
-    ids = [delegation_id for delegation_id in ids if delegation_id]
-    if not ids:
-        return set()
-    now = time.time()
-    try:
-        with _DB_LOCK, _ledger() as store:
-            accepted = set(store.coordination.record_delegation_stop_intents(delegation_ids=ids, reason=reason))
-    except Exception:
-        logger.warning("Could not persist stop intent for async delegation(s); refusing to signal descendants", exc_info=True)
-        return set()
-    with _records_lock:
-        for delegation_id in accepted:
-            record = _records.get(delegation_id)
-            if record is not None:
-                record.update(stop_state="cancel_requested", stop_reason=reason, stop_requested_at=now)
-    return accepted
+            completed_at=event.get("completed_at", time.time()), event=event, result=result, delivery=delivery)
 
 
 def record_unit_child(delegation_id: str, entry: dict[str, Any]) -> None:
@@ -326,13 +277,7 @@ def _recoveries(ledger, alive: Callable[[Any, Any], bool], recovered: dict[str, 
             continue
         delegation_id, last_state = row.delegation_id, row.state
         task = row.task if isinstance(row.task, dict) else {}
-        stop_unacknowledged = row.stop_state == "cancel_requested"
-        error = (
-            "Delegation owner exited after a persisted stop request but before its acknowledgement; "
-            "outcome unknown and reconciliation is required before retrying."
-            if stop_unacknowledged else
-            "Delegation owner exited before recording a terminal result; outcome unknown.")
-        reconciliation = {"reconciliation_required": True, "stop_reason": row.stop_reason} if stop_unacknowledged else {}
+        error = "Delegation owner exited before recording a terminal result; outcome unknown."
         recovered_results = _recovered_results(task, row.result, error)
         if recovered_results:
             done = sum(1 for r in recovered_results if r.get("status") != "unknown")
@@ -368,9 +313,9 @@ def _recoveries(ledger, alive: Callable[[Any, Any], bool], recovered: dict[str, 
             "model": task.get("model"), "is_batch": bool(task.get("is_batch")),
             "status": "unknown", "summary": None, "error": error, **diagnostics,
             **({"results": recovered_results} if recovered_results else {}),
-            "dispatched_at": row.dispatched_at, "completed_at": now, **reconciliation,
+            "dispatched_at": row.dispatched_at, "completed_at": now,
             **{k: task[k] for k in _ROUTING_KEYS if task.get(k)}}
-        result = {"status": "unknown", "summary": None, "error": event["error"], **diagnostics, **reconciliation,
+        result = {"status": "unknown", "summary": None, "error": event["error"], **diagnostics,
                   **({"results": recovered_results} if recovered_results else {})}
         event, result = redact_completion_event(event), redact_child_result(result)
         recoveries.append(DelegationRecovery(
@@ -699,16 +644,12 @@ def get_durable_delegation(delegation_id: str) -> Optional[dict[str, Any]]:
         return saved
     with _DB_LOCK, _ledger() as store:
         record = store.coordination.get_delegation(delegation_id=delegation_id)
-    if record is None:
-        return None
-    return {
+    return None if record is None else {
         "delegation_id": delegation_id, "origin_session": record.origin_session, "state": record.state,
         "dispatched_at": record.dispatched_at, "completed_at": record.completed_at,
         "result": redact_child_result(record.result) if record.result is not None else None,
         "delivery_state": record.delivery_state.value, "delivery_attempts": record.delivery_attempts,
-        "origin_session_id": record.origin_session_id, "stop_state": record.stop_state,
-        "stop_reason": record.stop_reason, "stop_requested_at": record.stop_requested_at,
-        "stop_acknowledged_at": record.stop_acknowledged_at}
+        "origin_session_id": record.origin_session_id}
 
 
 _FAILED_TASK_STATES = SUBAGENT_FAILURE_STATUSES | {"stalled", "unknown", "interrupted"}
@@ -939,31 +880,21 @@ def _dispatch_admitted(
 
     from hermes_cli.backend_retirement import retirement
 
-    def _settle_submission(future) -> None:
-        retirement.release()
-        lease.release()
-        if future.cancelled():  # the worker never ran
-            with _records_lock:
-                record = _records.get(delegation_id)
-                unscheduled = record is not None and not record.get('_started') and record.get('status') in _ACTIVE_STATES
-                if unscheduled:
-                    _records.pop(delegation_id, None)
-            if unscheduled:
-                def remove_dispatch():
-                    if remote := worker_ledger():
-                        remote.unscheduled(delegation_id)
-                    else:
-                        with _DB_LOCK, _ledger() as store:
-                            store.coordination.delete_unscheduled_delegation(delegation_id=delegation_id)
-                record['_context'].copy().run(remove_dispatch)
-
     # The outer dispatch reservation prevents a freeze during this handoff. Retain a worker
     # reservation too: the stall monitor may finalize its registry record before it really exits.
     retirement.acquire()
     try:
         future = executor.submit(propagate_context_to_thread(_worker))
-        future.add_done_callback(_settle_submission)
-    except Exception as exc:  # pool submit failure is rare
+        def worker_done(completed):
+            try:
+                lease.release()
+                if completed.cancelled():
+                    _finalize(delegation_id, crash_result("Worker cancelled before start", 0), "interrupted")
+            finally:
+                retirement.release()
+
+        future.add_done_callback(worker_done)
+    except Exception as exc:  # pragma: no cover — pool submit failure is rare
         retirement.release()
         lease.release()
         with _records_lock:
@@ -986,8 +917,8 @@ def dispatch_async_delegation(
     max_async_children: int = _DEFAULT_MAX_ASYNC_CHILDREN, progress_fn: Optional[Callable[[], tuple]] = None,
 ) -> dict[str, Any]:
     """Spawn ``runner`` on the daemon executor and return a handle immediately.
-    ``session_key``/``parent_session_id`` are captured on the parent thread and route the completion
-    back to the spawning session (a restart-replayed completion has no contextvars to read).
+    ``session_key``/``parent_session_id`` are captured on the parent thread (the worker carries
+    no contextvars) and route the completion back to the spawning session.
     ``progress_fn() -> (token, in_tool)`` enables stale monitoring; omitted = unmonitored.
     Returns ``{"status": "dispatched", "delegation_id"}`` or ``{"status": "rejected", "error"}``."""
     delegation_id = _new_delegation_id()
@@ -1044,16 +975,6 @@ def dispatch_async_delegation_batch(
 
 
 # ── Finalization + completion events ────────────────────────────────────────
-def _cancelled_terminal_result(record: dict[str, Any], result: Any) -> dict[str, Any]:
-    """The only terminal result permitted after a durable stop request."""
-    cancelled = dict(cast(dict[str, Any], result or {}))
-    cancelled["error"] = cancelled.get("error") or (
-        "Cancelled after a durable stop request; any partial work requires reconciliation before reuse.")
-    if not record.get("is_batch"):
-        cancelled["exit_reason"] = "cancelled"
-    return cancelled
-
-
 def _keep_finished_children(record: dict[str, Any], result: Any, status: str) -> Any:
     """A batch unit that stalled or whose runner raised has no per-task results: children that already
     finished (``record_unit_child``) keep theirs, and only the rest take the unit's status."""
@@ -1085,23 +1006,8 @@ def _finalize(delegation_id: str, result: Any, status: str) -> None:
     lease = snapshot.get("_approval_lease")
     if lease is not None:
         lease.release()
-    terminal_result = result(snapshot) if callable(result) else result
-    terminal_result = _keep_finished_children(snapshot, terminal_result, status)
-    cancel_callback: Optional[Callable[[], tuple[dict[str, Any], dict[str, Any]]]] = None
-    # Cancellation wins over a late child success. The intent was committed
-    # before the interrupt call. _persist_completion repeats the decision under
-    # its SQLite transaction, covering the commit-to-memory propagation race.
-    if snapshot.get("stop_state") == "cancel_requested":
-        status = "interrupted"
-        terminal_result = _cancelled_terminal_result(snapshot, terminal_result)
-    else:
-        def _on_cancel() -> tuple[dict[str, Any], dict[str, Any]]:
-            cancelled = _cancelled_terminal_result(snapshot, terminal_result)
-            return completion_event(snapshot, cancelled, "interrupted")[:2]
-
-        cancel_callback = _on_cancel
-
-    status = _push_completion_event(snapshot, cast(dict[str, Any], terminal_result), status, on_cancel=cancel_callback)
+    final = result(snapshot) if callable(result) else result
+    _push_completion_event(snapshot, _keep_finished_children(snapshot, final, status), status)
     with _records_lock:
         if delegation_id in _records:
             _records[delegation_id]["status"] = status
@@ -1114,8 +1020,7 @@ def _finalize(delegation_id: str, result: Any, status: str) -> None:
 
 def completion_event(record: dict[str, Any], result: dict[str, Any], status: str) -> tuple[dict, dict, bool]:
     """``(event, result, silent)`` for a finished unit: the type='async_delegation' event, the result it carries,
-    and whether every child waits on a promised automatic resume (the parent then hears nothing). In-memory
-    delivery honours configured redaction policy."""
+    and whether every child waits on a promised automatic resume (the parent then hears nothing)."""
     result = redact_child_result(result, force=False)
     if record.get("_stall_stopped") and "stall_grace_seconds" not in result:
         # Its runner unwound on the stall monitor's stop inside the grace window: the children read as
@@ -1160,10 +1065,7 @@ def completion_event(record: dict[str, Any], result: dict[str, Any], status: str
     return evt, result, silent
 
 
-def _push_completion_event(
-    record: dict[str, Any], result: dict[str, Any], status: str,
-    on_cancel: Optional[Callable[[], tuple[dict[str, Any], dict[str, Any]]]] = None,
-) -> str:
+def _push_completion_event(record: dict[str, Any], result: dict[str, Any], status: str) -> None:
     """Push a type='async_delegation' event onto the shared completion queue. Batch records
     (``is_batch``) carry the per-task ``results`` list (plus live transcript paths, the
     full-fidelity record of each child's run) instead of a single summary. Best-effort: failure
@@ -1177,26 +1079,22 @@ def _push_completion_event(
     except Exception as exc:  # pragma: no cover  # health: allow BLE001 -- a worker thread logs the lost result
         logger.error(f"Async delegation{label} %s finished but process_registry import failed; "
                      "result lost: %s", record.get("delegation_id"), exc)
-        return status
+        return
     evt, result, silent = completion_event(record, result, status)
     try:
-        persisted, result = _persist_completion(
-            evt, result, on_cancel=on_cancel, delivery="delivered" if silent else "pending")
-        silent = silent and persisted is evt  # a committed stop replaced the event: it must still report
-        evt = persisted
+        _persist_completion(evt, result, delivery="delivered" if silent else "pending")
     except Exception as exc:
         logger.error(f"Async delegation{label} %s: durable completion write failed; delivering in-memory "
                      "only (a restart may report this unit as unknown): %s", record.get("delegation_id"), exc)
     if silent:
         logger.info("Async delegation %s: every child waits on an automatic resume; no completion delivered",
                     record.get("delegation_id"))
-        return str(evt.get("status") or status)
+        return
     try:
         process_registry.completion_queue.put(evt)
     except Exception as exc:  # pragma: no cover
         logger.error(f"Async delegation{label} %s: failed to enqueue completion event; "
                      "result lost: %s", record.get("delegation_id"), exc)
-    return str(evt.get("status") or status)
 
 
 def push_task_failure_notice(delegation_id: str, entry: dict[str, Any], *, n_tasks: int) -> None:
@@ -1423,29 +1321,14 @@ def list_async_delegations() -> list[dict[str, Any]]:
 
 
 def _interrupt_records(targets: list[dict[str, Any]], caller: str, reason: str, msg: str) -> int:
-    """Persist cancellation, then call each descendant's interrupt function.
-
-    The order is deliberate. If a caller dies after the action but before an
-    acknowledgement, startup reconciliation finds an explicit stop intent and
-    reports an unknown/partial outcome instead of admitting a replacement.
-    """
-    accepted = _persist_stop_intents(targets, reason)
-    # A live record without dispatched_at predates the durable async registry
-    # (or is an embedding's in-memory compatibility record). It cannot be
-    # reconstructed truthfully enough to journal, but leaving it alive during
-    # shutdown is worse. New dispatches always carry dispatched_at and MUST be
-    # journalled above; this narrow legacy branch never admits or resumes work.
-    legacy = [r for r in targets if not r.get("dispatched_at")]
-    if legacy:
-        logger.warning("Stopping %d legacy in-memory async delegation(s) without durable stop evidence", len(legacy))
-    permitted = accepted | {str(r.get("delegation_id") or "") for r in legacy}
+    """Call ``interrupt_fn`` on each record; log ``msg`` once; returns how many succeeded."""
     for record in targets:
         lease = record.get("_approval_lease")
-        if lease is not None and str(record.get("delegation_id") or "") in permitted:
+        if lease is not None:
             lease.release()
     count = sum(
         _call_interrupt(r.get("interrupt_fn"), "%s: %s interrupt failed: %s", caller, r.get("delegation_id"))
-        for r in targets if r.get("delegation_id") in permitted)
+        for r in targets)
     if count:
         logger.info(msg, count, reason)
     return count
@@ -1460,7 +1343,7 @@ def interrupt_all(reason: str = "shutdown", *, resumable: bool = False) -> int:
         from agent.subagents.resumable import note_gateway_shutdown
         note_gateway_shutdown()
     with _records_lock:
-        targets = [r for r in _records.values() if r.get("status") in _STOPPABLE_STATES]
+        targets = [r for r in _records.values() if r.get("status") in _ACTIVE_STATES]
     return _interrupt_records(targets, "interrupt_all", reason, "Interrupted %d async delegation(s) (%s)")
 
 
@@ -1469,7 +1352,7 @@ def interrupt_for_session(
 ) -> int:
     """Signal running async delegations owned by ONE ending session to stop (any
     selector matches, see ``_session_records``). Returns how many."""
-    targets = _session_records(_STOPPABLE_STATES, session_key, origin_ui_session_id, parent_session_id)
+    targets = _session_records(_ACTIVE_STATES, session_key, origin_ui_session_id, parent_session_id)
     # Its children already waiting to resume must not wake up after the person stopped or closed it.
     from agent.subagents.auto_resume import supersede_for_session
     try:
