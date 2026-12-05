@@ -2,10 +2,11 @@
 operator choices no static blocklist knows: ``CLOUDFLARE_API_TOKEN``, ``POSTIZ_API_KEY`` ... With
 inherit-all, every terminal command, background job, script and browser started holding all of them,
 so one ``env`` in a probe copied them into tool logs, coding-CLI shell snapshots and Chromium crash
-dumps. Under ``secrets.child_env: declared`` (the default) a spawned child gets such a name only by
+dumps. Under the opt-in ``secrets.child_env: declared`` a spawned child gets such a name only by
 declaration (``terminal.env_passthrough`` / a skill's ``required_environment_variables``); helper
 children (browser, TTS, LSP, ACP) never get one. Hermes processes acting for the profile keep them.
-Every assertion observes a real child process."""
+The default is ``inherit``, the native behaviour: user tools that read a vault name from the shell keep
+working without a declaration. Every assertion observes a real child process."""
 
 import json
 import subprocess
@@ -34,8 +35,7 @@ def hydrated(monkeypatch, child_env):  # health: allow F811 -- pytest fixture na
     # What load_hermes_dotenv records after ``secrets.onepassword.env`` hydrated these names.
     monkeypatch.setattr(env_loader, "_SECRET_SOURCES", {n: "onepassword" for n in SOURCE_NAMES[:2]})
     monkeypatch.setattr(env_loader, "_SOURCE_SUPPLIED_NAMES", {SOURCE_NAMES[2].lower(), SOURCE_PROVIDER})
-    # The real reader against the fixture's empty profile home: the default applies.
-    monkeypatch.setattr(local_env_policy, "_raw_config_behind_effective", dict, raising=False)
+    _set_mode(monkeypatch, "declared")
     return child_env
 
 
@@ -149,11 +149,11 @@ def test_worker_whose_own_source_fetch_fails_still_withholds(hydrated, builder):
     home = hydrated / "hermes"
     home.mkdir(exist_ok=True)
     op = hydrated / "op"
-    op.write_text("#!/bin/sh\necho '[ERROR] rate limited' >&2\nexit 1\n")
+    op.write_text("#!/bin/sh\necho '[ERROR] rate limited' >&2\nexit 1\n", encoding="utf-8")
     op.chmod(0o755)
     (home / "config.yaml").write_text(
-        "secrets:\n  onepassword:\n    enabled: true\n    binary_path: " + str(op) + "\n"
-        "    cache_ttl_seconds: 0\n    env:\n      CLOUDFLARE_API_TOKEN: op://v/i/f\n")
+        "secrets:\n  child_env: declared\n  onepassword:\n    enabled: true\n    binary_path: " + str(op) + "\n"
+        "    cache_ttl_seconds: 0\n    env:\n      CLOUDFLARE_API_TOKEN: op://v/i/f\n", encoding="utf-8")
     env = builder()
     env.update(HERMES_HOME=str(home), OP_SERVICE_ACCOUNT_TOKEN="fake-bootstrap")
     # The worker holds the parent's values: it is a Hermes agent for the profile.
@@ -180,21 +180,30 @@ def test_carried_names_are_names_only_and_validated(hydrated, monkeypatch):
 
 
 @pytest.mark.parametrize("builder", [*TERMINAL_BUILDERS, *HELPER_BUILDERS])
-def test_inherit_mode_restores_the_previous_behaviour(hydrated, monkeypatch, builder):
+def test_inherit_mode_passes_source_secrets_through(hydrated, monkeypatch, builder):
     _set_mode(monkeypatch, "inherit")
     observed = observe_child(builder(), SOURCE_NAMES)
     assert observed == {k: "fake-" + k for k in SOURCE_NAMES}
 
 
+@pytest.mark.parametrize("builder", TERMINAL_BUILDERS)
+def test_unset_mode_is_native_inheritance(hydrated, monkeypatch, builder):
+    # No ``secrets.child_env`` anywhere: a ``gh`` / cloud CLI reading a vault name from the shell works.
+    monkeypatch.setattr(local_env_policy, "_raw_config_behind_effective", dict)
+    observed = observe_child(builder(), SOURCE_NAMES)
+    assert observed == {k: "fake-" + k for k in SOURCE_NAMES}
+
+
 @pytest.mark.parametrize("raw, mode", [
-    ({}, "declared"),
+    ({}, "inherit"),
+    ({"secrets": {}}, "inherit"),
     ({"secrets": {"child_env": "inherit"}}, "inherit"),
     ({"secrets": {"child_env": " Inherit "}}, "inherit"),
     ({"secrets": {"child_env": "declared"}}, "declared"),
     ({"secrets": {"child_env": "all"}}, "declared"),  # unknown value fails closed
     ({"secrets": {"child_env": True}}, "declared"),
-    ({"secrets": "garbage"}, "declared"),
-    ("garbage", "declared"),
+    ({"secrets": "garbage"}, "inherit"),  # nothing set: the native default
+    ("garbage", "inherit"),
 ])
 def test_mode_reads_config_and_fails_closed(monkeypatch, raw, mode):
     monkeypatch.setattr(local_env_policy, "_raw_config_behind_effective", lambda: raw)
@@ -208,6 +217,43 @@ def test_unreadable_config_fails_closed(monkeypatch):
     assert local_env_policy.source_secret_child_env_mode() == "declared"
 
 
-def test_default_config_is_declared():
+def test_default_config_is_native_inheritance():
     from hermes_cli.config_defaults import DEFAULT_CONFIG
-    assert DEFAULT_CONFIG["secrets"]["child_env"] == "declared"
+    assert DEFAULT_CONFIG["secrets"]["child_env"] == "inherit"
+
+
+@pytest.mark.parametrize("managed, user, mode", [
+    ("declared", None, "declared"),
+    ("declared", "inherit", "declared"),  # the administrator's pin wins over the profile file
+    ("inherit", "declared", "inherit"),
+    (None, "declared", "declared"),
+])
+def test_managed_config_pins_the_mode(tmp_path, monkeypatch, managed, user, mode):
+    from hermes_cli import managed_scope
+    managed_dir = tmp_path / "managed"
+    managed_dir.mkdir()
+    (managed_dir / "config.yaml").write_text(
+        "secrets:\n  child_env: " + managed + "\n" if managed else "model:\n  default: x\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_MANAGED_DIR", str(managed_dir))
+    managed_scope.invalidate_managed_cache()
+    monkeypatch.setattr(local_env_policy, "_raw_config_behind_effective",
+                        lambda: {"secrets": {"child_env": user}} if user else {})
+    try:
+        assert local_env_policy.source_secret_child_env_mode() == mode
+    finally:
+        managed_scope.invalidate_managed_cache()
+
+
+def test_managed_pin_holds_when_the_profile_config_is_unreadable(tmp_path, monkeypatch):
+    from hermes_cli import managed_scope
+    (tmp_path / "config.yaml").write_text("secrets:\n  child_env: inherit\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_MANAGED_DIR", str(tmp_path))
+    managed_scope.invalidate_managed_cache()
+
+    def boom():
+        raise OSError("unreadable")
+    monkeypatch.setattr(local_env_policy, "_raw_config_behind_effective", boom)
+    try:
+        assert local_env_policy.source_secret_child_env_mode() == "inherit"
+    finally:
+        managed_scope.invalidate_managed_cache()
