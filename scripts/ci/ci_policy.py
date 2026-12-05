@@ -6,6 +6,8 @@ import json
 import os
 import sys
 from dataclasses import dataclass
+from itertools import pairwise
+from pathlib import Path
 from typing import Mapping
 
 FORK = "switchroom/hermes-agent"
@@ -33,6 +35,21 @@ _FORK_UPGRADE_UNRELATED_PREFIXES = (
     "gateway/platforms/", "plugins/kanban/", "tests/agent/test_",
     "tests/gateway/platforms/test_", "website/docs/",
 )
+
+
+_INSTRUCTION_FILES = frozenset({
+    "agents.md", "agents.override.md", "claude.md", "claude.local.md", ".cursorrules",
+    ".hermes.md", "hermes.md", "memory.md", "skill.md", "soul.md", "user.md",
+})
+_INSTRUCTION_DIRS = {(".claude", "rules"), (".cursor", "rules")}
+
+
+def is_agent_instruction(path: Path) -> bool:
+    """Recognize instruction and identity files independently of their location."""
+    if path.name.casefold() in _INSTRUCTION_FILES:
+        return True
+    parents = tuple(part.casefold() for part in path.parts[:-1])
+    return any(pair in _INSTRUCTION_DIRS for pair in pairwise(parents))
 
 
 def _fork_image_input(path: str) -> bool:

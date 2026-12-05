@@ -104,8 +104,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from scripts.ci.list_os_marked_tests import file_gates_on
 from scripts.ci.fork_review_files import ci_review_files, review_lanes
-from scripts.ci.ci_policy import apply_fork_classification, is_fork
-from scripts.ci.affected_test_plan import is_agent_instruction, js_plan, python_plan
+from scripts.ci.ci_policy import apply_fork_classification, is_agent_instruction, is_fork
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from hermes_agent.compat.paths import current_path, original_path
@@ -957,17 +956,8 @@ def main() -> int:
             lines = recovered
     files = changed_paths(lines)
     lanes = classify(files, run_e2e=RUN_E2E_LABEL in pull_request_labels(), fork=is_fork())
-    # Only pull requests narrow. Pushes, dispatch and schedule are the post-merge
-    # backstop (and gate image publication), so they always plan the full suite.
-    plan_files = files if os.environ.get("EVENT_NAME") == "pull_request" else []
-    plan = python_plan(
-        plan_files, root=Path.cwd(), fork=is_fork(), enabled=lanes["python"],
-        base_sha=os.environ.get("BASE_SHA", ""),
-    )
-    plan.update(js_plan(plan_files, fork=is_fork()))
     out = "\n".join([
         *(f"{key}={str(value).lower()}" for key, value in lanes.items()),
-        *(f"{key}={json.dumps(value) if not isinstance(value, str) else value}" for key, value in plan.items()),
         f"ci_review_files={json.dumps(ci_review_files(files))}",
     ])
     if dest := os.environ.get("GITHUB_OUTPUT"):
