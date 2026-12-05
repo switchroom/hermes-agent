@@ -54,13 +54,10 @@ _ARTIFACT_KINDS = ("completed", "review_requested")
 
 
 def _board_state_event(ev) -> bool:
-    """Board state, not a decision for anyone: the respawn guard's park clears by
-    itself, and a run a planned gateway stop or restart interrupted is requeued
-    without a failure (``owner_stopped``), so neither pings nor wakes."""
-    from hermes_cli.kanban_db_guard_wait import is_park_event
-    if ev.kind == "crashed":
-        return (ev.payload or {}).get("owner_stopped") is True
-    return is_park_event(ev.kind, ev.payload)
+    """Board state, not a decision for anyone: a run a planned gateway stop or
+    restart interrupted is requeued without a failure (``owner_stopped``), so it
+    neither pings nor wakes."""
+    return ev.kind == "crashed" and (ev.payload or {}).get("owner_stopped") is True
 
 
 def diagnostic_event(ev) -> bool:
