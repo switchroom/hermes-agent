@@ -24,7 +24,7 @@ from tools.terminal_tool import (
 
 
 def _git(args, cwd: Path) -> None:
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, encoding="utf-8")
 
 
 def _make_repo(root: Path) -> Path:
@@ -223,69 +223,3 @@ def test_sibling_readers_use_the_gateway_session_key(tmp_path, cwd_keys, monkeyp
         assert _resolve_child_cwd("project", str(plain), session_id) == str(repo)
     finally:
         reset_current_session_key(token)
-
-
-def test_child_worktree_wins_over_inherited_gateway_key(tmp_path, cwd_keys, monkeypatch):
-    from tools.terminal_tool import _plan_execution, record_execution_cwd, register_container_alias
-
-    session_key, _session_id = cwd_keys
-    parent_repo = tmp_path / "parent-repo"
-    worktree = tmp_path / "child-worktree"
-    moved = tmp_path / "child-cd"
-    parent_repo.mkdir()
-    worktree.mkdir()
-    moved.mkdir()
-    child_id = "subagent-0-abc"
-    record_session_cwd(session_key, str(parent_repo))
-    record_session_cwd(child_id, str(worktree))
-    register_container_alias(child_id, "parent-session")
-    monkeypatch.setenv("TERMINAL_CWD", str(parent_repo))
-    token = set_current_session_key(session_key)
-    try:
-        from terminal_backends.workspace_paths import _authoritative_workspace_root
-
-        assert _authoritative_workspace_root(child_id) == str(worktree)
-        plan = _plan_execution("pwd", task_id=child_id, timeout=30, background=False, _host_local=False)
-        assert plan.cwd == str(worktree)
-        record_execution_cwd(child_id, str(moved))
-        assert get_session_cwd(session_key) == str(parent_repo)
-        assert get_session_cwd(child_id) == str(moved)
-    finally:
-        reset_current_session_key(token)
-        from tools.terminal_tool import _container_alias_lock, _container_aliases
-        with _container_alias_lock:
-            _container_aliases.pop(child_id, None)
-
-
-def test_child_terminal_tool_runs_in_its_worktree(tmp_path, cwd_keys, monkeypatch):
-    import json
-
-    from tools.terminal_tool import register_container_alias, terminal_tool
-
-    session_key, _session_id = cwd_keys
-    parent = tmp_path / "parent"
-    worktree = tmp_path / "wt"
-    (parent / "only-parent").mkdir(parents=True)
-    (worktree / "sub").mkdir(parents=True)
-    child_id = "subagent-0-pwd"
-    record_session_cwd(session_key, str(parent))
-    record_session_cwd(child_id, str(worktree))
-    register_container_alias(child_id, "parent-session")
-    monkeypatch.setenv("TERMINAL_CWD", str(parent))
-    token = set_current_session_key(session_key)
-    try:
-        first = json.loads(terminal_tool("pwd", task_id=child_id))
-        assert first["exit_code"] == 0
-        assert first["output"].strip() == str(worktree)
-        moved = json.loads(terminal_tool("cd sub && pwd", task_id=child_id))
-        assert moved["exit_code"] == 0
-        assert moved["output"].strip() == str(worktree / "sub")
-        assert get_session_cwd(session_key) == str(parent)
-        assert get_session_cwd(child_id) == str(worktree / "sub")
-    finally:
-        reset_current_session_key(token)
-        from tools.terminal_tool import _container_alias_lock, _container_aliases
-        with _container_alias_lock:
-            _container_aliases.pop(child_id, None)
-
-
