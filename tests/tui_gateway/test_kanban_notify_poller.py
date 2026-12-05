@@ -142,7 +142,7 @@ class TestCollectKanbanNotifications:
         assert len(rows) == 1
         assert rows[0]["last_event_id"] > pre_cursor
 
-    @pytest.mark.parametrize("source", ["external_wait", "creation_hold", "respawn_guard"])
+    @pytest.mark.parametrize("source", ["respawn_guard"])
     def test_board_hold_is_claimed_silently(self, source):
         tid = _create_subscribed_task()
         pre_cursor = _sub_rows(tid)[0]["last_event_id"]

@@ -17,11 +17,9 @@
  *    desktop shell fires only while the user is AWAY from Hermes. This is the
  *    door that covers "walked away and the worker hit a blocker".
  *
- * A `blocked` event the board wrote itself — payload.source `creation_hold`
- * (an integration parks a card it is still preparing and lifts the hold within
- * a second) or `respawn_guard` (the dispatcher's park, which clears by itself)
- * — asks nobody to act, so it advances the cursor but never notifies. A card a
- * person creates blocked carries no source and still does.
+ * A `blocked` event the board wrote itself — payload.source `respawn_guard`
+ * (an older build's dispatcher park, which clears by itself) — asks nobody to
+ * act, so it advances the cursor but never notifies. Any other block still does.
  *
  * Cursor contract: first observation of a board baselines
  * seen[board] = GET /board latest_event_id (MAX task_events.id for that
@@ -60,9 +58,9 @@ const TERMINAL_NOTIFY = new Map<string, { titleKey: string; toast: ToastKind }>(
   ['timed_out', { titleKey: 'notify.timedOutTitle', toast: 'warning' }]
 ])
 
-/** Board-owned `blocked` sources; mirrors BOARD_HOLD_SOURCES in
+/** Board-owned `blocked` sources; mirrors PARK_SOURCE in
  *  hermes_cli/kanban_db_guard_wait.py (which the gateway notifier also honours). */
-const BOARD_HOLD_SOURCES = new Set(['creation_hold', 'respawn_guard', 'external_wait'])
+const BOARD_HOLD_SOURCES = new Set(['respawn_guard'])
 
 const seenEventIdByBoard = new Map<string, number>()
 const baselinePending = new Set<string>()
