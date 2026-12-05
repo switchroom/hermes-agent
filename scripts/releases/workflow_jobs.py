@@ -79,7 +79,7 @@ def aggregator(job: dict) -> bool:
 
 def _kind(workflow: str, job_id: str) -> Kind:
     jobs = jobs_of(workflow)
-    if "uses" in jobs[job_id]:
+    if str(jobs[job_id].get("uses", "")).startswith(_LOCAL):
         return Kind.CALL
     if aggregator(jobs[job_id]):
         return Kind.AGGREGATOR
