@@ -71,13 +71,13 @@ def test_reader_writes_result_into_producer_home(tmp_path, monkeypatch, unscoped
     # The child blocks until the test opens the fifo, after it has switched HERMES_HOME.
     session = registry.spawn_local(f"cat {gate} >/dev/null; echo produced", cwd=str(tmp_path))
     monkeypatch.setenv("HERMES_HOME", str(home_b))
-    with open(gate, "w"):
+    with open(gate, "w", encoding="utf-8"):
         pass
     assert session._completion_event.wait(15)
 
     result = home_a / "logs" / "process-results" / f"{session.id}.json"
     wait_until(result.exists, timeout=10, what="result written to the producer's home")
-    assert "produced" in json.loads(result.read_text())["output"]
+    assert "produced" in json.loads(result.read_text(encoding="utf-8"))["output"]
     assert not (home_b / "logs" / "process-results" / f"{session.id}.json").exists()
 
 
@@ -95,7 +95,7 @@ def test_pty_start_failure_after_launch_is_not_retried(tmp_path, monkeypatch, un
         registry.spawn_local(f"echo once >> {marker}", cwd=str(tmp_path), use_pty=True)
     assert not registry._running
     if marker.exists():
-        assert marker.read_text().count("once") <= 1
+        assert marker.read_text(encoding="utf-8").count("once") <= 1
 
 
 @pytest.mark.platforms("posix")
@@ -111,4 +111,4 @@ def test_pty_start_failure_before_launch_falls_back_to_pipe(tmp_path, monkeypatc
     session = registry.spawn_local(f"echo once >> {marker}", cwd=str(tmp_path), use_pty=True)
     assert session._completion_event.wait(15)
     assert session.pty_fallback.startswith("the PTY spawn failed")
-    assert session.exit_code == 0 and marker.read_text().count("once") == 1
+    assert session.exit_code == 0 and marker.read_text(encoding="utf-8").count("once") == 1
