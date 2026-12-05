@@ -6,19 +6,10 @@ explicit unblock, a planned gateway stop that cut the last run short, or GitHub
 reports every linked PR closed: ``kanban_db_pr_state``), and writes the
 card's ``respawn_guarded`` event once per change of reason rather than once per
 tick.
-
-Older builds parked such a card as a ``needs_input`` block marked
-``source: respawn_guard``. Those parks are no longer created; ``release_parked``
-hands any still standing back to their lane, where the native guard holds them.
 """
 from __future__ import annotations
 
 import sqlite3
-from typing import Any, Optional
-
-PARK_SOURCE = "respawn_guard"
-# The block-lifecycle events; the newest one says whether a park still stands.
-_LIFECYCLE = "('blocked', 'block_loop_detected', 'unblocked', 'promoted')"
 
 
 def unblock_unspent(conn: sqlite3.Connection, task_id: str) -> bool:
@@ -48,28 +39,16 @@ def interrupted_by_gateway_stop(conn: sqlite3.Connection, task_id: str) -> bool:
 
     The requeue hands the PR back to the same assignee, whose next run reads the
     thread and carries on with it; holding the card would make it wait on its own
-    PR. The dispatcher's own park runs are skipped: they end in the same second as
-    the crash they follow. Past ``RESTART_REQUEUE_LIMIT`` restarts (or
-    ``PLANNED_STOP_REQUEUE_LIMIT`` stops) in a row the sweep stops marking the
-    run ``owner_stopped``, so the guard holds again
-    for a card that keeps taking its gateway down."""
+    PR. Past ``RESTART_REQUEUE_LIMIT`` restarts (or ``PLANNED_STOP_REQUEUE_LIMIT``
+    stops) in a row the sweep stops marking the run ``owner_stopped``, so the
+    guard holds again for a card that keeps taking its gateway down."""
     from hermes_cli import kanban_db as kb
 
-    parks = {row["run_id"] for row in conn.execute(
-        "SELECT run_id, payload FROM task_events WHERE task_id = ? AND kind = 'blocked' AND run_id IS NOT NULL",
-        (task_id,)) if is_park_event("blocked", kb._json_dict(row["payload"]))}
-    for run in conn.execute(
-            "SELECT id, outcome, metadata FROM task_runs WHERE task_id = ? AND ended_at IS NOT NULL "
-            "ORDER BY id DESC", (task_id,)):
-        if run["id"] not in parks:
-            return run["outcome"] == "crashed" and kb._json_dict(run["metadata"]).get("owner_stopped") is True
-    return False
-
-
-def is_park_event(kind: str, payload: Any) -> bool:
-    """A park an older build wrote for ``active_pr``. It cleared by itself, so
-    the notifier neither pings nor wakes anyone for it."""
-    return kind == "blocked" and isinstance(payload, dict) and payload.get("source") == PARK_SOURCE
+    run = conn.execute(
+        "SELECT outcome, metadata FROM task_runs WHERE task_id = ? AND ended_at IS NOT NULL "
+        "ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()
+    return (run is not None and run["outcome"] == "crashed"
+            and kb._json_dict(run["metadata"]).get("owner_stopped") is True)
 
 
 def record_respawn_guard(conn: sqlite3.Connection, task_id: str, reason: str) -> None:
@@ -85,42 +64,3 @@ def record_respawn_guard(conn: sqlite3.Connection, task_id: str, reason: str) ->
             "ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()
         if last is None or last["kind"] != "respawn_guarded" or last["payload"] != kb._json_or_null(payload):
             kb._append_event(conn, task_id, "respawn_guarded", payload)
-
-
-def release_parked(conn: sqlite3.Connection) -> int:
-    """Return cards an older build parked for ``active_pr`` to their lane; the
-    native guard holds them there. Returns the count."""
-    from hermes_cli import kanban_db as kb
-
-    released = 0
-    for row in conn.execute("SELECT id FROM tasks WHERE status = 'blocked'").fetchall():
-        tid = row["id"]
-        park_id = _standing_park(conn, tid)
-        if park_id is None:
-            continue
-        with kb.write_txn(conn):
-            # A human block/unblock since the read wins.
-            if _standing_park(conn, tid) != park_id:
-                continue
-            new_status = kb._landing_status_after_parents(conn, tid)
-            if conn.execute("UPDATE tasks SET status = ? WHERE id = ? AND status = 'blocked'",
-                            (new_status, tid)).rowcount != 1:
-                continue
-            payload = {"source": PARK_SOURCE}
-            if new_status != "ready":
-                payload["status"] = new_status
-            kb._append_event(conn, tid, "promoted", payload)
-        released += 1
-    return released
-
-
-def _standing_park(conn: sqlite3.Connection, task_id: str) -> Optional[int]:
-    """Event id of the dispatcher's park when it is the card's newest block-lifecycle event."""
-    from hermes_cli import kanban_db as kb
-
-    row = conn.execute(
-        f"SELECT id, kind, payload FROM task_events WHERE task_id = ? AND kind IN {_LIFECYCLE} "
-        "ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()
-    if row is None or row["kind"] != "blocked" or kb._json_dict(row["payload"]).get("source") != PARK_SOURCE:
-        return None
-    return int(row["id"])

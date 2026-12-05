@@ -2,8 +2,7 @@
 
 The native ``active_pr`` respawn guard refuses the card every tick while the PR
 comment is fresh. Only one ``respawn_guarded`` event is written per change of
-reason, an explicit unblock lets exactly one run through, and a card an older
-build parked as blocked is handed back to ``ready``, where the guard holds it.
+reason, and an explicit unblock lets exactly one run through.
 """
 
 from __future__ import annotations
@@ -138,43 +137,3 @@ def test_other_guard_reasons_are_recorded_once_not_every_tick(kanban_home, monke
             kbd.dispatch_once(conn, spawn_fn=spawn)
         assert _status(conn, tid)["status"] == "ready"
         assert _events(conn, tid, "respawn_guarded") == [{"reason": "rate_limit_cooldown"}]
-
-
-def _legacy_park(conn, tid):
-    """The park an older build wrote for ``active_pr``."""
-    assert kb.block_task(conn, tid, reason="waiting for PR #44 to merge", kind="needs_input",
-                         count_recurrence=False, source="respawn_guard")
-
-
-def test_a_legacy_park_is_handed_back_to_ready_where_the_guard_holds_it(kanban_home):
-    calls, spawn = _spawned()
-    with kbc.connect() as conn:
-        tid = kb.create_task(conn, title="parked by an older build", assignee="dev")
-        kb.add_comment(conn, tid, author="dev", body=PR_COMMENT)
-        _legacy_park(conn, tid)
-        assert _status(conn, tid)["status"] == "blocked"
-
-        kbd.dispatch_once(conn, spawn_fn=spawn)
-
-        assert _status(conn, tid)["status"] == "ready"
-        assert _events(conn, tid, "promoted") == [{"source": "respawn_guard"}]
-        # The release is not an explicit unblock: it grants no one-run consent.
-        assert _events(conn, tid, "unblocked") == []
-        assert calls == []
-        assert not kb._has_sticky_block(conn, tid)
-
-
-def test_a_human_block_on_a_legacy_park_is_not_released(kanban_home):
-    calls, spawn = _spawned()
-    with kbc.connect() as conn:
-        tid = kb.create_task(conn, title="parked, then held by a human", assignee="dev")
-        kb.add_comment(conn, tid, author="dev", body=PR_COMMENT)
-        _legacy_park(conn, tid)
-        last = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id = ?", (tid,)).fetchone()[0]
-        assert kb.block_task(conn, tid, reason="hold this one", kind="needs_input", expected_event_id=last)
-
-        kbd.dispatch_once(conn, spawn_fn=spawn)
-
-        assert calls == []
-        assert _status(conn, tid)["status"] == "blocked"
-        assert _events(conn, tid, "promoted") == []

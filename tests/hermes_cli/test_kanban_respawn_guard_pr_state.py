@@ -6,21 +6,18 @@ subscriber "blocked; needs attention". A worker that legitimately blocked twice
 for a human step dropped to ``triage``, where neither ``unblock`` nor
 ``promote`` could return it.
 
-Now: the guard asks GitHub and lifts once every linked PR is closed, a card an
-older build parked neither pings nor wakes anyone, and ``unblock`` returns a
-block-loop triage card to the queue.
+Now: the guard asks GitHub and lifts once every linked PR is closed, and
+``unblock`` returns a block-loop triage card to the queue.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Iterator
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 
@@ -139,7 +136,6 @@ def test_hf654_human_steps_after_a_merged_pr_never_park_or_triage(kanban_home, g
         assert _status(conn, tid) == "ready"
         kbd.dispatch_once(conn, spawn_fn=spawn)
         assert calls == [tid]
-        assert [e for e in _events(conn, tid, "blocked") if e.get("source") == "respawn_guard"] == []
 
         # The next genuine human step is a normal block, not an instant re-triage.
         assert kb.block_task(conn, tid, reason="sign in to Garmin", kind="needs_input")
@@ -167,40 +163,6 @@ def test_unblock_from_triage_honours_the_event_guard(kanban_home):
         assert kb.unblock_task(conn, tid, expected_event_id=latest - 1) is False
         assert kb.unblock_task(conn, tid, expected_event_id=latest)
         assert _status(conn, tid) == "ready"
-
-
-def test_a_legacy_park_neither_pings_nor_wakes_the_subscriber(kanban_home, github):
-    from gateway.kanban_watchers_notifier import TERMINAL_KINDS, _KanbanNotification
-    from hermes_cli import kanban_db_notify as kbn
-
-    github[44] = False
-    with kbc.connect() as conn:
-        tid = kb.create_task(conn, title="waiting on review", assignee="dev")
-        kbn.add_notify_sub(conn, task_id=tid, platform="telegram", chat_id="ken", delivery_mode="notify+wake")
-        kb.add_comment(conn, tid, author="dev", body=f"Opened {PR_44}")
-        assert kb.block_task(conn, tid, reason="waiting for PR #44 to merge", kind="needs_input",
-                             count_recurrence=False, source="respawn_guard")  # an older build's park
-        sub = kbn.list_notify_subs(conn, tid)[0]
-        old, cursor, events = kbn.claim_unseen_events_for_sub(
-            conn, task_id=tid, platform="telegram", chat_id="ken", kinds=TERMINAL_KINDS)
-        assert "blocked" in [ev.kind for ev in events]
-        task = kb.get_task(conn, tid)
-
-    sent: list[str] = []
-    notice = _KanbanNotification(
-        SimpleNamespace(_kanban_sub_op=Mock(return_value=True)),
-        {"sub": sub, "task": task, "events": events, "old_cursor": old, "cursor": cursor, "board": "default"},
-        platform_cls=None, sub_fail_counts={})
-
-    async def record(ev, msg):
-        sent.append(msg)
-        return True
-
-    notice._send_event = record
-    asyncio.run(notice._send_pings())
-    notice.build_wake_text()
-    assert sent == []
-    assert notice.wake_kinds == set()
 
 
 def test_a_worker_block_still_pings(kanban_home):
