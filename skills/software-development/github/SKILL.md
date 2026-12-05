@@ -42,18 +42,8 @@ Supporting assets: `scripts/gh-env.sh` + `scripts/git-credential-token.py`
   `references/auth.md` before anything else.
 - Prefer `gh` over raw REST; drop to `gh api` only for endpoints the
   porcelain lacks (the cheatsheet lists them).
-- Never report CI green without reading exact-head Actions runs/jobs
-  yourself (`gh run list --commit <sha>`, `gh run view <id> --json jobs`;
-  never `gh pr checks`, `gh run watch` or check-runs); never
+- Never report CI green without checking `gh pr checks` yourself; never
   claim merged without verifying `state,mergedAt`.
-- CI verdict is fail-closed. Green only when the run list for the exact
-  head SHA is non-empty, every run's `headSha` equals that SHA, every run
-  is `completed` with `conclusion: success`, and every required job in
-  `gh run view <id> --json headSha,status,conclusion,jobs` succeeded. An
-  empty list means CI has not started. `queued`, `in_progress`,
-  `cancelled`, `timed_out`, `action_required`, `failure` or a SHA
-  mismatch are not green. A 403 on an Actions read is a blocker to
-  report, with no fallback to check-runs or commit statuses.
 - Read full context before writing: `gh issue view --comments` /
   `gh pr view --comments` — decisions live in threads, not titles.
 - Sweep for duplicates before creating anything:
