@@ -120,8 +120,11 @@ def test_general_e2e_real_inventory_is_run_once_by_fork_shards():
 
 
 def test_fork_windows_matrix_does_not_run_the_x64_fallback_twice():
-    fork, upstream = _matrix_choices(".github/workflows/tests-os.yml", "os-tests")
-    fork_windows = [row for row in fork["include"] if row["marker"] == "windows"]
-    assert len(fork_windows) == 1
-    assert "arm" not in fork_windows[0]["name"].lower()
-    assert any("arm" in row["runner"] for row in upstream["include"])
+    workflow = YAML(typ="base").load((ROOT / ".github/workflows/tests-os.yml").read_text())
+    rows = workflow["jobs"]["os-tests"]["strategy"]["matrix"]["include"]
+    windows = [row for row in rows if row["marker"] == "windows"]
+    assert len(windows) == 1
+    assert "arm" not in windows[0]["name"].lower()
+    # Native ARM64 coverage is its own job upstream: the fork's fallback is x64.
+    arm = workflow["jobs"]["os-tests-win-arm64"]
+    assert "github.repository == 'NousResearch/hermes-agent'" in arm["if"]

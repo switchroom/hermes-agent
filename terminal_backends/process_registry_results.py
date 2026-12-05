@@ -15,6 +15,7 @@ from hermes_dir_acl import make_user_dir
 from hermes_constants import get_hermes_home
 from persistence import STORE_FAILURES
 from utils import atomic_json_write
+from utils.text import strip_ansi
 
 logger = logging.getLogger("terminal_backends.process_registry")
 
@@ -31,6 +32,12 @@ def complete_result(record):
     """Output completeness cannot manufacture the original process's missing status."""
     return (record.get('result_complete') is True and type(record.get('exit_code')) is int
             and record.get('completion_reason') != 'lost')
+
+
+def output_tail(session, n: int) -> str:
+    """Last *n* chars of a session's output with ANSI sequences stripped. The buffer is masked as it
+    fills (``ProcessSession._append_locked``), so this cut cannot split a registered secret."""
+    return strip_ansi(session.output_buffer[-n:])
 
 
 def _result_paths():

@@ -549,7 +549,7 @@ class CoordinationRepository(SubagentLedger, Protocol):
         """House stop fence: in one write, mark each live (``running``/``stalling``/``finalizing``) row with no stop yet ``cancel_requested`` with ``reason`` and ``stop_requested_at`` now, BEFORE any descendant is signalled. Returns the ids that accepted the intent (the only children a caller may signal)."""
         ...
 
-    def record_unit_child(self, *, delegation_id: DelegationId, entry: JsonValue) -> None:
+    def record_unit_child(self, *, delegation_id: DelegationId, entry: Mapping[str, JsonValue]) -> None:
         """Only for a running row: merges the caller-redacted ``entry`` by ``task_index`` into the stored partial and writes ``{results, partial: true}``; a missing or non-running row writes nothing; the stored partial is not re-redacted."""
         ...
 

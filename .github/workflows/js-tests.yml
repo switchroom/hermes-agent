@@ -12,15 +12,14 @@ on:
         description: Commit to test and build. Empty keeps the triggering commit.
         type: string
         default: ''
+      base_sha:
+        description: Pre-push base SHA for diff-scoped lint checks on multi-commit pushes. Empty keeps HEAD^1.
+        type: string
+        default: ''
 
 jobs:
   check:
     name: JS & TS checks
-    # One 16-core job replaces a 14-leg matrix (32 cores measured only 4%
-    # faster, 8 cores 64% slower). The matrix spread about 612s of check
-    # payload over 4-core runners. It paid about 371s of repeated setup to do
-    # it: 14 checkouts, 14 node installs, 14 node_modules restores.
-    #
     # One larger runner installs one time. vitest, tsc and eslint each size
     # their own worker pool from the core count.
     # Fork stays on GitHub-hosted ubuntu-latest; self-hosted validation failed.
@@ -39,6 +38,8 @@ jobs:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit }}
+          # Parent commit (HEAD^1) lets diff-scoped oxlint warning checks compare PR/push diffs.
+          fetch-depth: 2
       - name: Set up the locked JS build toolchain
         id: node
         uses: ./.github/actions/setup-pm
@@ -125,7 +126,8 @@ jobs:
       # The WhatsApp bridge is a standalone npm package, outside the root
       # workspaces, so run-workspace-checks never sees it. Two of its suites
       # import @whiskeysockets/baileys, so install its own lockfile first;
-      # --ignore-scripts because the tests need no native build.
+      # --ignore-scripts because the tests need no native build. The fork
+      # matrix runs it in the ``checks`` unit (or ``all`` upstream-style).
       - name: Install WhatsApp bridge dependencies
         if: matrix.unit == 'all' || matrix.unit == 'checks' || matrix.unit == 'whatsapp'
         uses: ./.github/actions/retry
@@ -134,6 +136,28 @@ jobs:
       - name: Run WhatsApp bridge node tests
         if: matrix.unit == 'all' || matrix.unit == 'checks' || matrix.unit == 'whatsapp'
         run: just test-whatsapp-bridge
+
+      - name: Fetch push base commit for diff-scoped lint checks
+        id: lint-base
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          # Fork: a Nous sync PR (house/reconcile-nous-<sha>) lints against the Nous commit it
+          # merges, so upstream's own warnings are not charged to the fork as new in this diff.
+          if [[ -z "$BASE_SHA" && "$HEAD_REF" =~ ^house/reconcile-nous-([0-9a-f]{40})$ ]]; then
+            BASE_SHA="${BASH_REMATCH[1]}"
+          fi
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
+              echo "base=${BASE_SHA}" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::Could not fetch push base commit ${BASE_SHA}; falling back to HEAD^1"
+              echo "base=" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "base=" >> "$GITHUB_OUTPUT"
+          fi
 
       # Every check runs at the same time. The step fails only after all of
       # them finish. There are two reasons this is not ``pnpm -r run check``.
@@ -163,6 +187,7 @@ jobs:
         env:
           CI_FORK: ${{ github.repository != 'NousResearch/hermes-agent' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
           CHECK_UNIT: ${{ matrix.unit }}
+          OXLINT_WARN_BASE: ${{ steps.lint-base.outputs.base }}
         run: |
           if [ "$CI_FORK" = "true" ]; then
             export WORKSPACE_CHECK_CONCURRENCY=2

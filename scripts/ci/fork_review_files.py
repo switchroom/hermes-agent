@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
-_CI_REVIEW_FILES = {".prettierrc"}
+_CI_REVIEW_FILES = {".prettierrc", ".oxfmtrc.json"}
 _CI_REVIEW_PATHS = (".github/workflows/", ".github/actions/")
 _MCP_CATALOG_PATHS = ("optional-mcps/",)
 _MCP_CATALOG_FILES = {"hermes_cli/mcp_catalog.py"}
@@ -13,7 +13,7 @@ _MCP_CATALOG_FILES = {"hermes_cli/mcp_catalog.py"}
 def is_ci_review(path: str) -> bool:
     if path.endswith(".pth") or path in _CI_REVIEW_FILES or path.startswith(_CI_REVIEW_PATHS):
         return True
-    return PurePosixPath(path).name.startswith("eslint.config.")
+    return PurePosixPath(path).name.startswith(("eslint.config.", "oxlint.config."))
 
 
 def is_mcp_catalog(path: str) -> bool:
