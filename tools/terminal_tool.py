@@ -321,29 +321,6 @@ def get_session_cwd(session_key: Optional[str]) -> Optional[str]:
         return _session_cwd.get(_qualify_task_key(str(session_key or "default")))
 
 
-def resolve_recorded_session_cwd(task_id: Optional[str] = None) -> Optional[str]:
-    """Cwd recorded for *task_id*, else for the live platform session key.
-
-    A gateway turn's terminal records its ``cd`` under the platform session
-    key, while file tools, ``execute_code`` and delegation read by the Hermes
-    session id; the key fallback lets them follow the chat's directory. A
-    delegate child's own record (seeded under its task id) wins over the
-    parent's key it inherits via ``copy_context``. Empty keys are skipped so a
-    miss never reads the shared ``default`` bucket.
-    """
-    from approval.context import get_current_session_key
-
-    task = str(task_id).strip() if task_id else ""
-    if task:
-        recorded = get_session_cwd(task)
-        if recorded:
-            return recorded
-    session_key = get_current_session_key(default="") or ""
-    if session_key and session_key != task:
-        return get_session_cwd(session_key)
-    return None
-
-
 def clear_session_cwd(session_key: str) -> None:
     """Drop a session's cwd record (session teardown)."""
     with _session_cwd_lock:
