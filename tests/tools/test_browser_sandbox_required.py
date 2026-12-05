@@ -159,3 +159,58 @@ def test_required_sandbox_reaches_agent_and_dock(tmp_path, monkeypatch):
     assert '--no-sandbox' not in argv
     assert '--no-sandbox' not in browser.dock_argv('/chromium', '/profile')
     assert '--no-sandbox' not in browser.dock_argv('/chromium', '/profile', sandbox_bypass=True)
+
+
+# ── Default (sandbox_required unset/false): no stricter path runs; launch and reuse stay upstream ──
+
+def _no_psutil(monkeypatch):
+    """The stricter existing-browser checks are the only psutil readers on these paths."""
+    monkeypatch.setattr('psutil.Process', lambda pid: pytest.fail('sandbox evidence read with the flag off'))
+
+
+@pytest.mark.parametrize('config', [{}, {'browser': {'sandbox_required': False}}])
+def test_flag_off_keeps_the_automatic_bypass_and_explicit_flags(tmp_path, monkeypatch, config):
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    atomic_config_write(tmp_path / 'config.yaml', config)
+    monkeypatch.setattr(launcher, 'running_in_docker', lambda: True)
+    monkeypatch.setattr(launcher, '_configured_chromium_args', lambda: ['--no-sandbox', '--single-process'])
+    assert launcher.needs_chromium_sandbox_bypass() is True
+    argv = launcher.build_chromium_argv('/chromium', '/profile', packaged=True, headed=True, sandbox_bypass=True)
+    assert '--no-sandbox' in argv and '--single-process' in argv
+    assert '--no-sandbox' in browser.dock_argv('/chromium', '/profile')
+
+
+def test_flag_off_reuses_an_existing_browser_without_sandbox_evidence(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    atomic_config_write(tmp_path / 'config.yaml', {})
+    _no_psutil(monkeypatch)
+    existing = SimpleNamespace(pid=123, foreign=True)
+    monkeypatch.setattr(launcher, 'get_browser', lambda key: existing)
+    assert launcher.launch_chromium('flag-off-existing', executable='/chromium', env={}) == (existing, None)
+
+
+def test_flag_off_attaches_a_running_or_foreign_holder_without_sandbox_evidence(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    atomic_config_write(tmp_path / 'config.yaml', {})
+    leased = SimpleNamespace(foreign=False)
+    monkeypatch.setattr(launcher, 'running_instance', lambda udd: (9222, '/devtools/browser/x', 123))
+    monkeypatch.setattr(launcher, '_start_time', lambda pid: None)
+    monkeypatch.setattr(launcher, '_make_browser', lambda *a, **kw: leased)
+    monkeypatch.setattr(launcher, '_state_dir', lambda browser: None)
+    _no_psutil(monkeypatch)
+    assert launcher._attach_local('flag-off', str(tmp_path), str(tmp_path), 0) == (leased, None)
+    reads = []
+    monkeypatch.setattr(launcher, '_read_devtools_file', lambda udd: reads.append(udd))
+    assert launcher._attach_foreign('flag-off', str(tmp_path), str(tmp_path), 123) is None
+    assert reads == [str(tmp_path)]  # it went on to the endpoint check, as upstream does
+
+
+def test_flag_off_existing_browser_check_never_reads_the_process(monkeypatch):
+    from hermes_cli import browser_runtime as runtime
+    monkeypatch.setattr(runtime, 'chromium_sandbox_required', lambda: False)
+    _no_psutil(monkeypatch)
+    assert runtime.chromium_existing_sandbox_error(123) is None
+    assert runtime.chromium_existing_sandbox_error(None, foreign=True) is None
+    runtime.validate_chromium_sandbox_args(['--no-sandbox', '--no-zygote'])  # no refusal
