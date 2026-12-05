@@ -188,7 +188,8 @@ jobs:
     # ubuntu-latest (26.04) uses the containerd image store, so the exported
     # image ID no longer equals the pushed config digest the handoff binds to.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Build and scan (~15 min) overlap the full main CI run the gate waits for.
+    timeout-minutes: 90
     environment: agent-image-publish
     permissions:
       contents: read
@@ -303,7 +304,7 @@ jobs:
             --workflow-path ".github/workflows/ci.yaml" \
             --required-job "Image required checks pass" \
             --wait \
-            --timeout-minutes 30 \
+            --timeout-minutes 60 \
             --interval-seconds 20 \
             --superseded-ok
 

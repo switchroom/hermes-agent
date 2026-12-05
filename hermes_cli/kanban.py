@@ -1047,7 +1047,8 @@ def _cmd_unblock(args: argparse.Namespace) -> int:
 
     target = _resolve_notify_target()
     if target is not None and target["notifier_profile"] != _profile_author():
-        return _err("requesting session profile does not own this native context")
+        # The chat belongs to another profile's delivery context: unblock without subscribing it.
+        target = None
     with kbc.connect_closing() as conn:
         op = _commented(conn, reason, author, "UNBLOCK", lambda tid: kb.unblock_task(
             conn, tid, expected_event_id=expected_event_id, notify_target=target),

@@ -206,14 +206,14 @@ def owner_stopped_mid_attempt(conn, task_id, dead) -> bool:
     return _admission_row(receipt) == ('terminal', 'interrupted') and _owner_process_gone(receipt)
 
 
-def attempt_instance_replaced(conn, task_id, run_id, session_id=None) -> bool:
+def attempt_instance_replaced(conn, task_id, run_id) -> bool:
     """True when an owner attempt ran in an earlier instantiation of this host and nothing it
     recorded can still be running.
 
     ``current_instantiation_epoch`` (``boot_id`` + PID 1's start) changes on every reboot and
     container restart, and a PID namespace ends with its PID 1, so a worker fingerprinted in
     another instantiation is not executing in this one. All must hold: the run's
-    ``owner_admitted`` receipt (for ``session_id`` when given) names an owner process that is
+    ``owner_admitted`` receipt names an owner process that is
     gone, the run recorded at least one worker, and every recorded worker (``spawned``,
     ``worker_registered``, ``worker_bound``) carries a readable, different instantiation. A
     worker of this instantiation, or any unreadable value, is never proof. This assumes one live
@@ -235,8 +235,7 @@ def attempt_instance_replaced(conn, task_id, run_id, session_id=None) -> bool:
         if not isinstance(value, dict):
             return False
         (receipts if kind == 'owner_admitted' else workers).append(value)
-    if not receipts or not workers or any(
-            session_id is not None and receipt.get('session_id') != session_id for receipt in receipts):
+    if not receipts or not workers:
         return False
     for worker in workers:
         pid, fingerprint = worker.get('pid'), worker.get('started_at')

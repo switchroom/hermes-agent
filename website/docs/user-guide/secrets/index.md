@@ -49,16 +49,18 @@ One more shared-vault caveat: when several profiles share a single Bitwarden **m
 
 Terminal commands, `execute_code` sandboxes and [`no_agent` cron scripts](../features/cron.md#giving-a-script-a-credential) run with a sanitized environment: Hermes-managed credentials are stripped, and only variables you declare in `terminal.env_passthrough` (or a loaded skill's `required_environment_variables`) are forwarded. A declared variable is forwarded with the **owning profile's** value — from that profile's `.env` or its secret sources — even when the profile is served by a multi-profile gateway or the Desktop/dashboard backend and its secrets never entered the process environment. A profile's declared value never reaches another profile's children, and the launch profile's `.env` credentials are dropped from children that run for a served profile. Provider credentials cannot be declared; see [Security → Credential scoping](../security.md).
 
-The same rule covers every name a secret source hydrates, whatever you called it (`CLOUDFLARE_API_TOKEN`, `POSTIZ_API_KEY`, ...). With `secrets.child_env: declared` (the default) a hydrated name reaches a terminal command, background job or script only when it is declared as above, and never reaches the browser or other helper processes. Hermes itself still reads every hydrated value. A tool that needs one from the shell gets it by declaration:
+By default (`secrets.child_env: inherit`) every other name a secret source hydrates (`CLOUDFLARE_API_TOKEN`, `POSTIZ_API_KEY`, ...) is inherited by child processes like any other environment variable, so tools such as `gh` or a cloud CLI that read it from the shell keep working.
+
+Set `secrets.child_env: declared` to hold those names back too. A hydrated name then reaches a terminal command, background job or script only when it is declared as above, and never reaches the browser or other helper processes, so a single `env` in a command no longer prints every vault secret. Hermes itself still reads every hydrated value. A tool that needs one from the shell gets it by declaration:
 
 ```yaml
 terminal:
   env_passthrough: [CLOUDFLARE_API_TOKEN]
 ```
 
-A Hermes worker process (Kanban, cron, session worker) inherits the hydrated values together with their names, in `HERMES_SOURCE_SUPPLIED_NAMES` (names only, never values). Its terminal and browser children still do not get those values, even when the worker's own secret-source fetch fails.
+Under `declared`, a Hermes worker process (Kanban, cron, session worker) inherits the hydrated values together with their names, in `HERMES_SOURCE_SUPPLIED_NAMES` (names only, never values). Its terminal and browser children still do not get those values, even when the worker's own secret-source fetch fails.
 
-`secrets.child_env: inherit` restores the old behaviour, where every child inherits every hydrated secret, so a single `env` in a command prints them all.
+An administrator can pin the mode for every profile in the managed config (`/etc/hermes/config.yaml`); a pinned value wins over the profile's own `config.yaml`.
 
 ## Adding your own backend
 

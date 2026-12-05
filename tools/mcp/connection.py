@@ -79,6 +79,7 @@ from tools.mcp.transport import (
     _present,
     _release_spawned_children,
     _resolve_http_read_timeout,
+    _stdio_launch_env,
     _track_spawned_children,
     _write_stderr_log_header,
 )
@@ -1197,8 +1198,7 @@ class MCPServerTask:
         self._resolved_identity = _registration._identity_digest(inputs)
         command, safe_env, stdio_cwd = inputs
         spawn_marker = secrets.token_hex(16)
-        launch_env = dict(safe_env) if safe_env is not None else os.environ.copy()
-        launch_env[_lifecycle._SPAWN_MARKER_ENV] = spawn_marker
+        launch_env = _stdio_launch_env(safe_env, spawn_marker)
         command, args = await _preflight_stdio_command(self.name, command, config.get("args", []))
         server_params = StdioServerParameters(
             command=command, args=args, env=launch_env, cwd=stdio_cwd, encoding_error_handler="replace",

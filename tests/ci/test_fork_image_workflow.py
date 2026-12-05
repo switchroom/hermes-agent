@@ -140,7 +140,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         names = [step.get("name", "") for step in steps]
         gate = next(i for i, step in enumerate(steps) if "scripts/verify-exact-main-ci.py" in step.get("run", ""))
         self.assertIn("--wait", steps[gate]["run"])
-        self.assertIn("--timeout-minutes 30", steps[gate]["run"])
+        self.assertIn("--timeout-minutes 60", steps[gate]["run"])
         self.assertIn("--interval-seconds 20", steps[gate]["run"])
         login = next(i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("docker/login-action@"))
         push = next(i for i, step in enumerate(steps) if "docker push" in step.get("run", ""))

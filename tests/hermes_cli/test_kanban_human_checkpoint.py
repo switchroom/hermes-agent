@@ -189,6 +189,8 @@ def test_real_unblock_tool_subscribes_exact_origin(board, platform, chat, thread
 
 
 def test_foreign_session_profile_cannot_attach_to_resume(board):
+    """A session of another profile resumes the card (board access is the boundary, as
+    upstream), but its chat is never subscribed under a profile that is not this one (HF-903)."""
     conn, task_id = board
     assert kb.block_task(conn, task_id, reason="human decision")
     observed = kb.list_events(conn, task_id)[-1].id
@@ -196,10 +198,10 @@ def test_foreign_session_profile_cannot_attach_to_resume(board):
     try:
         out = json.loads(registry.dispatch("kanban_unblock", {
             "task_id": task_id, "expected_event_id": observed}))
-        assert "error" in out
+        assert out.get("ok") is True, out
     finally:
         clear_session_vars(tokens)
-    assert kb.get_task(conn, task_id).status == "blocked"
+    assert kb.get_task(conn, task_id).status == "ready"
     assert kbn.list_notify_subs(conn, task_id) == []
 
 
