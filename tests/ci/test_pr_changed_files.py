@@ -124,7 +124,7 @@ def _classify(files: list[str], root: Path) -> dict[str, bool]:
         ("rename", ["tests/test_new.py", "tests/test_old.py"]),
     ],
 )
-def test_removed_old_test_is_listed_by_path_and_still_selects_wide(
+def test_removed_old_test_is_listed_by_path_and_counts_as_os_marked(
     tmp_path: Path, operation: str, expected: list[str]
 ) -> None:
     repo, base = _repo(tmp_path)
@@ -140,13 +140,9 @@ def test_removed_old_test_is_listed_by_path_and_still_selects_wide(
         compare=lambda *_: pytest.fail("API used"),
     )
     assert files == expected
-    # The old file's OS marker is gone from the checkout, so it counts as marked,
-    # and a path that no longer exists never narrows the Python plan.
+    # The old file's OS marker is gone from the checkout, so it counts as marked.
     lanes = _classify(files, repo)
     assert lanes["os_tests"] is True
-    from scripts.ci.affected_test_plan import python_plan
-
-    assert python_plan(files, root=repo, fork=True, enabled=True)["python_files"] == []
 
 
 def test_pure_deletion_is_not_ci_sensitive_unless_the_path_is(tmp_path: Path) -> None:

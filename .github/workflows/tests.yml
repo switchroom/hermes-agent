@@ -3,14 +3,6 @@ name: Tests
 on:
   workflow_call:
     inputs:
-      python_files:
-        description: JSON selected modules; empty list retains full discovery.
-        type: string
-        default: '[]'
-      python_matrix:
-        description: JSON shard matrix; omitted retains full-suite defaults.
-        type: string
-        default: ''
       durations_key:
         description: >-
           Exact actions/cache key of the per-file duration cache, resolved once
@@ -85,7 +77,7 @@ jobs:
     # duration cache key (durations_key), which every slice then shares.
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.python_matrix || (github.repository == 'switchroom/hermes-agent' && '{"slice":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],"slices":[16]}' || '{"slice":[1],"slices":[1]}')) }}
+      matrix: ${{ fromJSON(github.repository == 'switchroom/hermes-agent' && '{"slice":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],"slices":[16]}' || '{"slice":[1],"slices":[1]}') }}
     runs-on: ${{ github.repository == 'NousResearch/hermes-agent' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'ubuntu-latest-96-core' || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
@@ -152,7 +144,7 @@ jobs:
 
       - name: Snapshot the restored durations (main only)
         # Lets the step after the run publish only this slice's fresh entries.
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && github.repository == 'switchroom/hermes-agent'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'switchroom/hermes-agent'
         run: |
           if [ -f test_durations.json ]; then cp test_durations.json "$RUNNER_TEMP/durations-base.json"; else echo '{}' > "$RUNNER_TEMP/durations-base.json"; fi
 
@@ -162,30 +154,12 @@ jobs:
         # with bounded parallelism. No xdist, no shared workers, no
         # module-level state leakage between files.
         #
-        # Unknown impact keeps full discovery. Explicit plans use the same
-        # isolated runner and its deterministic cache-independent partition.
+        # The runner discovers the suite itself and takes this job's slice.
         run: |
           slice_mode=()
           if [ -n "$DURATIONS_KEY" ]; then slice_mode=(--slice-by-durations); fi
-          if [ "$PYTHON_FILES" = '[]' ]; then
-            scripts/run_tests.sh --slice ${{ matrix.slice }}/${{ matrix.slices }} "${slice_mode[@]}"
-          else
-            python3 - <<'PY'
-          import json, os, pathlib
-          files = json.loads(os.environ['PYTHON_FILES'])
-          assert isinstance(files, list) and files and len(files) == len(set(files))
-          root = pathlib.Path.cwd()
-          for name in files:
-              path = pathlib.Path(name)
-              assert name.startswith('tests/') and path.name.startswith('test_') and path.suffix == '.py'
-              assert '\n' not in name and '\r' not in name
-              assert path.resolve().is_relative_to(root) and path.is_file(), name
-          pathlib.Path(os.environ['RUNNER_TEMP'], 'selected-tests.txt').write_text('\n'.join(files), encoding='utf-8')
-          PY
-            scripts/run_tests.sh --files-from "$RUNNER_TEMP/selected-tests.txt" --slice ${{ matrix.slice }}/${{ matrix.slices }} "${slice_mode[@]}"
-          fi
+          scripts/run_tests.sh --slice ${{ matrix.slice }}/${{ matrix.slices }} "${slice_mode[@]}"
         env:
-          PYTHON_FILES: ${{ inputs.python_files }}
           DURATIONS_KEY: ${{ inputs.durations_key }}
           # This is the maximum number of test FILES that run together.
           # run_tests_parallel.py starts one pytest subprocess for each file
@@ -218,7 +192,7 @@ jobs:
       - name: Save per-file duration cache (main only)
         # Only green first-attempt durations are written by the runner, so
         # a hang on main cannot ratchet its own bound upward.
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && hashFiles('test_durations.json') != ''
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('test_durations.json') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: test_durations.json
@@ -232,7 +206,7 @@ jobs:
         # summed 22,115 file-seconds against ~30,000 measured, runs 41389593152
         # and 41391363871). test-durations-merge.yml folds every slice's fresh
         # entries into one complete cache after CI on main completes.
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && github.repository == 'switchroom/hermes-agent' && hashFiles('test_durations.json') != ''
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'switchroom/hermes-agent' && hashFiles('test_durations.json') != ''
         run: |
           python3 - <<'PY'
           import json, os, pathlib
@@ -246,7 +220,7 @@ jobs:
           PY
 
       - name: Upload this slice's fresh durations (main only)
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && github.repository == 'switchroom/hermes-agent' && hashFiles('test_durations.json') != ''
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'switchroom/hermes-agent' && hashFiles('test_durations.json') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: test-durations-fresh-${{ matrix.slice }}

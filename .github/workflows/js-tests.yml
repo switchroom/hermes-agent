@@ -4,10 +4,6 @@ name: JS Tests
 on:
   workflow_call:
     inputs:
-      js_matrix:
-        description: JSON selected workspace units; omitted retains full checks.
-        type: string
-        default: ''
       commit:
         description: Commit to test and build. Empty keeps the triggering commit.
         type: string
@@ -33,7 +29,7 @@ jobs:
     # Upstream keeps its single 32-core job (``unit: all``).
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.js_matrix || (github.repository == 'switchroom/hermes-agent' && '{"unit":["checks","ui-1/3","ui-2/3","ui-3/3"]}' || '{"unit":["all"]}')) }}
+      matrix: ${{ fromJSON(github.repository == 'switchroom/hermes-agent' && '{"unit":["checks","ui-1/3","ui-2/3","ui-3/3"]}' || '{"unit":["all"]}') }}
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
@@ -52,7 +48,7 @@ jobs:
           test-environment: 'true'
 
       - name: Install zsh and a virtual display for Electron
-        if: runner.os == 'Linux' && (matrix.unit == 'all' || matrix.unit == 'checks' || startsWith(matrix.unit, 'ui-'))
+        if: runner.os == 'Linux'
         # Refresh the package index first, like every other apt step here: a
         # runner image without a populated list can't resolve zsh/libnotify4.
         run: |
@@ -76,7 +72,6 @@ jobs:
       # ``pnpm install`` is skipped on a hit, so nothing reads that cache. It only
       # makes the archive larger.
       - name: Restore node_modules
-        if: matrix.unit != 'whatsapp'
         id: node-modules-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -101,7 +96,7 @@ jobs:
       # No --trust-lockfile: this install is the gate that checks every locked
       # version against pnpm-workspace.yaml's release-age policy.
       - uses: ./.github/actions/retry
-        if: matrix.unit != 'whatsapp' && steps.node-modules-cache.outputs.cache-hit != 'true'
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
         with:
           command: just js-install
 
@@ -120,7 +115,6 @@ jobs:
         run: git diff --exit-code -- pnpm-workspace.yaml
 
       - name: Prepare locked Electron runtime before parallel checks
-        if: matrix.unit == 'all' || matrix.unit == 'checks' || startsWith(matrix.unit, 'ui-')
         run: just electron-runtime
 
       # The WhatsApp bridge is a standalone npm package, outside the root
@@ -129,12 +123,12 @@ jobs:
       # --ignore-scripts because the tests need no native build. The fork
       # matrix runs it in the ``checks`` unit (or ``all`` upstream-style).
       - name: Install WhatsApp bridge dependencies
-        if: matrix.unit == 'all' || matrix.unit == 'checks' || matrix.unit == 'whatsapp'
+        if: matrix.unit == 'all' || matrix.unit == 'checks'
         uses: ./.github/actions/retry
         with:
           command: just js-install-whatsapp-bridge
       - name: Run WhatsApp bridge node tests
-        if: matrix.unit == 'all' || matrix.unit == 'checks' || matrix.unit == 'whatsapp'
+        if: matrix.unit == 'all' || matrix.unit == 'checks'
         run: just test-whatsapp-bridge
 
       - name: Fetch push base commit for diff-scoped lint checks
@@ -183,7 +177,6 @@ jobs:
       # every check and the runner preserves its all-failures-at-end report.
       # Trusted PRs and pushes retain the larger runner's automatic parallelism.
       - name: Run all workspace checks
-        if: matrix.unit != 'whatsapp'
         env:
           CI_FORK: ${{ github.repository != 'NousResearch/hermes-agent' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
           CHECK_UNIT: ${{ matrix.unit }}
@@ -196,12 +189,6 @@ jobs:
           # desktop ``ui`` project (``check:test:ui`` == ``vitest run
           # --project ui``) as N shards and every other unit in ``checks``.
           case "$CHECK_UNIT" in
-            web)
-              npm run --prefix web check
-              ;;
-            tui)
-              npm run --prefix ui-tui check
-              ;;
             all)
               node .github/scripts/run-workspace-checks.mjs
               ;;
