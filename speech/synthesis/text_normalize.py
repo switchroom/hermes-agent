@@ -31,7 +31,9 @@ _MD_HR_RE = re.compile(r"^\s*[-*_]{3,}\s*$", flags=re.MULTILINE)
 _MD_TABLE_PIPE_RE = re.compile(r"\s*\|\s*")
 # A bare URL is spoken as its host ("github.com"): the listener learns where the
 # link goes without the path being spelled out. Trailing sentence punctuation stays.
-_URL_RE = re.compile(r"https?://([^/\s?#:]+)(?::\d+)?\S*?(?=[.,;:!?)\]]*(?:\s|$))")
+# Credentials before an "@" ("user:secret@host") are skipped: the host is spoken.
+_URL_RE = re.compile(
+    r"https?://(?:[^/\s?#@]*@)?([^/\s?#:@]+)(?::\d+)?\S*?(?=[.,;:!?)\]]*(?:\s|$))")
 # Local file links ("MEDIA:/Users/me/file.xlsx") are click targets on screen, not
 # speech: voices loop on the hyphenated slug ("eeeeee"). The token is silence; the
 # assistant's prose already says "the files are below". Trailing sentence
@@ -131,7 +133,9 @@ def strip_markdown_for_tts(text: str) -> str:
     text = html.unescape(str(text))
     # A code block is a sentence break, never read out and never a placeholder word
     # (#86602: the reply may be in any language).
-    text = _MD_CODE_BLOCK_RE.sub("\n", text)
+    # A fence inside a line ("Run ```ls``` then done") is only a word gap.
+    text = _MD_CODE_BLOCK_RE.sub(
+        lambda m: "\n" if "\n" in m.group(0) else " ", text)
     text = speak_markdown_tables(text)
     text = _MD_IMAGE_RE.sub(lambda m: f" {m.group(1)} " if m.group(1) else " ", text)
     text = _MD_LINK_RE.sub(r"\1", text)
@@ -186,7 +190,9 @@ def normalize_symbols_for_tts(text: str) -> str:
         text = re.sub(r"(?<=\d)\s*" + pattern + r"\b", " " + word, text, flags=re.IGNORECASE)
     # Numeric rates only ("5/month" -> "5 per month").  Requiring digit-then-letter
     # keeps "and/or", "N/A", "TCP/IP" and dates like "2026/06" intact.
-    text = re.sub(r"(?<=\d)\s*/\s*(?=[A-Za-z])", " per ", text)
+    # The number must be the start of its own token: inside a path
+    # ("/var/lib/v2/cache.db") the slash is a separator, not "per".
+    text = re.sub(r"(?<!\S)([^\s/]*\d)\s*/\s*(?=[A-Za-z])", r"\1 per ", text)
     # Money and percentages. The integer part must END in a digit so a trailing
     # comma ("A$50, ...") is not swallowed into the spoken amount. Prefixed
     # currencies run first so "$" doesn't eat "NZ$".
@@ -229,6 +235,9 @@ _FILE_EXT_SUFFIX_RE = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 # A path's last segment is spoken when it is plain words ("plan", "hermes-kokoro");
 # anything carrying digits or more than four parts stays silence.
 _SPEAKABLE_NAME_RE = re.compile(r"[A-Za-z]{2,}(?:[-_ ][A-Za-z]+){0,3}")
+# Filesystem roots say nothing about where a file is; a path falls back past them.
+_PATH_ROOT_SEGMENTS = frozenset(
+    "opt var lib usr etc tmp bin sbin srv mnt proc sys dev home root users Users Library".split())
 
 
 def _is_dense_identifier(token: str) -> bool:
@@ -266,12 +275,21 @@ def _speakable_path_name(token: str) -> str | None:
         "/" in token and _FILENAME_EXT_RE.search(token))
     if not (is_path or _FILENAME_EXT_RE.fullmatch(token)):
         return None
-    name = token.rstrip("/").rsplit("/", 1)[-1].lstrip(".")
+    segments = token.rstrip("/").split("/")
+    name = segments[-1].lstrip(".")
     if _FILENAME_EXT_RE.fullmatch(name):
         name = _FILE_EXT_SUFFIX_RE.sub("", name)
-    if not _SPEAKABLE_NAME_RE.fullmatch(name):
-        return None
-    return re.sub(r"[-_]+", " ", name)
+    if _SPEAKABLE_NAME_RE.fullmatch(name):
+        return re.sub(r"[-_]+", " ", name)
+    # "/opt/hermes-fleet/scripts/x.py": the file has no speakable name, so the
+    # nearest plain-word folder ("scripts") is spoken rather than leaving the
+    # sentence hanging ("Fixed it in."). Only real paths walk back; a model ID
+    # such as "meta-llama/Llama-3.3-70B" stays silence.
+    if token.startswith(("~/", "./", "../", "/")):
+        for segment in reversed(segments[1:-1]):
+            if segment not in _PATH_ROOT_SEGMENTS and _SPEAKABLE_NAME_RE.fullmatch(segment):
+                return re.sub(r"[-_]+", " ", segment)
+    return None
 
 
 def _spoken_identifier(token: str) -> str:

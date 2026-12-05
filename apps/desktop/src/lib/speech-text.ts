@@ -40,6 +40,10 @@ const FILE_EXT_SUFFIX_RE = /\.[A-Za-z0-9]{1,8}$/
 // A path's last segment is spoken when it is plain words ("plan", "hermes-kokoro");
 // anything carrying digits or more than four parts stays silence.
 const SPEAKABLE_NAME_RE = /^[A-Za-z]{2,}(?:[-_ ][A-Za-z]+){0,3}$/
+// Filesystem roots say nothing about where a file is; a path falls back past them.
+const PATH_ROOT_SEGMENTS = new Set(
+  'opt var lib usr etc tmp bin sbin srv mnt proc sys dev home root users Users Library'.split(' ')
+)
 
 function isWholeFilename(token: string): boolean {
   const match = token.match(FILENAME_EXT_RE)
@@ -93,13 +97,28 @@ function speakablePathName(token: string): null | string {
     return null
   }
 
-  let name = (token.replace(/\/+$/, '').split('/').at(-1) ?? '').replace(/^\.+/, '')
+  const segments = token.replace(/\/+$/, '').split('/')
+  let name = (segments.at(-1) ?? '').replace(/^\.+/, '')
 
   if (isWholeFilename(name)) {
     name = name.replace(FILE_EXT_SUFFIX_RE, '')
   }
 
-  return SPEAKABLE_NAME_RE.test(name) ? name.replace(/[-_]+/g, ' ') : null
+  if (SPEAKABLE_NAME_RE.test(name)) {
+    return name.replace(/[-_]+/g, ' ')
+  }
+
+  // "/opt/hermes-fleet/scripts/x.py" speaks "scripts" instead of leaving "in." hanging.
+  // Only real paths walk back; a model ID stays silence.
+  if (/^(?:~\/|\.\.?\/|\/)/.test(token)) {
+    for (const segment of segments.slice(1, -1).reverse()) {
+      if (!PATH_ROOT_SEGMENTS.has(segment) && SPEAKABLE_NAME_RE.test(segment)) {
+        return segment.replace(/[-_]+/g, ' ')
+      }
+    }
+  }
+
+  return null
 }
 
 function spokenIdentifier(token: string): string {

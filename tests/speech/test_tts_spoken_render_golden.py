@@ -68,7 +68,30 @@ def test_table_inside_reply_keeps_surrounding_prose():
 
 
 def test_paths_with_digits_or_many_parts_stay_silent():
-    spoken = prepare_spoken_text("Wrote /var/lib/app/v2/cache-2026-12.db and ./a-b-c-d-e-f.txt today.")
-    assert "cache" not in spoken and "2026" not in spoken
+    spoken = prepare_spoken_text("Wrote ./a-b-c-d-e-f.txt today.")
     assert "a b c" not in spoken
     assert spoken.startswith("Wrote") and spoken.endswith("today.")
+
+
+def test_path_without_a_speakable_file_name_speaks_its_folder():
+    # The listed defect: "Fixed HF-885 in." left the sentence hanging.
+    assert prepare_spoken_text("Fixed HF-885 in /opt/hermes-fleet/scripts/x.py.") == (
+        "Fixed HF-885 in scripts.")
+    spoken = prepare_spoken_text("Wrote /var/lib/app/v2/cache-2026-12.db today.")
+    assert spoken == "Wrote app today."
+    assert "cache" not in spoken and "2026" not in spoken
+
+
+def test_model_id_does_not_walk_back_to_a_folder():
+    assert prepare_spoken_text("Model meta-llama/Llama-3.3-70B-Instruct is large.") == (
+        "Model is large.")
+
+
+def test_url_credentials_are_not_spoken():
+    spoken = prepare_spoken_text("Link https://user:secret@host.example.com/a/b.")
+    assert spoken == "Link host.example.com."
+    assert "user" not in spoken and "secret" not in spoken
+
+
+def test_inline_fence_mid_sentence_is_a_word_gap():
+    assert prepare_spoken_text("Run ```ls -la``` then done.") == "Run then done."

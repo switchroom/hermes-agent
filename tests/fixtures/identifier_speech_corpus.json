@@ -10,7 +10,8 @@
     ["Version v2.1.0-beta.3 shipped.", ["v2.1.0-beta.3"], ["Version", "shipped"]],
     ["See ~/notes/plan.md for details.", ["~/", "plan.md", "about"], ["See plan for details"]],
     ["Fixed it in /opt/voice-sidecar.", ["/opt", "voice-sidecar"], ["Fixed it in voice sidecar."]],
-    ["Wrote /var/lib/app/v2/cache-2026-12.db today.", ["cache", "2026"], ["Wrote", "today"]]
+    ["Wrote /var/lib/app/v2/cache-2026-12.db today.", ["cache", "2026"], ["Wrote app today."]],
+    ["Fixed HF-885 in /opt/hermes-fleet/scripts/x.py.", ["x.py", "/opt", "hermes"], ["in scripts."]]
   ],
   "pass_through_tokens": [
     ["The samples played cleanly, so listen again.", [], ["The samples played cleanly, so listen again"]],
