@@ -248,7 +248,7 @@ async function main() {
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(concurrency, selected.length) }, worker))
+  await Promise.all(Array.from({ length: Math.min(concurrency, units.length) }, worker))
 
   const failed = results.filter((r) => r.code !== 0)
   console.log('\n=== summary ===')
