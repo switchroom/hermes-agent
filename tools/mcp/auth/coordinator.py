@@ -593,13 +593,13 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
                 or (req is not None and str(req.url) == oidc_appended)):
             return response
 
-        from mcp.shared.auth import OAuthMetadata  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
-        from pydantic import ValidationError  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
+        from mcp.shared.auth import OAuthMetadata
+        from pydantic import ValidationError
         try:
             metadata = OAuthMetadata.model_validate_json(await response.aread())
         except ValidationError:
             return response
-        from mcp.client.auth.utils import issuers_match  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
+        from mcp.client.auth.utils import issuers_match
         advertised, issuer = self.context.auth_server_url, str(metadata.issuer)
         if metadata_issued_by_origin(metadata, advertised, response):
             relation = "is the origin of"
@@ -686,7 +686,7 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         info = self.context.client_info
         if not info:
             return
-        from mcp.shared.auth import OAuthClientInformationFull  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
+        from mcp.shared.auth import OAuthClientInformationFull
         data = info.model_dump(mode="json", exclude_none=True)
         if HermesTokenStorage._coerce_secret_auth_method(data):
             self.context.client_info = OAuthClientInformationFull.model_validate(data)
@@ -806,12 +806,12 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         A non-2xx body carries no tokens and is the only clue to WHY the exchange failed — a WAF's
         HTML "Request blocked" page vs the issuer's ``invalid_grant`` JSON (#115329) — so a short,
         tag-stripped, redacted excerpt rides along with the status."""
-        from mcp.client.auth.oauth2 import OAuthTokenError  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
+        from mcp.client.auth.oauth2 import OAuthTokenError
         if not (200 <= response.status_code < 300):
             excerpt = " ".join(re.sub(r"<[^>]+>", " ", response.text).split())[:200]
             raise OAuthTokenError(f"Token exchange failed ({response.status_code}): {_sanitize_error(excerpt)}".rstrip(": "))
-        from httpx import HTTPError  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
-        from mcp.client.auth.utils import handle_token_response_scopes  # health: allow PLC0415 -- the MCP SDK is imported lazily across this module
+        from httpx import HTTPError
+        from mcp.client.auth.utils import handle_token_response_scopes
         try:
             token_response = await handle_token_response_scopes(response)
         except (HTTPError, OAuthTokenError):
