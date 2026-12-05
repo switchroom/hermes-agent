@@ -146,7 +146,7 @@ def _eviction(monkeypatch, repo, edits):
     """A PluginEviction whose rendered edits are *edits* ([(config path, previous, proposed)])."""
     from pm import plugin_eviction, publication
 
-    monkeypatch.setattr(publication, "selection_snapshot", lambda: {})
+    monkeypatch.setattr(publication, "selection_snapshot", dict)
     eviction = plugin_eviction.PluginEviction.__new__(plugin_eviction.PluginEviction)
     eviction.configs = {}
     eviction.changes = {path.parent: [] for path, _p, _n in edits}
