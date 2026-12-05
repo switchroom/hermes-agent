@@ -208,7 +208,6 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                     "gateway_input_owner": prepared.persistence_owner, **persisted_user_metadata_for_event(event),
                     **reply_expected_metadata(event.reply_expected), **diagnostic_metadata(event)},
                 message_type=event.message_type,
-                internal_plugin_execution_id=getattr(event, "_internal_plugin_execution_id", None),
                 scheduled_heartbeat=bool(getattr(event, "_heartbeat_session_id", None)),
             )
             _turn_seconds = time.monotonic() - _turn_started_monotonic
@@ -1120,40 +1119,20 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         """Track this agent as running for the session (interrupt support) once it is created — only
         if this run is still current, else leave the newer run's slot alone."""
         session_key, run_generation, agent_holder = turn_ctx.session_key, turn_ctx.run_generation, turn_ctx.agent_holder
-        execution_id = getattr(turn_ctx, "internal_plugin_execution_id", None)
-        gate = getattr(turn_ctx, "execution_launch_gate", None)
-        try:
-            while agent_holder[0] is None:
-                await asyncio.sleep(0.05)
-            if not session_key:
-                return
-            if run_generation is not None and not self._is_session_run_current(session_key, run_generation):
-                logger.info(
-                    "Skipping stale agent promotion for %s — generation %s is no longer current",
-                    session_key or "", run_generation,
-                )
-                turn_ctx.execution_launch_allowed = False
-                return
-            allowed = self._promote_running_agent(
-                session_key=session_key, run_generation=run_generation, agent=agent_holder[0],
-                internal_plugin_execution_id=execution_id,
+        while agent_holder[0] is None:
+            await asyncio.sleep(0.05)
+        if not session_key:
+            return
+        if run_generation is not None and not self._is_session_run_current(session_key, run_generation):
+            logger.info(
+                "Skipping stale agent promotion for %s — generation %s is no longer current",
+                session_key or "", run_generation,
             )
-            # The executor thread waits at TurnRunner's launch fence.  An accepted Stop before
-            # promotion must return without entering run_conversation, not strand the thread.
-            turn_ctx.execution_launch_allowed = allowed
-            if not allowed:
-                return
-            self._session_state(session_key).turn.ctx = turn_ctx
-            if self._draining:
-                self._update_runtime_status("draining")
-        finally:
-            # Release the parked executor thread on EVERY exit path — the early `not
-            # session_key` return, an exception, and above all cancellation: this task is
-            # cancelled unconditionally in _run_agent_cleanup_turn_tasks, and any cancellation
-            # between spawn and promotion used to park the worker thread forever.
-            # execution_launch_allowed stays False unless promotion explicitly allowed launch.
-            if gate is not None:
-                gate.set()
+            return
+        turn_state = self._session_state(session_key).turn
+        turn_state.agent, turn_state.ctx = agent_holder[0], turn_ctx
+        if self._draining:
+            self._update_runtime_status("draining")
 
     async def _run_agent_fire_pending_interrupt(
         self, adapter: Any, agent: Any, source: SessionSource, session_key: str,
@@ -1974,7 +1953,6 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         persist_user_message: Optional[Any] = None, persist_user_timestamp: Optional[float] = None,
         persist_user_display_kind: Optional[str] = None, message_type: Optional[str] = None,
         persist_user_display_metadata: Optional[dict] = None,
-        internal_plugin_execution_id: Optional[str] = None,
         reply_expected: Optional[bool] = None,
         scheduled_heartbeat: bool = False,
         title_user_message: Optional[str] = None,
@@ -2022,14 +2000,6 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
             persist_user_display_metadata=persist_user_display_metadata, scheduled_heartbeat=scheduled_heartbeat,
             voice_turn=str(getattr(message_type, "value", message_type) or "").lower() == "voice",
         )
-        # Kept on the turn context only until promotion; an ID is never inferred
-        # from a later live slot.
-        turn_ctx.internal_plugin_execution_id = internal_plugin_execution_id
-        if session_key and run_generation is not None:
-            # A threading.Event crosses the executor boundary without treating cancellation
-            # of its asyncio wrapper as physical worker completion.
-            turn_ctx.execution_launch_gate = threading.Event()
-            turn_ctx.execution_launch_allowed = False
         _status_thread_metadata = self._run_agent_bind_turn_wiring(
             turn_ctx, turn_runner, source, event_message_id, disp._native_slack_task_cards,
         )

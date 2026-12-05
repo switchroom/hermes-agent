@@ -1,11 +1,7 @@
-"""Physical gateway worker lifetime, independent of cancellation of its asyncio wrapper."""
+"""Turn worker start for GatewayRunner (moved out of ``run_turn.py`` to keep that file under its cap)."""
 from __future__ import annotations
 
-import asyncio
-import logging
 import threading
-
-logger = logging.getLogger("gateway.run")
 
 
 def start_turn_worker(self, turn_ctx, run_sync):
@@ -42,10 +38,6 @@ def start_turn_worker(self, turn_ctx, run_sync):
             else (lambda: True)
         ),
     )
-    if session_key and run_generation is not None and self._is_session_run_current(session_key, run_generation):
-        self._session_state(session_key).turn.worker_done = worker.worker_done
-    if session_key and run_generation is not None:
-        self._track_chat_stop_worker(session_key, run_generation, worker.worker_done)
 
     def _run_sync_with_timeout_lifecycle():
         try:
@@ -74,10 +66,6 @@ def start_turn_worker(self, turn_ctx, run_sync):
             name=f"gateway-turn-watchdog-{_turn_task_id[:12]}",
             daemon=True,
         ).start()
-    worker.executor_task = asyncio.ensure_future(
-        self._run_in_executor_with_context(_run_sync_with_timeout_lifecycle)
-    )
-    execution_id = getattr(turn_ctx, "internal_plugin_execution_id", None)
-    if execution_id is not None:
-        self._track_internal_plugin_execution_worker(execution_id, worker.worker_done)
+    from gateway.session_runtime_workers import start_turn_worker
+    start_turn_worker(self, worker, agent_holder, _run_sync_with_timeout_lifecycle)
     return worker

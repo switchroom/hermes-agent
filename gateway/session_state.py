@@ -32,7 +32,6 @@ class TurnState:
     follow_up_event: Any = None
     started_ts: float = 0.0  # 0.0 = not running
     lease: Any = None  # cross-process active-session slot lease
-    worker_done: Any = None  # physical worker Event; an asyncio wrapper is not completion proof
     busy_ack_ts: float = 0.0  # debounce; 0.0 = never acked
     # Ends the turn while it is still in pre-agent setup (``run_turn_setup_guard``); None otherwise.
     setup_stop: Optional[Callable[[], bool]] = None
@@ -62,7 +61,7 @@ class TurnState:
 
     def clear(self) -> None:
         """Reset the per-turn slot.  The caller pops ``lease`` first to release it."""
-        self.agent = self.lease = self.event = self.ctx = self.worker_done = self.follow_up_event = self.setup_stop = None
+        self.agent = self.lease = self.event = self.ctx = self.follow_up_event = self.setup_stop = None
         self.started_ts = self.busy_ack_ts = 0.0
 
 

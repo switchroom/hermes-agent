@@ -3156,8 +3156,6 @@ def _instantiate_builtin_adapter(platform: Platform, config: Any) -> Optional[Ba
     return adapter_cls(config)
 
 
-from gateway.execution_lifecycle import GatewayExecutionLifecycleMixin
-from gateway.chat_stop import GatewayChatStopMixin
 from gateway.run_runtime_init import GatewayRuntimeInitMixin
 
 
@@ -3166,7 +3164,7 @@ class GatewayRunner(
     GatewayVoiceMixin, GatewayAdapterLifecycleMixin, GatewayTopicThreadsMixin, GatewayTurnMixin,
     GatewayShutdownMixin, GatewayBusySessionMixin, GatewayConfigLoadersMixin, GatewayStartupMixin,
     GatewaySessionWatchersMixin, GatewayNotificationsMixin, GatewayInboundMixin, GatewayGoalsMixin,
-    GatewayAgentCacheMixin, GatewayExecutionLifecycleMixin, GatewayChatStopMixin, GatewayPluginServicesMixin,
+    GatewayAgentCacheMixin, GatewayPluginServicesMixin,
     GatewayRuntimeInitMixin, GatewayProfileReconcileMixin, GatewayPluginRewireMixin):
     """Main gateway controller: manages adapter lifecycles, routes messages to/from the agent."""
 
