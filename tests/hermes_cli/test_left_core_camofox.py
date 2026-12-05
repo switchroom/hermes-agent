@@ -351,6 +351,62 @@ def test_catalog_miss_names_the_install_command(tmp_path, _fresh):
     assert "hermes plugins install camofox" in said[0]
 
 
+def _bundled(tmp_path: Path, monkeypatch, *, ships: bool) -> Path:
+    """Point the bundled plugin tree at a temp dir, with or without ``camofox`` in it (an image's layout)."""
+    bundled = tmp_path / "bundled"
+    (bundled / "camofox" if ships else bundled).mkdir(parents=True)
+    monkeypatch.setenv("HERMES_BUNDLED_PLUGINS", str(bundled))
+    return bundled
+
+
+def test_a_post_split_home_with_the_bundled_plugin_is_not_warned(tmp_path, monkeypatch):
+    """A distribution ships camofox in the bundled tree: it loads from there, so the home is not told it lacks it."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "launch"))
+    _bundled(tmp_path, monkeypatch, ships=True)
+    home = _home(tmp_path, env=_SPLIT_ENV, config={"_config_version": 52, "platform_toolsets": _SPLIT_TOOLSETS})
+    said = []
+    assert lcm_migrate._pending(home, say=said.append, backoff=True) == []
+    assert said == []
+    assert not (home / "cache" / "left-core-camofox.failed").exists()
+    assert not (home / "plugins" / "camofox").exists()
+
+
+def test_a_post_split_home_without_the_plugin_anywhere_is_still_warned(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "launch"))
+    _bundled(tmp_path, monkeypatch, ships=False)
+    home = _home(tmp_path, env=_SPLIT_ENV, config={"_config_version": 52, "platform_toolsets": _SPLIT_TOOLSETS})
+    said = []
+    assert lcm_migrate._pending(home, say=said.append, backoff=True) == []
+    assert len(said) == 1 and "hermes plugins install camofox" in said[0]
+    assert (home / "cache" / "left-core-camofox.failed").exists()
+
+
+def test_a_predates_split_home_with_the_bundled_plugin_installs_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "launch"))
+    _bundled(tmp_path, monkeypatch, ships=True)
+    home = _home(tmp_path, env=_SPLIT_ENV, config={"platform_toolsets": _SPLIT_TOOLSETS})
+    assert lcm.migrate_home(home, install=lambda name: pytest.fail("bundled: nothing to install"),
+                            say=lambda _m: None) == []
+    assert not (home / "plugins" / "camofox").exists()
+    from hermes_cli.left_core_migration import rows as table
+    feature = next(f for f in table.LEFT_CORE if f.plugin == "camofox")
+    assert lcm_migrate._marked(lcm_migrate._read_config(home), lcm_migrate._INSTALLED_KEY, feature)
+
+
+@pytest.mark.parametrize("ships", [False, True])
+def test_a_removed_auto_placed_home_copy_stays_the_users_removal(tmp_path, monkeypatch, ships):
+    """_placed_copy_removed reads the home's own tree only: the bundled copy neither hides nor fakes a removal."""
+    from hermes_cli.left_core_migration import homes
+    _bundled(tmp_path, monkeypatch, ships=ships)
+    home = _home(tmp_path)
+    assert not homes._placed_copy_removed(home, "camofox")  # nothing was ever placed
+    homes._placed(home, "camofox").parent.mkdir(parents=True)
+    homes._placed(home, "camofox").touch()
+    assert homes._placed_copy_removed(home, "camofox")
+    assert not homes.plugin_present("camofox", home)
+    assert homes.plugin_available("camofox", home) is ships
+
+
 def test_camofox_env_stays_out_of_children():
     """With the plugin absent no manifest declares CAMOFOX_*: core keeps stripping them."""
     from terminal_backends import local_env_policy as policy
