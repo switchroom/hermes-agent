@@ -79,6 +79,12 @@ Read this before changing anything here. Upstream's [`AGENTS.md`](AGENTS.md) sti
 | Unmapped contributor email | `python3 scripts/ci/check_contributor_emails.py` |
 | A Python test slice | `scripts/run_tests.sh <failing file>` |
 
+## Attribution corrections
+
+Verified attribution fixes that cannot be added to a landed commit without rewriting history.
+
+- **PR #32, internal plugin execution lifecycle.** Commit `accdd506f608e09e561b8dc5b8437aebfddfe0a7` (an exact cherry-pick of `caf3b46aea3405dacf8ffe5ace850111b27a2cf4`) was produced with OpenAI Codex. The landed commit stays unchanged; this record adds its omitted `Co-authored-by: OpenAI Codex <codex@openai.com>` trailer.
+
 ## Where issues go
 
 - **Hermes Agent bugs and features** that reproduce on upstream: [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) and its contribution guide.
