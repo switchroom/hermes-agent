@@ -141,7 +141,13 @@ jobs:
         id: lint-base
         env:
           BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
+          # Fork: a Nous sync PR (house/reconcile-nous-<sha>) lints against the Nous commit it
+          # merges, so upstream's own warnings are not charged to the fork as new in this diff.
+          if [[ -z "$BASE_SHA" && "$HEAD_REF" =~ ^house/reconcile-nous-([0-9a-f]{40})$ ]]; then
+            BASE_SHA="${BASH_REMATCH[1]}"
+          fi
           if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
             if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
               echo "base=${BASE_SHA}" >> "$GITHUB_OUTPUT"
