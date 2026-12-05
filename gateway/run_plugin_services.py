@@ -1,4 +1,4 @@
-"""Profile-local plugin event dispatch and service lifecycle for GatewayRunner."""
+"""Plugin profile-service lifecycle for GatewayRunner (``PluginContext.register_profile_service``)."""
 
 from __future__ import annotations
 
@@ -7,11 +7,6 @@ import logging
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
-
-from gateway.config import Platform
-from gateway.platforms.base import MessageEvent, MessageType
-from gateway.session import SessionSource
 
 logger = logging.getLogger("gateway.run")
 
@@ -20,56 +15,7 @@ PROFILE_SERVICE_STOP_TIMEOUT = 5.0
 
 
 class GatewayPluginServicesMixin:
-    """Keep plugin-owned execution explicitly local to a served profile."""
-
-    @staticmethod
-    def _validate_internal_plugin_event(event: MessageEvent) -> SessionSource:
-        """Validate the narrow event shape allowed for profile-local plugins."""
-        if not isinstance(event, MessageEvent):
-            raise TypeError("internal plugin dispatch requires a MessageEvent")
-        if event.internal is not True:
-            raise PermissionError("internal plugin events must set internal=True")
-        if event.allow_gateway_control is not False:
-            raise PermissionError(
-                "internal plugin events must set allow_gateway_control=False"
-            )
-        if event.message_type is not MessageType.TEXT:
-            raise ValueError("internal plugin dispatch accepts text events only")
-
-        source = event.source
-        if source is None:
-            raise ValueError("internal plugin events require a SessionSource")
-        if source.platform is not Platform.LOCAL:
-            raise PermissionError("internal plugin events must use the local platform")
-        if not str(getattr(source, "profile", "") or "").strip():
-            raise ValueError("internal plugin events require an explicit profile")
-        if not str(getattr(source, "chat_id", "") or "").strip():
-            raise ValueError("internal plugin events require a session chat_id")
-        return source
-
-    async def prepare_internal_plugin_session(self, event: MessageEvent) -> str:
-        """Persist a plugin-owned session without beginning an agent turn."""
-        from gateway.run import _profile_runtime_scope
-
-        source = self._validate_internal_plugin_event(event)
-        if getattr(getattr(self, "config", None), "multiplex_profiles", False):
-            profile_home = self._resolve_profile_home_for_source(source)
-            with _profile_runtime_scope(profile_home):
-                entry = await self.async_session_store.get_or_create_session(
-                    source, touch_activity=False
-                )
-        else:
-            entry = await self.async_session_store.get_or_create_session(
-                source, touch_activity=False
-            )
-        return str(entry.session_id)
-
-    async def dispatch_internal_plugin_event(
-        self, event: MessageEvent
-    ) -> Optional[str]:
-        """Dispatch a validated plugin event through the normal scoped handler."""
-        self._validate_internal_plugin_event(event)
-        return await self._primary_message_handler()(event)
+    """Run each registered profile service inside its owning profile scope."""
 
     def _start_plugin_profile_services(self) -> None:
         """Start each registered profile service in its owning profile scope."""
