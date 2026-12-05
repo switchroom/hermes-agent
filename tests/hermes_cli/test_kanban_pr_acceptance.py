@@ -17,8 +17,28 @@ def _job(job_id, name, conclusion="success", status="completed", sha="a" * 40):
 
 
 @pytest.fixture
-def github(tmp_path, monkeypatch):
-    state = {"conclusion": "success", "head": "a" * 40, "reads": 0, "requests": []}
+def github(tmp_path, monkeypatch, request):
+    """A loopback GitHub. ``request.param`` picks the check-evidence source the login gets:
+    ``"checks"`` serves check runs; ``"actions_jobs"`` (the default) refuses the Checks API with
+    HTTP 403, as for a fine-grained token, so acceptance must read Actions jobs instead."""
+    source = getattr(request, "param", "actions_jobs")
+    state = {"conclusion": "success", "head": "a" * 40, "reads": 0, "requests": [], "source": source}
+
+    def required_rows(sha, key):
+        row = _job(42, "required", state["conclusion"], sha=sha,
+                   status="in_progress" if state["conclusion"] == "pending" else "completed")
+        if key == "check_runs":
+            row["app"] = {"id": 15368}
+        if state.get("stale"):
+            row["head_sha"] = "b" * 40
+        rows = [] if state.get("missing") else [row]
+        optional = [{**row, **_job(1000 + i, "optional", "skipped", sha=sha)} for i in range(100)]
+        value = [{"total_count": 100 + len(rows), key: optional}, {"total_count": 100 + len(rows), key: rows}]
+        if state.get("race"):
+            state["race"]()
+        if state.get("head_change"):
+            state["head"] = "b" * 40
+        return value
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -31,6 +51,9 @@ def github(tmp_path, monkeypatch):
                         "required", [{"context": "required", "app": {"databaseId": 15368}}])}}}}}}
             elif "/rules/branches/" in self.path:
                 value = [[]]
+            elif ("/check-runs" in self.path or "/check-suites" in self.path) and source == "checks":
+                assert "filter=latest" in self.path
+                value = required_rows(sha, "check_runs")
             elif "/check-runs" in self.path or "/check-suites" in self.path:
                 # What a fine-grained PAT gets: it cannot be granted the Checks permission.
                 self.send_error(403, "Resource not accessible by personal access token")
@@ -42,18 +65,7 @@ def github(tmp_path, monkeypatch):
                     jobs = state["workflow_runs"][run_id]
                     value = [{"total_count": len(jobs), "jobs": jobs}]
                 else:
-                    job = _job(42, "required", state["conclusion"], sha=sha,
-                               status="in_progress" if state["conclusion"] == "pending" else "completed")
-                    if state.get("stale"):
-                        job["head_sha"] = "b" * 40
-                    jobs = [] if state.get("missing") else [job]
-                    value = [{"total_count": 100 + len(jobs), "jobs": [
-                        {**_job(1000 + i, "optional", "skipped", sha=sha)} for i in range(100)]},
-                        {"total_count": 100 + len(jobs), "jobs": jobs}]
-                    if state.get("race"):
-                        state["race"]()
-                    if state.get("head_change"):
-                        state["head"] = "b" * 40
+                    value = required_rows(sha, "jobs")
             elif "/actions/runs?" in self.path:
                 assert f"head_sha={sha}" in self.path
                 runs = [{"id": run_id, "head_sha": sha} for run_id in state.get("workflow_runs", [7])]
@@ -96,8 +108,11 @@ def github(tmp_path, monkeypatch):
         thread.join()
 
 
+@pytest.mark.parametrize("github", ["checks", "actions_jobs"], indirect=True)
 @pytest.mark.platforms("linux")
 def test_pr_completion_requires_current_required_evidence(github):
+    """Checks API first; a login refused Checks (HTTP 403) reads the Actions jobs instead.
+    Either source must show the required context green on the current head."""
     with connect() as conn:
         for conclusion in ("failure", "pending", "cancelled", "timed_out", "action_required", "neutral", "skipped", None, "success"):
             github.update(conclusion=conclusion, head="a" * 40)
@@ -109,6 +124,7 @@ def test_pr_completion_requires_current_required_evidence(github):
             receipts = [json.loads(r[0]) for r in conn.execute(
                 "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance'", (tid,))]
             assert receipts and receipts[-1]["head_sha"] == "a" * 40
+            assert receipts[-1]["evidence_source"] == github["source"]
             if not ok:
                 assert task.status in {"running", "ready", "blocked", "review"}
                 assert "retry" in receipts[-1]["recovery"]
@@ -125,11 +141,14 @@ def test_pr_completion_requires_current_required_evidence(github):
         assert not kb.complete_task(conn, tid, summary="local green")
         assert not kb.complete_task(conn, tid, result="done", metadata={"published_pr": "https://github.com/other/repo/pull/7"})
         before = len(github["requests"])
+        if github["source"] == "checks":
+            assert not [r for r in github["requests"] if "/actions/" in r]
         local = kb.create_task(conn, title="local", completion_contract="local-only")
         assert kb.complete_task(conn, local, summary="https://github.com/acme/repo/pull/7 is background context")
         assert len(github["requests"]) == before
 
 
+@pytest.mark.parametrize("github", ["checks", "actions_jobs"], indirect=True)
 @pytest.mark.platforms("linux")
 def test_acceptance_receipts_and_terminal_write_share_run_ownership(github):
     with connect() as conn:
@@ -165,8 +184,8 @@ def _complete_via_actions(conn, github, required, workflow_runs):
 
 @pytest.mark.platforms("linux")
 def test_required_checks_are_read_from_latest_actions_jobs(github):
-    """A fine-grained PAT cannot be granted Checks, so check-runs/check-suites 403 even with green
-    CI. Required contexts the GitHub Actions app may satisfy are read from Actions jobs on the
+    """A fine-grained PAT cannot be granted Checks, so check-runs 403 even with green CI.
+    Required contexts the GitHub Actions app may satisfy are then read from Actions jobs on the
     exact head instead: the newest job of that name wins, and anything not green stays refused."""
     actions = [{"context": "tests", "app": {"databaseId": 15368}},
                {"context": "lint", "app": None}]
@@ -191,7 +210,8 @@ def test_required_checks_are_read_from_latest_actions_jobs(github):
         assert not ok and receipt["classification"] == "unverifiable_app"
         assert receipt["checks"] == [{"name": "tests", "head_sha": "a" * 40,
                                       "classification": "unverifiable_app", "required_app_id": 1}]
-        assert not [r for r in github["requests"] if "/check-runs" in r or "/check-suites" in r]
+        # Checks is read first; only its 403 sent acceptance to the Actions jobs.
+        assert [r for r in github["requests"] if "/check-runs" in r]
 
 
 # --- #122689: acceptance must read the repo as the ASSIGNEE profile's gh login ---
