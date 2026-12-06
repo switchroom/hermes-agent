@@ -68,7 +68,8 @@ def github(tmp_path, monkeypatch, request):
                     value = required_rows(sha, "jobs")
             elif "/actions/runs?" in self.path:
                 assert f"head_sha={sha}" in self.path
-                runs = [{"id": run_id, "head_sha": sha} for run_id in state.get("workflow_runs", [7])]
+                runs = state.get("unprotected_runs") or [
+                    {"id": run_id, "head_sha": sha} for run_id in state.get("workflow_runs", [7])]
                 value = [{"total_count": len(runs), "workflow_runs": runs}]
             elif "/statuses" in self.path:
                 value = [[]]
@@ -212,6 +213,80 @@ def test_required_checks_are_read_from_latest_actions_jobs(github):
                                       "classification": "unverifiable_app", "required_app_id": 1}]
         # Checks is read first; only its 403 sent acceptance to the Actions jobs.
         assert [r for r in github["requests"] if "/check-runs" in r]
+
+
+def _run(run_id, conclusion="success", status="completed", event="pull_request", sha="a" * 40):
+    return {"id": run_id, "name": "ci", "event": event, "status": status, "conclusion": conclusion,
+            "run_attempt": 1, "head_sha": sha,
+            "html_url": f"https://github.com/acme/repo/actions/runs/{run_id}"}
+
+
+def _complete_unprotected(conn, github, runs):
+    """No branch protection or ruleset requires a check (GitHub Free private repos cannot)."""
+    github.update(conclusion="success", head="a" * 40, required=[], unprotected_runs=runs)
+    tid = kb.create_task(conn, title="unprotected", completion_contract="acme/repo")
+    ok = kb.complete_task(conn, tid, result="done",
+                          metadata={"published_pr": "https://github.com/acme/repo/pull/7"})
+    receipt = [json.loads(r[0]) for r in conn.execute(
+        "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance'", (tid,))][-1]
+    assert (kb.get_task(conn, tid).status == "done") is ok
+    assert receipt["evidence_source"] == "actions_runs_unprotected"
+    assert receipt["required"] == []
+    return ok, receipt
+
+
+@pytest.mark.platforms("linux")
+def test_unprotected_base_accepts_green_exact_head_actions_runs(github):
+    with connect() as conn:
+        ok, receipt = _complete_unprotected(conn, github, [
+            _run(70), _run(71, "skipped", event="push"), _run(72, "neutral")])
+    assert ok and receipt["classification"] == "success"
+    assert [(c["id"], c["event"], c["classification"]) for c in receipt["checks"]] == [
+        (70, "pull_request", "success"), (71, "push", "success"), (72, "pull_request", "success")]
+
+
+@pytest.mark.platforms("linux")
+def test_unprotected_base_without_actions_runs_still_refuses(github):
+    with connect() as conn:
+        # A run from an unrelated event is not CI evidence for the PR head.
+        ok, receipt = _complete_unprotected(conn, github, [_run(70, event="workflow_dispatch")])
+    assert not ok and receipt["classification"] == "missing"
+    assert receipt["checks"] == []
+    assert "No repository-required checks" in receipt["detail"] and "local-only" in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_unprotected_base_refuses_a_pending_actions_run(github):
+    with connect() as conn:
+        ok, receipt = _complete_unprotected(conn, github, [_run(70), _run(71, None, "in_progress")])
+    assert not ok and receipt["classification"] == "pending"
+    assert "every GitHub Actions run" in receipt["detail"]
+
+
+@pytest.mark.platforms("linux")
+def test_unprotected_base_refuses_a_failed_actions_run(github):
+    with connect() as conn:
+        ok, receipt = _complete_unprotected(conn, github, [_run(70), _run(71, "failure", event="push")])
+        assert not ok and receipt["classification"] == "failure"
+        ok, receipt = _complete_unprotected(conn, github, [_run(70, "cancelled")])
+        assert not ok and receipt["classification"] == "infra"
+
+
+@pytest.mark.platforms("linux")
+def test_protected_base_never_falls_back_to_unprotected_runs(github):
+    """With a required context configured, green unrelated Actions runs cannot stand in for it."""
+    github.update(conclusion="success", head="a" * 40,
+                  required=[{"context": "tests", "app": {"databaseId": 15368}}],
+                  workflow_runs={12: [_job(601, "lint")]})
+    with connect() as conn:
+        tid = kb.create_task(conn, title="protected", completion_contract="acme/repo")
+        assert not kb.complete_task(conn, tid, result="done",
+                                    metadata={"published_pr": "https://github.com/acme/repo/pull/7"})
+        receipt = [json.loads(r[0]) for r in conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND kind='pr_acceptance'", (tid,))][-1]
+    assert receipt["evidence_source"] == "actions_jobs"
+    assert receipt["classification"] == "missing"
+    assert receipt["checks"] == [{"name": "tests", "classification": "missing", "head_sha": "a" * 40}]
 
 
 # --- #122689: acceptance must read the repo as the ASSIGNEE profile's gh login ---
