@@ -181,16 +181,11 @@ def collect_acceptance(contract: str, published_pr: str | None,
                                     for r in rule["parameters"]["required_status_checks"])
         receipt["required"] = [{"context": c, "app_id": a} for c, a in sorted(required, key=str)]
         if not required:
-            receipt["detail"] = "No repository-required checks are configured; explicitly use a local-only contract for non-CI tasks."
-            return receipt
-        runs, from_jobs = _check_evidence(repo, sha, profile_home)
-        receipt["evidence_source"] = "actions_jobs" if from_jobs else "checks"
-        statuses = [{**s, "sha": sha} for page in _api(f"repos/{repo}/commits/{sha}/statuses?per_page=100",
-                                                       paginate=True, profile_home=profile_home) for s in page]
-        outcomes = []
-        for context, app_id in sorted(required, key=str):
-            outcomes += _evaluate_context(receipt, context, app_id, runs, statuses, sha,
-                                          from_jobs=from_jobs)
+            # GitHub Free private repos cannot configure required checks at all; the
+            # exact-head GitHub Actions runs are then the only CI evidence there is.
+            outcomes = _unprotected_actions_runs(receipt, repo, sha, profile_home)
+        else:
+            outcomes = _required_outcomes(receipt, repo, sha, required, profile_home)
         # Re-read after all pages: old-head successes are never transferable.
         current = _api(f"repos/{repo}/pulls/{number}", profile_home=profile_home)
         if current["head"]["sha"] != sha or current["base"]["ref"] != branch or (current["state"] == "closed" and not current.get("merged")):
@@ -209,6 +204,66 @@ def collect_acceptance(contract: str, published_pr: str | None,
         # Never persist gh stderr (credentials/host details); the failed phase is actionable.
         receipt.update(classification="infra", detail="GitHub acceptance evidence unavailable or incomplete; check gh authentication/API access and retry.")
         return receipt
+
+
+_UNPROTECTED_EVENTS = frozenset({"pull_request", "push"})
+_GREEN_RUN_CONCLUSIONS = frozenset({"success", "skipped", "neutral"})
+
+
+def _unprotected_actions_runs(receipt: dict, repo: str, sha: str, profile_home: str | None) -> list[str]:
+    """Evidence for a base branch with no required checks: every GitHub Actions
+    workflow run (``pull_request`` or ``push``) on the exact head.
+
+    The runs list reports each run's latest attempt. Fail closed: no runs is
+    ``missing``; each run must be completed with a success/skipped/neutral conclusion.
+    """
+    receipt["evidence_source"] = "actions_runs_unprotected"
+    pages = _api(f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100",
+                 paginate=True, profile_home=profile_home)
+    listed = [run for page in pages for run in page["workflow_runs"]]
+    if len({r["id"] for r in listed}) != pages[0]["total_count"]:
+        raise ValueError("Incomplete workflow-run pagination")
+    runs = [r for r in listed if r.get("event") in _UNPROTECTED_EVENTS]
+    if not runs:
+        receipt["detail"] = ("No repository-required checks are configured and no GitHub Actions "
+                             "pull_request or push run exists on the PR head; wait for CI or "
+                             "explicitly use a local-only contract for non-CI tasks.")
+        return []
+    outcomes = []
+    for run in sorted(runs, key=lambda r: r["id"]):
+        if run.get("head_sha") != sha:
+            classification = "stale"
+        elif run.get("status") != "completed":
+            classification = "pending"
+        elif run.get("conclusion") in _GREEN_RUN_CONCLUSIONS:
+            classification = "success"
+        elif run.get("conclusion") == "failure":
+            classification = "failure"
+        else:
+            classification = "infra"
+        outcomes.append(classification)
+        receipt["checks"].append({"name": run.get("name"), "id": run["id"], "url": run.get("html_url"),
+            "event": run.get("event"), "run_attempt": run.get("run_attempt"),
+            "head_sha": run.get("head_sha"), "classification": classification,
+            "conclusion": run.get("conclusion")})
+    if any(x != "success" for x in outcomes):
+        receipt["detail"] = ("No repository-required checks are configured, so every GitHub Actions run "
+                             "on the PR head must be completed and green; at least one is not.")
+    return outcomes
+
+
+def _required_outcomes(receipt: dict, repo: str, sha: str, required: set,
+                       profile_home: str | None) -> list[str]:
+    """Classify every repository-required context on ``sha``."""
+    runs, from_jobs = _check_evidence(repo, sha, profile_home)
+    receipt["evidence_source"] = "actions_jobs" if from_jobs else "checks"
+    statuses = [{**s, "sha": sha} for page in _api(f"repos/{repo}/commits/{sha}/statuses?per_page=100",
+                                                   paginate=True, profile_home=profile_home) for s in page]
+    outcomes = []
+    for context, app_id in sorted(required, key=str):
+        outcomes += _evaluate_context(receipt, context, app_id, runs, statuses, sha,
+                                      from_jobs=from_jobs)
+    return outcomes
 
 
 def _check_evidence(repo: str, sha: str, profile_home: str | None) -> tuple[list[dict], bool]:
