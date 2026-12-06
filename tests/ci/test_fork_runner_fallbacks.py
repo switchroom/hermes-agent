@@ -54,10 +54,10 @@ class ForkRunnerFallbackTests(unittest.TestCase):
             self.assertIn(f"            {unit}", text.splitlines())
         # The skipped unit must be the same command the ui shards run.
         self.assertIn("--skip 'apps/desktop :: check:test:ui'", text)
-        self.assertIn("npm run --prefix apps/desktop test:ui -- --shard=", text)
+        self.assertIn("npm run --prefix apps/desktop check:test:ui -- --shard=", text)
         scripts = json.loads((ROOT / "apps/desktop/package.json").read_text(encoding="utf-8"))["scripts"]
-        self.assertEqual(scripts["check:test:ui"], "pnpm run test:ui")
-        self.assertEqual(scripts["test:ui"], "vitest run --project ui --project ui-node")
+        # The ``ui-node`` project is its own check unit and stays in ``checks``.
+        self.assertEqual(scripts["check:test:ui"], "vitest run --project ui")
 
     def test_upstream_large_runners_have_standard_fork_fallbacks(self) -> None:
         trust_guard = (

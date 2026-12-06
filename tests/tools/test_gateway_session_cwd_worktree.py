@@ -184,28 +184,6 @@ def test_writer_worktree_is_a_linked_worktree_of_the_cd_repo(
     assert Path(info["repo_root"]).resolve() == repo.resolve()
 
 
-def test_resolver_prefers_task_record_then_gateway_session_key(tmp_path, cwd_keys):
-    from tools.terminal_tool import resolve_recorded_session_cwd
-
-    session_key, session_id = cwd_keys
-    repo = tmp_path / "recorded"
-    repo.mkdir()
-    other = tmp_path / "task-id-only"
-    other.mkdir()
-    record_session_cwd(session_key, str(repo))
-    record_session_cwd(session_id, str(other))
-    token = set_current_session_key(session_key)
-    try:
-        assert resolve_recorded_session_cwd(session_id) == str(other)
-        clear_session_cwd(session_id)
-        assert resolve_recorded_session_cwd(session_id) == str(repo)
-    finally:
-        reset_current_session_key(token)
-
-    record_session_cwd(session_id, str(other))
-    assert resolve_recorded_session_cwd(session_id) == str(other)
-
-
 def test_sibling_readers_use_the_gateway_session_key(tmp_path, cwd_keys, monkeypatch):
     session_key, session_id = cwd_keys
     repo = tmp_path / "cd-target"

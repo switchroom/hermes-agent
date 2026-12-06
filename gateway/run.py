@@ -3197,8 +3197,6 @@ class GatewayRunner(
     _systemd_watchdog: Optional[Any] = None
     _startup_restore_in_progress: bool = False
     _startup_warmup_task: Optional[asyncio.Task] = None
-    _profile_service_stop: Optional[asyncio.Event] = None
-    _profile_service_tasks: list[asyncio.Task] = []
 
     # Legacy per-session dict attrs as LIVE views over ``self._sessions``; new code: _session_state(key)
     _running_agents = legacy_dict_property("_running_agents")
@@ -3777,10 +3775,8 @@ class GatewayRunner(
             # (and a command it yields to the background) must still see its own session.
             session_id=context.session_id or "",
             message_id=str(source.message_id) if source.message_id else "",
-            profile=source_profile,
-
-            async_delivery=_async_delivery,
-            cron_session="", session_history_delivery=_history_delivery)
+            profile=source_profile, async_delivery=_async_delivery, cron_session="",
+            session_history_delivery=_history_delivery)
 
     def _clear_session_env(self, tokens: list) -> None:
         """Restore session context variables to their pre-handler values."""
@@ -4248,7 +4244,8 @@ def _start_gateway_housekeeping(
     from gateway.run_delivery_queue_watch import DRAIN_LABEL, DeliveryQueueWatch, wait_for_next_tick
     from gateway.run_profile_reconcile import _mcp_config_reconciler, profile_scoped_chore
     from gateway.run_housekeeping_disk import (
-        housekeeping_media_caches, housekeeping_paste_sweep, maybe_post_auto_prune_prompt)
+        housekeeping_media_caches, housekeeping_paste_sweep,
+        housekeeping_scratch_prune, maybe_post_auto_prune_prompt)
     from hermes_cli.plugins_idle_tasks import IdleTaskFence
     chores: list[tuple[int, str, Any]] = [
         # First every tick: re-stamp ``updated_at`` in gateway_state.json so it is a real heartbeat.
@@ -4287,6 +4284,9 @@ def _start_gateway_housekeeping(
         (1, "Deferred FTS retry tick", _housekeeping_deferred_fts_retry),
         (1, "gateway housekeeping memory trim", _housekeeping_memory_trim),
         (1, "MCP config reconcile", _mcp_config_reconciler(runner)),
+        # One ``stat`` per served home, then a detached child: cheap enough for every tick, and the
+        # stamp, not the tick count, owns the hourly cadence. Path-based: it needs no profile scope.
+        (1, "Scratch prune tick", lambda: housekeeping_scratch_prune(runner)),
         # Last: a real prune can hold this thread for a while; every other chore of the tick runs first.
         (1, "Checkpoint prune tick", _housekeeping_checkpoint_prune)]
 

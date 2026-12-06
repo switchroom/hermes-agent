@@ -187,7 +187,8 @@ jobs:
           fi
           # ``all`` is the upstream single job. The fork matrix runs the
           # desktop ``ui`` project (``check:test:ui`` == ``vitest run
-          # --project ui``) as N shards and every other unit in ``checks``.
+          # --project ui``) as N shards and every other unit, ``ui-node``
+          # included, in ``checks``.
           case "$CHECK_UNIT" in
             all)
               node .github/scripts/run-workspace-checks.mjs
@@ -196,7 +197,7 @@ jobs:
               node .github/scripts/run-workspace-checks.mjs --skip 'apps/desktop :: check:test:ui'
               ;;
             ui-*)
-              npm run --prefix apps/desktop test:ui -- --shard="${CHECK_UNIT#ui-}"
+              npm run --prefix apps/desktop check:test:ui -- --shard="${CHECK_UNIT#ui-}"
               ;;
             *)
               echo "::error::unknown check unit: $CHECK_UNIT"

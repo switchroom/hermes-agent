@@ -19,6 +19,8 @@ js-autofix.yml
 live-providers.yml
 nix.yml
 plugin-catalog-ci.yml
+plugin-catalog-review-relay.yml
+plugin-catalog-trusted-tier.yml
 pm-bundle.yml
 sandbox-image.yml
 skills-index-freshness.yml
