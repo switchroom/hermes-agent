@@ -32,11 +32,10 @@ def execution_progress(authority, ref):
         if (authority.executing.get(ref.session_id) != generation
                 or live.controls.snapshot(ref.session_id, generation)):
             return None
+        # The claim's execution stamp, checked above under this lock, stands in for a second ledger
+        # read: storage I/O under the event-stream lock is refused (persistence.core.io_guard).
         progress = live.event_stream.progress_for(generation)
-        current = authority._handle(ref)
-        if (not progress.get('tool') or current.execution_state != 'running'
-                or current.execution_generation != generation
-                or authority.executing.get(ref.session_id) != generation):
+        if not progress.get('tool'):
             return None
         return {'execution_generation': generation, 'tool': progress['tool'],
                 'progress_at': progress['progress_at']}

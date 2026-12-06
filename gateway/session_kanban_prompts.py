@@ -90,8 +90,8 @@ async def deliver(authority, ref, row, policy, worker, frame):
     route = admitted['payload']['native_text_v1']['route']
     validate_frame(frame)
     controls = authority.sessions[ref.session_id].controls
-    with authority.sessions[ref.session_id].event_stream.lock:
-        authority.check_approval_generation(ref.session_id, row['generation'])
+
+    def register():  # under event_stream.lock with no storage read (persistence.core.io_guard)
         if len(controls.remote_responders) >= 16 or frame['prompt_id'] in controls.pending:
             raise AuthorityRefusal('worker_control_backpressure')
         with clarify._lock:
@@ -102,6 +102,9 @@ async def deliver(authority, ref, row, policy, worker, frame):
                           'admission_id': row['admission_id'], 'consumer_admission_id': consumer_id}
         _prompt_frame(authority, ref, row, worker, frame, clarify_entry=entry)
         controls.remote_responders[entry.clarify_id] = lambda _kind, prompt_id, value: clarify.resolve_gateway_clarify(prompt_id, value)
+        return entry
+
+    entry = await authority.with_running_generation_async(ref.session_id, row['generation'], register)
 
     async def relay():
         forwarded = False
