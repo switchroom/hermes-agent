@@ -1031,29 +1031,26 @@ def build_resume_recovery_note(reason: Optional[str], message: str = "", *, inte
                                history: Any = ()) -> str:
     """Build the resume-pending recovery system note for an interrupted turn (empty ``message`` = auto-resume).
 
-    The auto-resume turn finishes the work on every platform: ``resume_pending`` marks only turns the
-    restart cut off, never a user-stopped one, and asking "what next?" would write the reply off because
-    nobody resends it (HF-867). Interactive chats get one "picking up" line; non-interactive ones (webhook,
-    API server — ``interactive_resume = False``, #57056) get none. A real new ``message`` comes first, but a
-    "continue" or a correction resumes the task (the restart notice promises that). A tool call with no
-    recorded result has an unknown effect: inspect state, never blindly redo it. ``history`` names the calls
-    sequence repair drops unseen; who can be asked is ``interactive``, never message text.
+    An empty auto-resume continues the unanswered task on every platform, never a "restored, what next?"
+    ack; non-interactive platforms (``interactive_resume = False``) also stay silent (#57056). A real new
+    message comes first, but a "continue" or a correction resumes the task (the restart notice promises
+    that). A tool call with no recorded result has an unknown effect: inspect state, never blindly redo it.
+    ``history`` names the calls sequence repair drops unseen; who can be asked is ``interactive``, never message text.
     """
     reason_phrase = (
         "a gateway restart" if reason == "restart_timeout"
         else "a gateway shutdown" if reason == "shutdown_timeout" else "a gateway interruption")
     if message:
         resume_guidance = (
-            "Address the user's NEW message below FIRST: the user's NEW message below comes first. If it asks "
-            "to continue, or steers or corrects the interrupted task, carry on with that task from the "
-            "preserved conversation history. If it cancels the task or asks about something else, follow the "
-            "new message instead and do not resume the old task unasked.")
+            "The user's NEW message below comes first. If it asks to continue, or steers or corrects the "
+            "interrupted task, carry on with that task from the preserved conversation history. If it cancels "
+            "the task or asks about something else, follow the new message instead and do not resume the "
+            "old task unasked.")
     elif interactive:
         resume_guidance = (
-            f"The last request in this chat was cut off by {reason_phrase} and still needs its answer. "
-            "Tell the user in one short sentence that you are picking up where you were cut off, "
-            "then review the conversation history and CONTINUE the interrupted task to completion "
-            "in this chat. Do not stop to ask the user what to do next.")
+            "Review the conversation history and CONTINUE the interrupted task, answering the latest unanswered "
+            "user request to completion. You may briefly mention that the session was restored, but do not stop "
+            "at a restore-only acknowledgement or ask a generic question about what to do next.")
     else:
         resume_guidance = (
             "No user is present on this non-interactive platform, so do NOT emit a 'session restored' "
