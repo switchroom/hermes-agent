@@ -1644,8 +1644,8 @@ class SessionAuthority:
                 from gateway.session_automation import admission_display
                 live.event_stream.publish(ref.session_id, admission_display(row.get('payload') or {}),
                                           event_type='message.start')
-                if not _DEFER_PENDING_PUBLISH.get():
-                    self._publish_pending(ref)  # reads storage: after the lock (persistence.core.io_guard)
+            if not _DEFER_PENDING_PUBLISH.get():
+                self._publish_pending(ref)  # reads storage: after the lock (persistence.core.io_guard)
         return row
 
     def _drain_stopping(self, ref, live):
