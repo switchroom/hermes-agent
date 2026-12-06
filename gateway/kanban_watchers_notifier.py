@@ -53,12 +53,6 @@ _WAKE_KINDS = ("completed", "gave_up", "crashed", "timed_out", "blocked", "revie
 _ARTIFACT_KINDS = ("completed", "review_requested")
 
 
-def _board_state_event(ev) -> bool:
-    """Board state, not a decision for anyone: a run a planned gateway stop or
-    restart interrupted is requeued without a failure (``owner_stopped``), so it
-    neither pings nor wakes."""
-    return ev.kind == "crashed" and (ev.payload or {}).get("owner_stopped") is True
-
 
 def diagnostic_event(ev) -> bool:
     """Infrastructure attention is distinct from an explicit owner decision."""
@@ -692,7 +686,7 @@ class _KanbanNotification:
     def format_event(self, ev: Any) -> Optional[str]:
         """Render one event; accumulates wake handoff/review detail. None → silent kind."""
         formatter = _EVENT_FORMATTERS.get(ev.kind)
-        if formatter is None or _board_state_event(ev):
+        if formatter is None:
             return None
         msg, handoff, review_detail = formatter(ev, self)
         if handoff is not None:
@@ -704,7 +698,7 @@ class _KanbanNotification:
     def build_wake_text(self) -> None:
         """Set ``wake_kinds`` / ``session_key`` / ``synth`` for the wake paths."""
         task, sub = self.task, self.sub
-        waking = [ev for ev in self.d["events"] if ev.kind in _WAKE_KINDS and not _board_state_event(ev)]
+        waking = [ev for ev in self.d["events"] if ev.kind in _WAKE_KINDS]
         self.wake_kinds = {ev.kind for ev in waking} if self.wake_agent else set()
         self.wake_diagnostic = all(diagnostic_event(ev) for ev in waking if ev.kind in self.wake_kinds)
         if not self.wake_kinds:
@@ -812,7 +806,7 @@ class _KanbanNotification:
         """
         if self.send_passive or not self.wake_agent or not self.is_push_adapter:
             return
-        if not any(ev.kind in _EVENT_FORMATTERS and ev.kind != "checkpoint" and not _board_state_event(ev)
+        if not any(ev.kind in _EVENT_FORMATTERS and ev.kind != "checkpoint"
                    and ev.id > self.sub.get("last_ping_event_id", 0) for ev in self.d["events"]):
             return
         if await self._destination_busy():
