@@ -4839,7 +4839,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         _transcoded_voice_path: Optional[str] = None
         source_path = audio_path  # a deferred flood re-upload transcodes again (the temp file is removed below)
         try:
-            if not os.path.exists(audio_path):
+            if not os.path.exists(audio_path):  # health: allow ASYNC240 -- Nous send_voice taken verbatim at sync; a local stat
                 return SendResult(success=False, error=self._missing_media_path_error("Audio", audio_path))
             # sendVoice only accepts Ogg/Opus: an explicit voice-bubble request (is_voice) transcodes via
             # ffmpeg; otherwise route by extension (.mp3/.m4a → sendAudio, others → document).
@@ -4854,7 +4854,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                         self.name, os.path.basename(audio_path))
             # Telegram drops duration for long clips (~5 min+, shows 0:00).
             _duration_secs = await asyncio.to_thread(_probe_voice_duration_seconds, audio_path)
-            with open(audio_path, "rb") as audio_file:  # noqa: ASYNC230 -- file handle is streamed to the upload; a local open() is non-blocking in practice
+            with open(audio_path, "rb") as audio_file:  # noqa: ASYNC230 -- file handle is streamed to the upload; a local open() is non-blocking in practice  # health: allow ASYNC230 -- Nous send_voice taken verbatim at sync
                 ext = os.path.splitext(audio_path)[1].lower()
                 if ext in {".ogg", ".opus"}:  # round playable voice bubble
                     msg = await self._send_voice_bubble(audio_file, chat_id, reply_to, metadata, caption, _duration_secs)

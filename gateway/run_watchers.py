@@ -68,7 +68,7 @@ class GatewaySessionWatchersMixin(GatewayAutoResumeMixin):
         300 s housekeeping pass: the edge falls ~50 s before a 5m entry dies, so a 5-minute scan
         summarised the chat after its cache was gone and a message in between paid the full cold prompt."""
         from agent.prompt_cache_lifecycle import CHECK_INTERVAL_SECONDS
-        while self._running:
+        while self._running:  # ty: ignore[missing-attribute]
             try:
                 await self._compact_idle_sessions_before_cache_expiry()
             except Exception:

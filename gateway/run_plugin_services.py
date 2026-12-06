@@ -17,6 +17,9 @@ PROFILE_SERVICE_STOP_TIMEOUT = 5.0
 class GatewayPluginServicesMixin:
     """Run each registered profile service inside its owning profile scope."""
 
+    _profile_service_stop: asyncio.Event | None = None
+    _profile_service_tasks: list[asyncio.Task] = []
+
     def _start_plugin_profile_services(self) -> None:
         """Start each registered profile service in its owning profile scope."""
         from gateway.run import _multiplex_profile_homes, _profile_runtime_scope

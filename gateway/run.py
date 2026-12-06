@@ -3197,8 +3197,6 @@ class GatewayRunner(
     _systemd_watchdog: Optional[Any] = None
     _startup_restore_in_progress: bool = False
     _startup_warmup_task: Optional[asyncio.Task] = None
-    _profile_service_stop: Optional[asyncio.Event] = None
-    _profile_service_tasks: list[asyncio.Task] = []
 
     # Legacy per-session dict attrs as LIVE views over ``self._sessions``; new code: _session_state(key)
     _running_agents = legacy_dict_property("_running_agents")
@@ -3777,10 +3775,8 @@ class GatewayRunner(
             # (and a command it yields to the background) must still see its own session.
             session_id=context.session_id or "",
             message_id=str(source.message_id) if source.message_id else "",
-            profile=source_profile,
-
-            async_delivery=_async_delivery,
-            cron_session="", session_history_delivery=_history_delivery)
+            profile=source_profile, async_delivery=_async_delivery, cron_session="",
+            session_history_delivery=_history_delivery)
 
     def _clear_session_env(self, tokens: list) -> None:
         """Restore session context variables to their pre-handler values."""
