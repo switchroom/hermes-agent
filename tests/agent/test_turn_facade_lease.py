@@ -223,6 +223,55 @@ def test_refresh_tick_sqlite_lock_keeps_the_turn(kind):
     assert lease.stop.is_set() is False
 
 
+def _owner_stalled_db(raised, exc_type):
+    """A store whose renewal raises ``exc_type`` while ``raised`` has entries, then succeeds."""
+    db = _Db()
+
+    def refresh(session_id, holder, **kwargs):
+        if raised:
+            raised.pop()
+            raise exc_type("owner_unavailable")
+        return True
+
+    db.refresh_session_turn_lease = refresh
+    return db
+
+
+@pytest.mark.parametrize("exc_name", ["WorkerOwnerUnavailable", "WorkerReceiptTimeout"])
+def test_refresh_tick_owner_stall_is_a_missed_tick_then_recovers(exc_name):
+    from agent import runtime_session_store
+
+    db = _owner_stalled_db([1], getattr(runtime_session_store, exc_name))
+    lease, calls = _active_lease(db)
+    before = lease._authority_deadline - 100.0
+    lease._authority_deadline = time.time() + LEASE_TTL_SECONDS  # authority left
+    assert lease.refresh_tick() is None
+    assert calls == [] and lease.interrupt_message is None and lease.stop.is_set() is False
+
+    lease._authority_deadline = before
+    assert lease.refresh_tick() is None
+    assert calls == []
+    assert lease._authority_deadline > before + 100.0, "a successful refresh moves the deadline"
+
+
+def test_refresh_tick_owner_stall_to_the_deadline_stops_on_exhausted_authority():
+    from agent.runtime_session_store import WorkerOwnerUnavailable
+
+    db = _owner_stalled_db([1] * 10, WorkerOwnerUnavailable)
+    lease, calls = _active_lease(db)
+    lease._authority_deadline = time.time() + lease.refresh_interval  # next tick cannot land in time
+    assert lease.refresh_tick() is False
+    assert len(calls) == 1 and "could not be refreshed" in calls[0]
+
+
+def test_refresh_tick_holder_fenced_miss_still_interrupts_at_once():
+    db = _Db()
+    db.refresh_session_turn_lease = lambda *a, **k: False
+    lease, calls = _active_lease(db)
+    assert lease.refresh_tick() is False
+    assert len(calls) == 1 and "lease lost" in calls[0]
+
+
 class _MovingClock:
     """Wall clock that runs at real speed from a chosen instant, so the store's expiry stamps and
     the lease's deadline arithmetic see the same time while real lock waits elapse."""
