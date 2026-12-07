@@ -1305,13 +1305,8 @@ def _handle_unblock(args: dict, **kw) -> str:
     _check(tid, "task_id is required")
     tid = str(tid)
     _enforce_worker_task_ownership(tid)
-    target = _resolve_notify_target()
-    if target is not None and target["notifier_profile"] != _persisted_identity():
-        # The chat belongs to another profile's delivery context: unblock without subscribing it.
-        target = None
     with _board(args.get("board")) as (kb, conn):
-        _check(kb.unblock_task(conn, tid, expected_event_id=args.get("expected_event_id"),
-                               notify_target=target),
+        _check(kb.unblock_task(conn, tid, expected_event_id=args.get("expected_event_id")),
                f"could not unblock {tid} (state or expected event changed)")
         return _ok(task_id=tid, **_fields(kb.get_task(conn, tid), ("status",)))
 
