@@ -947,6 +947,7 @@ export function LocalFilePreview({ autoReloadKey = 0, onClose, onSelectRendered,
   useEffect(() => {
     let active = true
 
+    // health: allow CC -- Nous upstream code (LocalFilePreview load effect), kept verbatim from the merged tree
     async function load() {
       if (blockedByTarget) {
         setState({ loading: false })
