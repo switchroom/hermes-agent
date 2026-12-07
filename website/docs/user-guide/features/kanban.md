@@ -630,17 +630,6 @@ read its exit status — books the same death the same way the gateway-embedded
 dispatcher does; a worker killed before it reaches that line is a plain
 `crashed` (`pid <n> not alive`).
 
-**Gateway stops and restarts are not the card's failure.** A worker interrupted
-by a planned gateway stop (exit 130 with its owner's admission settled
-`interrupted`) or by a restart of the whole container is booked `crashed` with
-`owner_stopped: true` and requeued without counting a failure, so routine
-rollouts never spend `failure_limit` or trip the same-error breaker. Both paths
-are bounded so a card that keeps taking its own gateway down still gives up:
-an unclean container restart is counted once 3 restarts in a row ended the
-card's runs, and a planned (drained) stop once 5 stops or restarts in a row
-did (`RESTART_REQUEUE_LIMIT` / `PLANNED_STOP_REQUEUE_LIMIT` in
-`hermes_cli/kanban_owner_recovery.py`); from then on each one counts like any crash.
-
 **Agent-side prevention:** Before the worker exits, Hermes injects up to two
 synthetic nudges when it detects the model is about to stop without a terminal
 board tool call. This catches the common case where the model narrates the next
