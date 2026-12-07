@@ -39,6 +39,11 @@ on:
         type: boolean
         default: false
   pull_request:
+  # Merge queue (switchroom/hermes-agent only): the queue tests the merged result of main plus the
+  # queued PRs and reports the same required check, so branches need not be rebased by hand. There
+  # is no diff base for this event, so the classifier fails open and every applicable lane runs.
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
 

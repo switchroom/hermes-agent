@@ -175,6 +175,7 @@ GET and the commit 404s.
 |---|---|
 | `pull_request` (any branch, any path) | The classifier selects lanes from the PR diff. E2E lanes are forced **off**. |
 | `push` to `main` | Every lane is on (a push has no PR diff, so the classifier fails open). E2E lanes are forced **off**. PR-only jobs skip. |
+| `merge_group` (`checks_requested`) | The merge queue's temporary branch: main plus the queued PRs. No diff base, so the classifier fails open and every applicable lane runs; E2E lanes are forced **off**. PR-only jobs skip. Reports the same required check, so the queue merges only a tested result. |
 | `workflow_dispatch` | Every lane is on, **E2E included**. Inputs: `release` (strict gate), `strict_acceptance`. |
 | `workflow_call` from `stable-release.yml` or `canary-e2e.yml` | `release: true` and `commit: <claim or canary commit>`. Every lane is forced on, E2E included, with the strict gate. |
 
