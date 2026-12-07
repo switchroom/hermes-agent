@@ -5,9 +5,31 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def task_model(task, config) -> tuple[str, bool]:
-    """``(model, unresolved)`` the card runs: its ``--model`` (a card's ``--provider`` never comes
-    without one); else the profile's own (``model.default``, the claimed welcome trial), the named
+def run_pin(task, config, review: bool) -> tuple[str | None, str | None]:
+    """``(model, provider)`` pinned for ONE run, or ``(None, None)`` for the profile's own model.
+
+    An implementer or fix round runs the card's ``--model``/``--provider`` pin, else
+    ``kanban.worker_model``/``worker_provider``. A review run never inherits the implementer's pin
+    (the builder must not check its own work): it runs ``kanban.review_model``/``review_provider``,
+    else the profile's own model. A provider never comes without a model."""
+    block = config.get('kanban')
+    block = block if isinstance(block, dict) else {}
+
+    def _text(key):
+        value = block.get(key)
+        return value.strip() if isinstance(value, str) else ''
+
+    if review:
+        model, provider = _text('review_model'), _text('review_provider')
+    elif task.model_override:
+        return task.model_override, task.provider_override or None
+    else:
+        model, provider = _text('worker_model'), _text('worker_provider')
+    return (model, provider or None) if model else (None, None)
+
+
+def task_model(task, config, review: bool = False) -> tuple[str, bool]:
+    """``(model, unresolved)`` the run uses: its pin (``run_pin``); else the profile's own (``model.default``, the claimed welcome trial), the named
     endpoint's model, then the provider's catalog default. ``auto`` and a self-hosted (loopback, LAN)
     server stay ``''`` for the turn to resolve, as the gateway does, before any catalog default, and a
     fallback chain answers an empty primary: nothing here probes a credential or a server."""
@@ -17,8 +39,9 @@ def task_model(task, config) -> tuple[str, bool]:
     from hermes_cli.models import get_default_model_for_provider
     from hermes_cli.runtime_provider_custom import _get_named_custom_provider
 
-    if task.model_override:
-        return task.model_override, False
+    pinned, _ = run_pin(task, config, review)
+    if pinned:
+        return pinned, False
     block = config.get('model')
     if isinstance(block, str) and block.strip():
         return block.strip(), False
@@ -109,6 +132,16 @@ class ProfileConfigUnavailable(RuntimeError):
     """The assignee's config backend could not serve it: an infrastructure spawn failure, never "no model"."""
 
 
+def is_review_run(task, board: str | None) -> bool:
+    """Whether the card's current run was claimed from the review lane (the dispatcher's own marker)."""
+    if task.current_run_id is None:
+        return False
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.kanban_db_connect import connect_closing
+    with connect_closing(board=board) as conn:
+        return kb._retry_status_for_run(conn, task.id, task.current_run_id) == 'review'
+
+
 def refuse_unresolved_model(task, workspace: str, board: str | None) -> None:
     """Raise (the caller records ``spawn_failed``) when the owner would refuse the card for a missing
     model, with the reason in the task's worker log. Reads the assignee's effective config only (no
@@ -128,9 +161,11 @@ def refuse_unresolved_model(task, workspace: str, board: str | None) -> None:
         return  # no profile dir: the worker client resolves it (and refuses) itself
     try:
         with dispatch._worker_profile_scope(home):  # the spawn binds it too: an outage defers even a pinned card
-            if task.model_override:  # a pinned card runs its own model: no config read
+            review = is_review_run(task, board)
+            if task.model_override and not review:  # a pinned implementer runs its own model: no config read
                 return
-            _, unresolved = task_model(task, load_user_config_effective(Path(home) / 'config.yaml', fail_closed=True))
+            config = load_user_config_effective(Path(home) / 'config.yaml', fail_closed=True)
+            _, unresolved = task_model(task, config, review=review)
     except ConfigBackendUnavailable as exc:
         raise ProfileConfigUnavailable(f"config backend unavailable for profile {profile}: {exc}") from exc
     except Exception:  # health: allow BLE001 -- unreadable config included: the owner decides; logged

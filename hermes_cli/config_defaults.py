@@ -1795,26 +1795,26 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "worker_log_backup_count": 1,
         # Niceness (0-19) for spawned workers and their children (tests, builds); 0 = unchanged. POSIX only.
         "worker_nice": 0,
+        # Model for implementer runs of cards with no --model pin; "" = the profile's own model. The provider
+        # is only read with a model. A card's own pin wins.
+        "worker_model": "",
+        "worker_provider": "",
+        # Model for review runs; "" = the profile's own model. A review run never takes the card's implementer
+        # pin, so the builder does not check its own work.
+        "review_model": "",
+        "review_provider": "",
         # Profile for the root/orchestration task after Triage decomposition; "" = default profile.
         # Does not control the decomposer LLM path (see auxiliary.kanban_decomposer).
         "orchestrator_profile": "",
         # Assignee when the orchestrator can't match one to an installed profile; "" = default
         # profile. A task never ends up with assignee=None.
         "default_assignee": "",
-        # Global concurrency cap (#33488): when set to a positive int, the HOST never has more than N tasks
-        # in 'running' at once — counted across every active board and across both the ready and review
-        # dispatch lanes (workers are OS processes sharing one machine's memory, so the cap bounds the
-        # machine, not each board; OOF-30). Unset (None) means "derive from system memory" (OOF-30/OOF-77):
-        # the dispatcher caps concurrency at roughly MemTotal / 512 MiB, clamped to [2, 8] — e.g. 2 workers
-        # on a 1 GiB VM. On hosts where total memory can't be read (macOS/Windows), unset falls back to no
-        # cap. Set an explicit value to override the derived default in either direction.
+        # Global concurrency cap (#33488, OOF-30/77): positive int = the HOST never has more than N tasks in
+        # 'running', across every board and both dispatch lanes. Unset (None) derives it from memory
+        # (~MemTotal / 512 MiB, clamped to [2, 8]); no cap where memory can't be read (macOS/Windows).
         "max_in_progress": None,
-        # Per-profile cap: positive int = no single profile runs more than N workers even if the
-        # global caps allow; blocked tasks defer to the next tick. None = no per-profile cap. Useful
-        # when fan-out would saturate one profile's model/API quota/browser pool.
-        # Unset (None) means "no per-profile cap" — backward-compatible with existing installs. Useful for
-        # fan-out workflows that would otherwise saturate one profile's local model / API quota / browser
-        # pool while leaving other profiles idle. See #21582.
+        # Per-profile cap (#21582): positive int = no single profile runs more than N workers even if the
+        # global caps allow; blocked tasks defer to the next tick. None = no per-profile cap.
         "max_in_progress_per_profile": None,
         # Per-home claim allowlist for boards shared across Hermes homes (#110995): profile names
         # this home's dispatcher may claim (list or comma-separated string). None = any existing
