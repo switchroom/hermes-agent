@@ -143,10 +143,7 @@ def test_a_killed_managed_worker_is_disposed_of_within_one_tick(board):
 def test_a_killed_managed_worker_blocks_the_card_at_the_failure_limit(board):
     """The breaker covers this class: one loss short of the limit, the next loss blocks.
 
-    ``_account_crashes`` books a plain crash against ``DEFAULT_FAILURE_LIMIT`` (the sweep
-    resolves the threshold there rather than against the dispatcher's ``failure_limit``),
-    so the card is seeded one failure short of that limit instead of pinning a threshold
-    this path never reads.
+    With no ``failure_limit`` passed the sweep books against ``DEFAULT_FAILURE_LIMIT``.
     """
     board.running("t_killed", claim_expires_in=900, heartbeat_age=30,
                   worker_lost="managed_worker_failed")
@@ -306,3 +303,54 @@ def test_a_loss_recorded_against_a_superseded_run_is_dropped(board):
     board.conn.commit()
     record_worker_loss(policy, "managed_worker_failed", pid=1234, bound=False)
     assert count() == 1
+
+
+# --- a gateway stop interrupts every running worker the same way ---------------------------
+
+def _owner_interrupted(board, tid: str) -> int:
+    """A running card whose owner Stopped its turn: interpreter exit 130, admission interrupted."""
+    run_id = board.running(tid, claim_expires_in=900, heartbeat_age=30)
+    row = board.state(tid)
+    board.event(tid, run_id, "worker_result",
+                {"pid": row["worker_pid"], "claim_lock": row["claim_lock"], "exit_code": 130,
+                 "last_output": ""}, NOW - 60)
+    board.conn.commit()
+    return run_id
+
+
+def test_a_gateway_stop_that_interrupts_many_workers_is_not_a_systemic_failure(board):
+    """Three workers one stop interrupted share an error; each is charged once, none is held."""
+    tids = ["t_stop_a", "t_stop_b", "t_stop_c"]
+    runs = [_owner_interrupted(board, tid) for tid in tids]
+    board.tick(failure_limit=4)
+    for tid, run_id in zip(tids, runs):
+        row = board.state(tid)
+        assert row["status"] == "ready"
+        assert row["consecutive_failures"] == 1
+        assert "owner admission settled interrupted" in board.run(run_id)["error"]
+    assert board.conn.execute(
+        "SELECT count(*) FROM task_events WHERE kind='gave_up'").fetchone()[0] == 0
+
+
+def test_three_identical_unexplained_crashes_still_trip_the_systemic_breaker(board):
+    """The systemic trip still holds crashes the owner did not explain."""
+    tids = ["t_env_a", "t_env_b", "t_env_c"]
+    for tid in tids:
+        board.running(tid, claim_expires_in=900, heartbeat_age=30, owner=False)
+    board.tick(failure_limit=4)
+    for tid in tids:
+        assert board.state(tid)["status"] == "blocked"
+        assert kb._has_sticky_block(board.conn, tid)
+
+
+def test_a_crash_is_booked_against_the_configured_failure_limit(board):
+    """``kanban.failure_limit`` reaches the crash sweep: a crash under it never trips the breaker
+    (no ``gave_up`` and block that a later promotion has to undo)."""
+    _owner_interrupted(board, "t_budget")
+    board.conn.execute("UPDATE tasks SET consecutive_failures = 2 WHERE id = 't_budget'")
+    board.conn.commit()
+    board.tick(failure_limit=4)
+    row = board.state("t_budget")
+    assert (row["status"], row["consecutive_failures"]) == ("ready", 3)
+    assert board.conn.execute(
+        "SELECT count(*) FROM task_events WHERE task_id='t_budget' AND kind='gave_up'").fetchone()[0] == 0
