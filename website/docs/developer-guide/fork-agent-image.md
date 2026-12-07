@@ -22,6 +22,12 @@ The protected publish job builds, runtime-checks, SBOMs, and scans its own trust
 
 The scan, exact-candidate verification, and CI gate are automated release prerequisites. They do not authorize deployment.
 
+## Where the release tooling lives
+
+The release scripts are not in this repository. They live in `switchroom/switchroom`, next to the Fleet code that reads the manifest, and their tests run there: the exact-main CI gate (`scripts/verify-exact-main-ci.py`), SBOM compaction (`scripts/compact-spdx-sbom.py`), the push digest, remote-config and manifest helpers, the pin-PR opener (`scripts/open-agent-pin-pr.py`), and the SBOM/critical-scan action (`.github/actions/agent-image-evidence`). Both workflows here call them through `switchroom/switchroom/.github/actions/release-tools@<commit>`, which exposes that commit's `scripts/` directory as `RELEASE_TOOLS`, and `.../agent-image-evidence@<commit>`. Both use one pinned 40-hex commit, never a branch, so a job runs exactly the reviewed bytes. The gate, build, scan, login, push and attestation steps, their order, and their conditions stay in this repository's workflow, where `tests/ci/test_fork_image_workflow.py` guards them.
+
+To change a release script, merge the change in `switchroom/switchroom` first, then bump the one pinned commit in `fork-agent-image.yml` and `release-handoff.yml` in a single PR here.
+
 ## Fleet handoff
 
 A successful publication emits `agent-image-manifest.json` containing:
@@ -33,7 +39,7 @@ A successful publication emits `agent-image-manifest.json` containing:
 
 Fleet must consume the image digest from this manifest. It must not consume the SHA tag as its parent reference.
 
-The hand-off to Fleet is automatic. `.github/workflows/release-handoff.yml` runs on `workflow_run` when a "Fork Agent Image" run for `main` completes successfully. It never builds or publishes anything: it downloads the `agent-image-manifest-<sha>` artifact of the triggering run by run ID, mints a short-lived token for the GitHub App `hermes-release-bot` scoped to `switchroom/switchroom` only, and runs `scripts/ci/open_fleet_pin_pr.py`, which:
+The hand-off to Fleet is automatic. `.github/workflows/release-handoff.yml` runs on `workflow_run` when a "Fork Agent Image" run for `main` completes successfully. It never builds or publishes anything: it downloads the `agent-image-manifest-<sha>` artifact of the triggering run by run ID, mints a short-lived token for the GitHub App `hermes-release-bot` scoped to `switchroom/switchroom` only, and runs the pin-PR opener (`scripts/open-agent-pin-pr.py` from the pinned `switchroom/switchroom` release tools), which:
 
 - validates the manifest (schema 1, repository `ghcr.io/switchroom/hermes-agent`, a 40-hex `revision` equal to the triggering run's `head_sha`, a `sha256` digest, and `immutable_ref == repository@digest`); a `workflow_run` job sees `github.sha` as the current `main` HEAD, so the workflow binds every step to `github.event.workflow_run.head_sha` and `.id` instead;
 - does nothing when hermes-fleet `main` already carries an identical `release/agent-image-manifest.json`;
