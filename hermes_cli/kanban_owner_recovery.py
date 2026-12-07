@@ -229,9 +229,9 @@ def apply_attempt_note(conn, task_id, pid, dead) -> None:
         return
     dead.event_payload["attempt_note"] = note
     if not lost and dead.code == 130 and note == "owner admission settled interrupted":
-        # The owner Stopped this turn itself (a gateway stop/restart, or a user's Stop): the
-        # crash still counts toward ``failure_limit``, but it says nothing about the host, so
-        # it must not feed the systemic same-error trip in ``_account_crashes``.
+        # The owner Stopped this turn itself (a gateway stop/restart, or a user's Stop): it
+        # says nothing about the host, so it must not feed the systemic same-error trip in
+        # ``_account_crashes``, and its first few are not charged to ``failure_limit``.
         dead.event_payload["owner_interrupted"] = True
     if lost:
         dead.event_payload["worker_lost"] = lost

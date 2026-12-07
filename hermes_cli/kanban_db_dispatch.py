@@ -1239,6 +1239,24 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
     return sweep
 
 
+# A gateway stop or restart interrupts every running worker; nothing about the
+# card failed, so its first few such crashes are free retries. The cap stops a
+# card that restarts its own gateway (a rollout card, say) from looping forever:
+# past it, each interrupt is charged against ``failure_limit`` like any crash.
+OWNER_INTERRUPT_FREE_RETRIES = 6
+
+
+def _owner_interrupt_is_free(conn: sqlite3.Connection, task_id: str) -> bool:
+    """True while the task's owner-interrupted crashes, counting the one just
+    recorded, are within ``OWNER_INTERRUPT_FREE_RETRIES``."""
+    rows = conn.execute(
+        "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'crashed' "
+        "AND payload LIKE '%owner_interrupted%'", (task_id,),
+    ).fetchall()
+    seen = sum(1 for r in rows if _kb._json_dict(r[0]).get("owner_interrupted") is True)
+    return seen <= OWNER_INTERRUPT_FREE_RETRIES
+
+
 def _account_crashes(
     conn: sqlite3.Connection, crash_details: list, failure_limit: int | None = None,
 ) -> list[str]:
@@ -1254,7 +1272,9 @@ def _account_crashes(
     A crash its owner recorded as an interrupted turn (``owner_interrupted``: a
     gateway stop or restart, or a user's Stop) never counts toward the systemic
     trip: one stop interrupts every running worker with the same error, and
-    that says nothing about the host. It is still charged like any crash.
+    that says nothing about the host. Nor does it charge ``consecutive_failures``
+    for the task's first ``OWNER_INTERRUPT_FREE_RETRIES`` such crashes (see
+    :func:`_owner_interrupt_is_free`); after that it is charged like any crash.
     """
     auto_blocked: list[str] = []
     fp_counts: dict[str, int] = {}
@@ -1324,6 +1344,10 @@ def _account_crashes(
                 release_claim=False,
                 end_run=False,
                 event_payload_extra=extra,
+                # The no-count path: the crashed event is already written, so
+                # nothing is relabelled; only ``last_failure_error`` is stamped.
+                infrastructure=(dead.event_payload.get("owner_interrupted") is True
+                                and _owner_interrupt_is_free(conn, tid)),
             )
         if tripped:
             auto_blocked.append(tid)
@@ -1412,7 +1436,8 @@ def _record_task_failure(
     #114720) — nothing about the card ran, so the run and event are recorded
     with ``infrastructure: true`` but ``consecutive_failures`` is left alone and
     the breaker never trips; the card stays retryable and
-    :func:`check_respawn_guard` spaces the retries.
+    :func:`check_respawn_guard` spaces the retries. The crash sweep uses the same
+    no-count path for a free owner-interrupted crash (``_owner_interrupt_is_free``).
     """
     if failure_limit is None:
         failure_limit = DEFAULT_FAILURE_LIMIT
