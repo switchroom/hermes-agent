@@ -1,3 +1,4 @@
+// health: allow FILE_LINES -- Nous upstream file, restored verbatim from the merged tree (fork extractions reverted)
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 
 import { createGlobalRemoteSessionRoute, probeRemoteAuthMode } from './global-remote-session-route'
@@ -141,12 +142,9 @@ import {
   authModeFromStatus,
   buildGatewayWsUrl,
   buildGatewayWsUrlWithTicket,
-  configuredGatewayTokenTicketFailure,
   connectionScopeKey,
-  connectionUsesWsTicket,
   cookiesHaveLiveSession,
   cookiesHaveSession,
-  gatewayWsAuthTransport,
   gatewayWsUrlIpcResult,
   hostLabelFromBaseUrl,
   isGatewayAuthRejection,
@@ -171,8 +169,7 @@ import {
   resolveTestWsUrl,
   sanitizeRemoteHeaderValue,
   savedProfileSsh,
-  tokenPreview,
-  withTransientRetries
+  tokenPreview
 } from './connection-config'
 import { applyConnectionConfigAtomically } from './connection-config-apply'
 import { sanitizeConnectionProfiles } from './connection-profiles'
@@ -287,7 +284,6 @@ import {
 } from './gateway-file-download'
 import { downloadViaOauthSessionToFile, downloadViaTokenToFile } from './gateway-file-download-transport'
 import { stopGatewayBeforeUpdate } from './gateway-stop-before-update'
-import { mintGatewayWsTicketWithSessionToken as mintGatewayWsTicketWithSessionTokenTransport } from './gateway-ticket-transport'
 import { resolveGatewayVersion } from './gateway-version'
 import { probeGatewayWebSocket } from './gateway-ws-probe'
 import { windowsGitCandidates, windowsGitEnv } from './git-binary-candidates'
@@ -451,16 +447,6 @@ import { readPreUpdateBackupEnabled } from './pre-update-backup-config'
 import { registerPreparedSubmissions } from './prepared-submissions'
 import { attachPresenceSource, sendToEveryWindow } from './presence'
 import { capturePreviewContents } from './preview-capture'
-import {
-  looksBinary,
-  MEDIA_MIME_TYPES,
-  PREVIEW_HTML_EXTENSIONS,
-  PREVIEW_LANGUAGE_BY_EXT,
-  PREVIEW_PDF_EXTENSIONS,
-  PREVIEW_WATCH_DEBOUNCE_MS,
-  previewFileMetadata,
-  TEXT_PREVIEW_MAX_BYTES
-} from './preview-file-metadata'
 import { onPreviewWatchOwnerDestroyed, sendPreviewFileChangedToOwner } from './preview-file-watch'
 import { previewGuestInputAction } from './preview-guest-escape'
 import { registerPreviewGuestIpc } from './preview-guest-ipc'
@@ -1671,6 +1657,119 @@ function getTitleBarOverlayOptions(win?, kind: WindowChromeKind = windowChrome.k
     // its height tracks the zoomed renderer titlebar (#81086).
     zoomFactor: win?.webContents?.getZoomFactor?.()
   })
+}
+
+const MEDIA_MIME_TYPES = {
+  '.avi': 'video/x-msvideo',
+  '.bmp': 'image/bmp',
+  '.flac': 'audio/flac',
+  '.gif': 'image/gif',
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.m4a': 'audio/mp4',
+  '.mkv': 'video/x-matroska',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.mp4': 'video/mp4',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg; codecs=opus',
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.wav': 'audio/wav',
+  '.webm': 'video/webm',
+  '.webp': 'image/webp'
+}
+
+const PREVIEW_HTML_EXTENSIONS = new Set(['.html', '.htm'])
+const PREVIEW_PDF_EXTENSIONS = new Set(['.pdf'])
+const PREVIEW_WATCH_DEBOUNCE_MS = 120
+const TEXT_PREVIEW_MAX_BYTES = 512 * 1024
+
+const PREVIEW_LANGUAGE_BY_EXT = {
+  '.c': 'c',
+  '.conf': 'ini',
+  '.cpp': 'cpp',
+  '.css': 'css',
+  '.csv': 'csv',
+  '.go': 'go',
+  '.graphql': 'graphql',
+  '.h': 'c',
+  '.hpp': 'cpp',
+  '.html': 'html',
+  '.java': 'java',
+  '.js': 'javascript',
+  '.json': 'json',
+  '.jsx': 'jsx',
+  '.kt': 'kotlin',
+  '.lua': 'lua',
+  '.md': 'markdown',
+  '.mjs': 'javascript',
+  '.py': 'python',
+  '.rb': 'ruby',
+  '.rs': 'rust',
+  '.sh': 'shell',
+  '.sql': 'sql',
+  '.svg': 'xml',
+  '.toml': 'toml',
+  '.ts': 'typescript',
+  '.tsx': 'tsx',
+  '.txt': 'text',
+  '.xml': 'xml',
+  '.yaml': 'yaml',
+  '.yml': 'yaml',
+  '.zsh': 'shell'
+}
+
+function looksBinary(buffer) {
+  if (!buffer.length) {
+    return false
+  }
+
+  let suspicious = 0
+
+  for (const byte of buffer) {
+    if (byte === 0) {
+      return true
+    }
+
+    // Allow common whitespace controls: tab, LF, CR.
+    if (byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) {
+      suspicious += 1
+    }
+  }
+
+  return suspicious / buffer.length > 0.12
+}
+
+function previewFileMetadata(filePath, mimeType) {
+  let byteSize = 0
+  let binary = false
+
+  try {
+    const stat = fs.statSync(filePath)
+    byteSize = stat.size
+
+    if (!mimeType.startsWith('image/')) {
+      const fd = fs.openSync(filePath, 'r')
+
+      try {
+        const sample = Buffer.alloc(Math.min(byteSize, 4096))
+        const bytesRead = fs.readSync(fd, sample, 0, sample.length, 0)
+        binary = looksBinary(sample.subarray(0, bytesRead))
+      } finally {
+        fs.closeSync(fd)
+      }
+    }
+  } catch {
+    // Metadata is best-effort; the read handlers surface hard errors later.
+  }
+
+  return {
+    binary,
+    byteSize,
+    large: byteSize > TEXT_PREVIEW_MAX_BYTES
+  }
 }
 
 app.setName(APP_NAME)
@@ -5053,9 +5152,10 @@ function fetchJson(url, token, options: any = {}) {
               ...(nativeHeaders || { 'X-Hermes-Session-Token': token }),
               // RFC 8252 native flow authenticates the gated gateway with a bearer
               // token instead of the loopback session-token header. When
-              // ``options.bearer`` sends a Bearer credential; the gateway's
-              // OAuth gate verifies it via the provider stack with no cookie.
-              ...(options.bearer ? { Authorization: 'Bearer ' + options.bearer } : {}),
+              // ``options.bearer`` is set we send Authorization: Bearer <token>;
+              // the gateway's OAuth gate verifies it via the provider stack with
+              // no cookie involved.
+              ...(options.bearer ? { Authorization: `Bearer ${options.bearer}` } : {}),
               ...(body ? { 'Content-Length': String(body.length) } : {})
             }
           },
@@ -7360,23 +7460,12 @@ async function mintGatewayWsTicket(baseUrl: string, headers: Record<string, stri
   )
 }
 
-// Explicit remote gateway tokens authenticate only the ticket-mint POST. They
-// are never copied into a proxy-visible WebSocket URL.
-async function mintGatewayWsTicketWithSessionToken(baseUrl, sessionToken, headers = {}) {
-  return withTransientRetries(() =>
-    mintGatewayWsTicketWithSessionTokenTransport(baseUrl, sessionToken, {
-      ...headersForRemoteRequest(baseUrl),
-      ...headers
-    })
-  )
-}
-
 // Build a fresh WS URL for the *current* connection. Critical for reconnects:
 // OAuth WS tickets are single-use with a ~30s TTL, so the ticket baked into
 // the cached connection's wsUrl is stale on the second connect. The renderer
 // calls this immediately before every gateway.connect() so each WS upgrade
-// carries a freshly-minted ticket. Remote configured-token connections mint
-// with their stored token but never serialize that token in the WS URL.
+// carries a freshly-minted ticket. For local/token connections this just
+// reuses the static token (no minting needed).
 async function freshGatewayWsUrl(profile, webContentsId) {
   // Mint for the requested profile's backend, NOT always the primary. The
   // renderer re-mints right before every gateway.connect(); when swapping to a
@@ -7391,12 +7480,8 @@ async function freshGatewayWsUrl(profile, webContentsId) {
       prepare: (baseUrl, ticket) => localGatewayDials.prepare(baseUrl, ticket, webContentsId), profile: String(profile ?? '') })
   }
 
-  if (connectionUsesWsTicket(connection)) {
-    const ticket =
-      connection.authMode === 'oauth'
-        ? await mintGatewayWsTicket(connection.baseUrl, connection.headers)
-        : await mintGatewayWsTicketWithSessionToken(connection.baseUrl, connection.token, connection.headers)
-
+  if (connection.authMode === 'oauth') {
+    const ticket = await mintGatewayWsTicket(connection.baseUrl, connection.headers)
     const wsUrl = buildGatewayWsUrlWithTicket(connection.baseUrl, ticket)
 
     rememberRemoteWsHeaders(wsUrl, connection.headers)
@@ -7404,9 +7489,7 @@ async function freshGatewayWsUrl(profile, webContentsId) {
     return wsUrl
   }
 
-  // Local process-token, SSH-tunnelled, and non-gated remote connections keep
-  // their cached ``?token=`` URL: those backends never populate a session, so a
-  // ticket mint would be rejected (see gatewayWsAuthTransport).
+  // Local/token: the cached wsUrl already carries the (long-lived) token.
   rememberRemoteWsHeaders(connection.wsUrl, connection.headers)
 
   return connection.wsUrl
@@ -8527,29 +8610,7 @@ async function buildRemoteConnection(
     throw new Error(shellMessages.remoteTokenMissing())
   }
 
-  const wsAuthTransport = await resolveRemoteWsAuthTransport(baseUrl, remoteKind, remoteHeaders)
-  let wsUrl
-
-  if (wsAuthTransport === 'ticket') {
-    let ticket
-
-    try {
-      ticket = await mintGatewayWsTicketWithSessionToken(baseUrl, token, remoteHeaders)
-    } catch (error) {
-      throw configuredGatewayTokenTicketFailure(
-        error,
-        'The configured gateway session token was rejected. Open Settings → Gateway and save a valid token.',
-        'Could not reach the remote Hermes gateway while refreshing its WebSocket ticket. Try reconnecting.'
-      )
-    }
-
-    wsUrl = buildGatewayWsUrlWithTicket(baseUrl, ticket)
-  } else {
-    // SSH tunnels and non-gated gateways: the backend never populates a
-    // session for POST /api/auth/ws-ticket, so the (process-local) token rides
-    // the WS URL exactly as it did before ticket transport existed.
-    wsUrl = buildGatewayWsUrl(baseUrl, token)
-  }
+  const wsUrl = buildGatewayWsUrl(baseUrl, token)
 
   rememberRemoteWsHeaders(wsUrl, remoteHeaders)
 
@@ -8563,33 +8624,8 @@ async function buildRemoteConnection(
     remoteKind,
     headers: remoteHeaders,
     token,
-    wsAuthTransport,
     wsUrl
   }
-}
-
-// Decide whether a configured-token remote mints WS tickets or uses the legacy
-// ``?token=`` URL. SSH remotes never probe: they reach a loopback backend
-// through the tunnel whose auth gate is off. Other remotes ask the public
-// ``/api/status`` whether the gateway advertises ``dashboard_session_token``.
-async function resolveRemoteWsAuthTransport(baseUrl, remoteKind, headers = {}) {
-  if (remoteKind === 'ssh') {
-    return gatewayWsAuthTransport({ authMode: 'token', remoteKind })
-  }
-
-  let statusBody = null
-
-  try {
-    statusBody = await fetchPublicJson(`${baseUrl}/api/status`, { headers, timeoutMs: 8_000 })
-  } catch (error) {
-    throw configuredGatewayTokenTicketFailure(
-      error,
-      'The remote Hermes gateway rejected its public status probe. Check the connection settings.',
-      'Could not reach the remote Hermes gateway while checking its authentication mode. Try reconnecting.'
-    )
-  }
-
-  return gatewayWsAuthTransport({ authMode: 'token', remoteKind, statusBody })
 }
 
 const sshConnections = new Map<string, any>()
@@ -9577,7 +9613,6 @@ async function testDesktopConnectionConfig(input: any = {}) {
   let token: string | null = null
   let authMode = 'token'
   let testHeaders = {}
-  let remoteKind = 'url'
 
   if (wantRemote && block?.url) {
     baseUrl = normalizeRemoteBaseUrl(block.url)
@@ -9593,7 +9628,6 @@ async function testDesktopConnectionConfig(input: any = {}) {
     token = remote.token
     authMode = normAuthMode(remote.authMode)
     testHeaders = remote.headers || {}
-    remoteKind = remote.remoteKind || 'url'
   }
 
   const status = (await fetchConnectionStatus(baseUrl, authMode, token, testHeaders)) as any
@@ -9606,11 +9640,7 @@ async function testDesktopConnectionConfig(input: any = {}) {
   // connect to Hermes gateway". Mirror the renderer's connect here so the test
   // reflects the full path the app actually uses.
   const wsUrl = await resolveTestWsUrl(baseUrl, authMode, token, {
-    mintTicket: url =>
-      authMode === 'oauth'
-        ? mintGatewayWsTicket(url, testHeaders)
-        : mintGatewayWsTicketWithSessionToken(url, token, testHeaders),
-    wsAuthTransport: gatewayWsAuthTransport({ authMode, remoteKind, statusBody: status })
+    mintTicket: url => mintGatewayWsTicket(url, testHeaders)
   })
 
   // Skip the WS leg only when the runtime genuinely lacks a WebSocket (so an
@@ -14028,11 +14058,7 @@ ipcMain.handle('hermes:connections:test', async (_event, id) => {
   // Same HTTP+WS two-leg check as testDesktopConnectionConfig: HTTP alone is
   // a false positive when the WebSocket leg is blocked.
   const wsUrl = await resolveTestWsUrl(baseUrl, authMode, token, {
-    mintTicket: url =>
-      authMode === 'oauth'
-        ? mintGatewayWsTicket(url, testHeaders)
-        : mintGatewayWsTicketWithSessionToken(url, token, testHeaders),
-    wsAuthTransport: gatewayWsAuthTransport({ authMode, statusBody: status })
+    mintTicket: url => mintGatewayWsTicket(url, testHeaders)
   })
 
   if (wsUrl && typeof globalThis.WebSocket === 'function') {
@@ -14328,17 +14354,6 @@ ipcMain.handle('hermes:agents:roster', async () => {
 // hermes:gateway:ws-url. Same single-use-ticket discipline for OAuth sources.
 const registryGatewayWsUrlHandler = createRegistryGatewayWsUrlHandler({
   ensureBackend: ensureRegistryBackend,
-  mintConfiguredTokenTicket: async connection => {
-    try {
-      return await mintGatewayWsTicketWithSessionToken(connection.baseUrl, connection.token, connection.headers)
-    } catch (error) {
-      throw configuredGatewayTokenTicketFailure(
-        error,
-        'The configured gateway session token was rejected. Open Settings → Gateway and save a valid token.',
-        'Could not reach the remote Hermes gateway while refreshing its WebSocket ticket. Try reconnecting.'
-      )
-    }
-  },
   mintTicket: mintGatewayWsTicket,
   buildTicketUrl: buildGatewayWsUrlWithTicket,
   rememberHeaders: rememberRemoteWsHeaders

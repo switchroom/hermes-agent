@@ -30,7 +30,6 @@ import {
   retainBotScreen,
   viewerHash
 } from './screen-connection'
-import { ScreenCopyOut } from './screen-copy-out'
 import { ScreenNotInstalled } from './screen-install'
 import {
   $screenState,
@@ -573,12 +572,9 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
         ) : null}
         <ScreenHolderBadge humanOther={humanOther} iHold={iHold} labels={t.screen} />
         {iHold ? (
-          <>
-            <ScreenCopyOut bot={bot} busy={busy} live={conn === 'live'} viewerId={viewer?.id} />
-            <Button disabled={busy} onClick={() => void handBack()} size="sm" variant="secondary">
-              <Codicon name="debug-continue" /> {t.screen.handBack}
-            </Button>
-          </>
+          <Button disabled={busy} onClick={() => void handBack()} size="sm" variant="secondary">
+            <Codicon name="debug-continue" /> {t.screen.handBack}
+          </Button>
         ) : (
           <>
             {humanOther ? (
