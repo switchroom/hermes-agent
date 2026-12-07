@@ -2638,11 +2638,9 @@ def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -
     # match after `hermes -p` rewrites HERMES_HOME (symlink / Docker layouts).
     env["HERMES_KANBAN_DB"] = str(_kb.kanban_db_path(board=board))
     env["HERMES_KANBAN_WORKSPACES_ROOT"] = str(_kb.workspaces_root(board=board))
-    # Board slug — defense-in-depth pin if a path is resolved without the
-    # DB / workspaces env vars.
+    # Board slug: defense-in-depth pin if a path resolves without the DB / workspaces env vars.
     env["HERMES_KANBAN_BOARD"] = _kb._normalize_board_slug(board) or _kb.get_current_board()
-    # kanban_comment reads HERMES_PROFILE for its default author; `-p` alone
-    # doesn't set the env var.
+    # kanban_comment reads HERMES_PROFILE for its default author; `-p` alone doesn't set it.
     env["HERMES_PROFILE"] = profile_arg
     # This is the grant boundary: the dispatcher assigned this new worker's task. HERMES_TUI: older
     # hermes builds on PATH predate `--cli`'s precedence.
@@ -2682,6 +2680,8 @@ def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -
         )
     # Intentionally NOT closing log_f: the child keeps writing after return;
     # the OS-level FD stays open in the child until it exits.
+    from hermes_cli.kanban_worker_priority import apply_worker_nice
+    apply_worker_nice(proc.pid)
     if _kb._IS_WINDOWS:
         _live_worker_procs[proc.pid] = proc
     return proc.pid
