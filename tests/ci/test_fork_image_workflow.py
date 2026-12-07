@@ -9,20 +9,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/fork-agent-image.yml"
+HANDOFF = ROOT / ".github/workflows/release-handoff.yml"
 DOC = ROOT / "website/docs/developer-guide/fork-agent-image.md"
-MANIFEST = ROOT / "scripts/emit-image-manifest.py"
-COMPACT_SBOM = ROOT / "scripts/compact-spdx-sbom.py"
-REMOTE_CONFIG = ROOT / "scripts/verify-remote-image-config.py"
-PUSH_DIGEST = ROOT / "scripts/extract-image-push-digest.py"
-EVIDENCE_ACTION = ROOT / ".github/actions/image-evidence/action.yml"
-EVIDENCE_SCRIPT = ROOT / ".github/actions/image-evidence/run.sh"
-EVIDENCE_USES = "./.github/actions/image-evidence"
-FETCH_ASSET = ROOT / ".github/actions/image-evidence/fetch-pinned-release-asset.sh"
-SYFT_SHA256 = "8fcb33017a0dc1058298c923c436d19dfa68ae93968e0b423248542e3afb9fc3"
-TRIVY_SHA256 = "8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9"
 SHA = "1" * 40
-DIGEST = "sha256:" + "2" * 64
-REPOSITORY = "ghcr.io/switchroom/hermes-agent"
+# The release scripts and the SBOM/scan action live in switchroom/switchroom
+# (tests there cover their behaviour). This repository pins them by commit.
+TOOLS_ACTION = "switchroom/switchroom/.github/actions/release-tools@"
+EVIDENCE_ACTION = "switchroom/switchroom/.github/actions/agent-image-evidence@"
+TOOLS = '"$RELEASE_TOOLS/'
+
+
+def is_evidence(step: dict) -> bool:
+    return str(step.get("uses", "")).startswith(EVIDENCE_ACTION)
+
+
+def runs_tool(step: dict, script: str) -> bool:
+    return f"{TOOLS}{script}" in step.get("run", "")
 
 
 class ForkImageWorkflowTests(unittest.TestCase):
@@ -81,7 +83,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
             self.assertIn(artifact, evidence)
 
     def test_required_files_exist(self) -> None:
-        for path in (WORKFLOW, DOC, MANIFEST):
+        for path in (WORKFLOW, HANDOFF, DOC):
             self.assertTrue(path.is_file(), path)
 
     def test_image_jobs_run_on_the_docker_image_store_runner(self) -> None:
@@ -138,14 +140,14 @@ class ForkImageWorkflowTests(unittest.TestCase):
         text = WORKFLOW.read_text(encoding="utf-8")
         steps = yaml.safe_load(text)["jobs"]["publish"]["steps"]
         names = [step.get("name", "") for step in steps]
-        gate = next(i for i, step in enumerate(steps) if "scripts/verify-exact-main-ci.py" in step.get("run", ""))
+        gate = next(i for i, step in enumerate(steps) if runs_tool(step, "verify-exact-main-ci.py"))
         self.assertIn("--wait", steps[gate]["run"])
         self.assertIn("--timeout-minutes 60", steps[gate]["run"])
         self.assertIn("--interval-seconds 20", steps[gate]["run"])
         login = next(i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("docker/login-action@"))
         push = next(i for i, step in enumerate(steps) if "docker push" in step.get("run", ""))
         build = next(i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("docker/build-push-action@"))
-        scan = next(i for i, step in enumerate(steps) if step.get("uses") == EVIDENCE_USES)
+        scan = next(i for i, step in enumerate(steps) if is_evidence(step))
         self.assertLess(build, gate, names)
         self.assertLess(scan, gate, names)
         self.assertLess(gate, login, names)
@@ -168,7 +170,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("Verify exact main image CI gate", text)
         self.assertIn("actions: read", text)
-        self.assertIn("scripts/verify-exact-main-ci.py", text)
+        self.assertIn('"$RELEASE_TOOLS/verify-exact-main-ci.py"', text)
         self.assertIn('--workflow "ci.yaml"', text)
         self.assertIn('--workflow-path ".github/workflows/ci.yaml"', text)
         self.assertIn('--required-job "Image required checks pass"', text)
@@ -196,14 +198,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         self.assertIn("push: false", text)
         self.assertIn("HERMES_GIT_SHA=${{ github.sha }}", text)
         self.assertIn("/etc/hermes/image-provenance.json", text)
-        self.assertEqual(text.count(f"uses: {EVIDENCE_USES}\n"), 2)
-        action = EVIDENCE_ACTION.read_text(encoding="utf-8")
-        self.assertIn("fetch-pinned-release-asset.sh", action)
-        self.assertIn(SYFT_SHA256, action)
-        self.assertIn(TRIVY_SHA256, action)
-        script = EVIDENCE_SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("--severity CRITICAL", script)
-        self.assertIn("--exit-code 1", script)
+        self.assertEqual(text.count(f"uses: {EVIDENCE_ACTION}"), 2)
 
     def test_node_source_pin_uses_sha_verified_pm_artifacts(self) -> None:
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
@@ -231,7 +226,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         self.assertNotIn("agent-image.tar.gz", text)
         self.assertIn("candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}", text)
         self.assertIn('docker push "$CANDIDATE_IMAGE"', text)
-        self.assertIn("scripts/verify-remote-image-config.py", text)
+        self.assertIn('"$RELEASE_TOOLS/verify-remote-image-config.py"', text)
         self.assertIn("docker buildx imagetools create", text)
         self.assertIn("actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e", text)
 
@@ -242,39 +237,6 @@ class ForkImageWorkflowTests(unittest.TestCase):
         self.assertNotIn("id-token: write", preflight)
         self.assertNotIn("docker/login-action", preflight)
         self.assertNotIn("docker push", preflight)
-
-    def test_push_digest_extractor_accepts_actual_docker_push_summary(self) -> None:
-        output = """The push refers to repository [ghcr.io/switchroom/hermes-agent]
-abc123: Pushed
-candidate-123-1: digest: sha256:2222222222222222222222222222222222222222222222222222222222222222 size: 1234
-"""
-        result = subprocess.run(
-            ["python3", str(PUSH_DIGEST)],
-            cwd=ROOT,
-            input=output,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), DIGEST)
-
-    def test_push_digest_extractor_rejects_missing_or_ambiguous_summaries(self) -> None:
-        for output in (
-            "The push refers to repository [ghcr.io/switchroom/hermes-agent]\n",
-            f"tag-a: digest: {DIGEST} size: 1\ntag-b: digest: {DIGEST} size: 2\n",
-        ):
-            with self.subTest(output=output):
-                result = subprocess.run(
-                    ["python3", str(PUSH_DIGEST)],
-                    cwd=ROOT,
-                    input=output,
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("expected exactly one", result.stderr)
 
     def test_manual_non_publish_dispatch_runs_the_no_credentials_preflight(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
@@ -296,29 +258,6 @@ candidate-123-1: digest: sha256:222222222222222222222222222222222222222222222222
         self.assertIn('docker buildx imagetools inspect --format \'{{.Manifest.Digest}}\' "$TEST_IMAGE"', text)
         self.assertIn('test "$promoted_digest" = "$digest"', text)
 
-    def test_remote_config_verifier_binds_remote_manifest_to_scanned_image_id(self) -> None:
-        manifest = {"schemaVersion": 2, "config": {"digest": DIGEST}}
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "manifest.json"
-            source.write_text(json.dumps(manifest), encoding="utf-8")
-            result = subprocess.run(
-                ["python3", str(REMOTE_CONFIG), "--image-id", DIGEST, "--manifest", str(source)],
-                cwd=ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            mismatch = subprocess.run(
-                ["python3", str(REMOTE_CONFIG), "--image-id", "sha256:" + "3" * 64, "--manifest", str(source)],
-                cwd=ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            self.assertNotEqual(mismatch.returncode, 0)
-            self.assertIn("does not match", mismatch.stderr)
-
     def test_publish_attests_the_exact_sha_tag_and_digest(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn('docker push "$CANDIDATE_IMAGE"', text)
@@ -327,15 +266,74 @@ candidate-123-1: digest: sha256:222222222222222222222222222222222222222222222222
         self.assertIn("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8", text)
         self.assertIn("actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e", text)
         self.assertIn("steps.publish.outputs.digest", text)
-        self.assertIn("scripts/emit-image-manifest.py", text)
+        self.assertIn('"$RELEASE_TOOLS/extract-pushed-image-digest.py"', text)
+        self.assertIn('"$RELEASE_TOOLS/emit-agent-image-manifest.py"', text)
 
     def test_every_external_action_is_sha_pinned(self) -> None:
-        for path in (WORKFLOW, EVIDENCE_ACTION):
+        for path in (WORKFLOW, HANDOFF):
             text = path.read_text(encoding="utf-8")
             for action in re.findall(r"(?m)^\s*-?\s*uses:\s*([^\s#]+)", text):
                 if action.startswith("./"):
                     continue
                 self.assertRegex(action, r"^[^@]+@[0-9a-f]{40}$", f"{path.name}: {action}")
+
+    def test_switchroom_release_actions_share_one_pinned_commit(self) -> None:
+        # One reviewed Switchroom commit supplies every release script and the
+        # evidence action, in both workflows; bumping it is one visible change.
+        pins = set()
+        for path in (WORKFLOW, HANDOFF):
+            for action in re.findall(r"(?m)^\s*-?\s*uses:\s*(switchroom/switchroom/[^\s#]+)", path.read_text(encoding="utf-8")):
+                self.assertTrue(action.startswith((TOOLS_ACTION, EVIDENCE_ACTION)), action)
+                pins.add(action.rsplit("@", 1)[1])
+        self.assertEqual(len(pins), 1, pins)
+        self.assertRegex(pins.pop(), r"^[0-9a-f]{40}$")
+
+    def test_release_tools_resolve_before_use_from_the_tools_step_only(self) -> None:
+        import yaml
+
+        workflows = {path.name: yaml.safe_load(path.read_text(encoding="utf-8")) for path in (WORKFLOW, HANDOFF)}
+        jobs = [(name, job) for name, workflow in workflows.items() for job in workflow["jobs"].values()]
+        used = 0
+        for name, job in jobs:
+            steps = job.get("steps", [])
+            tools = [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith(TOOLS_ACTION)]
+            users = [i for i, step in enumerate(steps) if TOOLS in step.get("run", "")]
+            if not users:
+                continue
+            used += len(users)
+            self.assertEqual(len(tools), 1, name)
+            self.assertEqual(steps[tools[0]].get("id"), "tools", name)
+            self.assertNotIn("with", steps[tools[0]], name)
+            for i in users:
+                self.assertLess(tools[0], i, f"{name}: {steps[i].get('name')}")
+                self.assertEqual(steps[i]["env"]["RELEASE_TOOLS"], "${{ steps.tools.outputs.path }}", steps[i].get("name"))
+            # No script of this repository stands in for a moved release tool.
+            for step in steps:
+                self.assertNotRegex(step.get("run", ""), r"python3 scripts/(ci/open_fleet_pin_pr|verify-exact-main-ci|compact-spdx-sbom|emit-image-manifest|extract-image-push-digest|verify-remote-image-config)\.py")
+        self.assertGreaterEqual(used, 5)
+
+    def test_publish_skips_every_registry_step_when_superseded(self) -> None:
+        import yaml
+
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["publish"]["steps"]
+        gate = next(i for i, s in enumerate(steps) if runs_tool(s, "verify-exact-main-ci.py"))
+        self.assertEqual(steps[gate].get("id"), "gate")
+        self.assertIn("--superseded-ok", steps[gate]["run"])
+        for step in steps[gate + 1:]:
+            if step.get("if") == "always()":
+                self.assertTrue(str(step.get("uses", "")).startswith("actions/upload-artifact@"), step)
+                self.assertNotIn("agent-image-manifest.json", str(step.get("with")), step)
+                continue
+            self.assertIn("steps.gate.outputs.superseded != 'true'", step.get("if", ""), step.get("name"))
+
+    def test_gate_authenticates_github_api_and_publish_job_reads_actions(self) -> None:
+        import yaml
+
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        gates = [s for j in jobs.values() for s in j.get("steps", []) if runs_tool(s, "verify-exact-main-ci.py")]
+        self.assertEqual(len(gates), 1)
+        self.assertEqual(gates[0]["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(jobs["publish"]["permissions"]["actions"], "read")
 
     def test_documentation_states_release_boundary_and_handoff(self) -> None:
         text = DOC.read_text(encoding="utf-8").lower()
@@ -356,235 +354,13 @@ candidate-123-1: digest: sha256:222222222222222222222222222222222222222222222222
 
     def test_publish_uses_bounded_package_sbom_and_preserves_full_evidence(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("scripts/compact-spdx-sbom.py", text)
+        self.assertEqual(text.count('python3 "$RELEASE_TOOLS/compact-spdx-sbom.py"'), 2)
         self.assertIn("--max-bytes 16777216", text)
         self.assertIn("sbom-path: agent-image.attestation.spdx.json", text)
         self.assertRegex(
             text,
             r"(?s)Upload pre-publication evidence.*?agent-image\.spdx\.json.*?agent-image\.attestation\.spdx\.json",
         )
-
-    def test_compact_sbom_retains_packages_and_package_relationships(self) -> None:
-        document = {
-            "spdxVersion": "SPDX-2.3",
-            "SPDXID": "SPDXRef-DOCUMENT",
-            "documentDescribes": ["SPDXRef-Package-alpha", "SPDXRef-File-a"],
-            "packages": [
-                {
-                    "name": "alpha",
-                    "SPDXID": "SPDXRef-Package-alpha",
-                    "filesAnalyzed": True,
-                    "hasFiles": ["SPDXRef-File-a"],
-                    "packageVerificationCode": {
-                        "packageVerificationCodeValue": "abc123"
-                    },
-                    "licenseInfoFromFiles": ["MIT"],
-                },
-                {"name": "beta", "SPDXID": "SPDXRef-Package-beta"},
-            ],
-            "files": [{"fileName": "/bin/a", "SPDXID": "SPDXRef-File-a"}],
-            "snippets": [
-                {
-                    "name": "snippet-a",
-                    "SPDXID": "SPDXRef-Snippet-a",
-                    "snippetFromFile": "SPDXRef-File-a",
-                    "ranges": [],
-                }
-            ],
-            "relationships": [
-                {
-                    "spdxElementId": "SPDXRef-DOCUMENT",
-                    "relationshipType": "DESCRIBES",
-                    "relatedSpdxElement": "SPDXRef-Package-alpha",
-                },
-                {
-                    "spdxElementId": "SPDXRef-Package-beta",
-                    "relationshipType": "DEPENDENCY_OF",
-                    "relatedSpdxElement": "SPDXRef-Package-alpha",
-                },
-                {
-                    "spdxElementId": "SPDXRef-Package-alpha",
-                    "relationshipType": "CONTAINS",
-                    "relatedSpdxElement": "SPDXRef-File-a",
-                },
-                {
-                    "spdxElementId": "SPDXRef-Package-alpha",
-                    "relationshipType": "CONTAINS",
-                    "relatedSpdxElement": "SPDXRef-Snippet-a",
-                },
-            ],
-        }
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "full.json"
-            output = Path(directory) / "attestation.json"
-            source.write_text(json.dumps(document), encoding="utf-8")
-            result = subprocess.run(
-                [
-                    "python3",
-                    str(COMPACT_SBOM),
-                    "--input",
-                    str(source),
-                    "--output",
-                    str(output),
-                    "--max-bytes",
-                    "16777216",
-                ],
-                cwd=ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            compact = json.loads(output.read_text(encoding="utf-8"))
-            self.assertEqual(len(compact["packages"]), 2)
-            alpha = compact["packages"][0]
-            self.assertEqual(alpha["SPDXID"], "SPDXRef-Package-alpha")
-            self.assertFalse(alpha["filesAnalyzed"])
-            self.assertNotIn("hasFiles", alpha)
-            self.assertNotIn("packageVerificationCode", alpha)
-            self.assertNotIn("licenseInfoFromFiles", alpha)
-            self.assertEqual(compact["files"], [])
-            self.assertEqual(compact["snippets"], [])
-            self.assertEqual(compact["documentDescribes"], ["SPDXRef-Package-alpha"])
-            self.assertEqual(compact["relationships"], document["relationships"][:2])
-            self.assertLessEqual(output.stat().st_size, 16_777_216)
-
-    def test_compact_sbom_rejects_dangling_relationships(self) -> None:
-        document = {
-            "SPDXID": "SPDXRef-DOCUMENT",
-            "packages": [{"name": "alpha", "SPDXID": "SPDXRef-Package-alpha"}],
-            "files": [],
-            "relationships": [
-                {
-                    "spdxElementId": "SPDXRef-Package-alpha",
-                    "relationshipType": "DEPENDS_ON",
-                    "relatedSpdxElement": "SPDXRef-Missing",
-                }
-            ],
-        }
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "full.json"
-            output = Path(directory) / "attestation.json"
-            source.write_text(json.dumps(document), encoding="utf-8")
-            result = subprocess.run(
-                ["python3", str(COMPACT_SBOM), "--input", str(source), "--output", str(output)],
-                cwd=ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("dangling SPDX relationship", result.stderr)
-            self.assertFalse(output.exists())
-
-    def test_compact_sbom_rejects_malformed_element_ids(self) -> None:
-        valid = {
-            "SPDXID": "SPDXRef-DOCUMENT",
-            "packages": [{"name": "alpha", "SPDXID": "SPDXRef-Package-alpha"}],
-            "files": [{"fileName": "/bin/a", "SPDXID": "SPDXRef-File-a"}],
-            "snippets": [{"SPDXID": "SPDXRef-Snippet-a"}],
-            "relationships": [],
-        }
-        malformed_ids = {
-            "document": ("SPDXID", None, "not-an-spdx-id"),
-            "package": ("packages", 0, 123),
-            "file": ("files", 0, "SPDXRef-File bad"),
-            "snippet": ("snippets", 0, "SPDXRef-Snippet_bad"),
-        }
-        for label, (field, index, malformed_id) in malformed_ids.items():
-            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
-                document = json.loads(json.dumps(valid))
-                if index is None:
-                    document[field] = malformed_id
-                else:
-                    document[field][index]["SPDXID"] = malformed_id
-                source = Path(directory) / "full.json"
-                output = Path(directory) / "attestation.json"
-                source.write_text(json.dumps(document), encoding="utf-8")
-                result = subprocess.run(
-                    ["python3", str(COMPACT_SBOM), "--input", str(source), "--output", str(output)],
-                    cwd=ROOT,
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("invalid SPDXID", result.stderr)
-                self.assertFalse(output.exists())
-
-    def test_compact_sbom_rejects_non_object_relationships(self) -> None:
-        document = {
-            "SPDXID": "SPDXRef-DOCUMENT",
-            "packages": [{"name": "alpha", "SPDXID": "SPDXRef-Package-alpha"}],
-            "files": [],
-            "relationships": ["not-an-object"],
-        }
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "full.json"
-            output = Path(directory) / "attestation.json"
-            source.write_text(json.dumps(document), encoding="utf-8")
-            result = subprocess.run(
-                ["python3", str(COMPACT_SBOM), "--input", str(source), "--output", str(output)],
-                cwd=ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("SPDX relationships must be objects", result.stderr)
-            self.assertNotIn("Traceback", result.stderr)
-            self.assertFalse(output.exists())
-
-    def test_manifest_generator_emits_immutable_handoff(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "manifest.json"
-            result = subprocess.run(
-                [
-                    "python3",
-                    str(MANIFEST),
-                    "--repository",
-                    REPOSITORY,
-                    "--revision",
-                    SHA,
-                    "--digest",
-                    DIGEST,
-                    "--output",
-                    str(output),
-                ],
-                cwd=ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            manifest = json.loads(output.read_text(encoding="utf-8"))
-            self.assertEqual(manifest["schema_version"], 1)
-            self.assertEqual(manifest["repository"], REPOSITORY)
-            self.assertEqual(manifest["revision"], SHA)
-            self.assertEqual(manifest["digest"], DIGEST)
-            self.assertEqual(manifest["immutable_ref"], f"{REPOSITORY}@{DIGEST}")
-
-    def test_manifest_generator_rejects_malformed_inputs(self) -> None:
-        result = subprocess.run(
-            [
-                "python3",
-                str(MANIFEST),
-                "--repository",
-                REPOSITORY,
-                "--revision",
-                "main",
-                "--digest",
-                "sha256:bad",
-                "--output",
-                "/tmp/must-not-exist.json",
-            ],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        self.assertNotEqual(result.returncode, 0)
-
 
 class ImageEvidenceStepTests(unittest.TestCase):
     """SBOM and critical scan run together but remain two fail-closed gates."""
@@ -601,7 +377,7 @@ class ImageEvidenceStepTests(unittest.TestCase):
                 names = [step.get("name", "") for step in steps]
                 build = next(i for i, s in enumerate(steps)
                              if str(s.get("uses", "")).startswith("docker/build-push-action@"))
-                evidence = [i for i, s in enumerate(steps) if s.get("uses") == EVIDENCE_USES]
+                evidence = [i for i, s in enumerate(steps) if is_evidence(s)]
                 self.assertEqual(len(evidence), 1, names)
                 evidence = evidence[0]
                 step = steps[evidence]
@@ -618,8 +394,7 @@ class ImageEvidenceStepTests(unittest.TestCase):
                 for i, s in enumerate(steps):
                     if '"$TEST_IMAGE"' in s.get("run", "") and "docker run" in s.get("run", ""):
                         self.assertLess(i, evidence, names)
-                compact = next(i for i, s in enumerate(steps)
-                               if "scripts/compact-spdx-sbom.py" in s.get("run", ""))
+                compact = next(i for i, s in enumerate(steps) if runs_tool(s, "compact-spdx-sbom.py"))
                 self.assertLess(evidence, compact, names)
                 self.assertFalse(any("anchore/" in str(s.get("uses", "")) or "aquasecurity/" in str(s.get("uses", ""))
                                      for s in steps), names)
@@ -627,171 +402,19 @@ class ImageEvidenceStepTests(unittest.TestCase):
     def test_publication_starts_only_after_sbom_and_scan(self) -> None:
         steps = self._steps("publish")
         names = [step.get("name", "") for step in steps]
-        evidence = next(i for i, s in enumerate(steps) if s.get("uses") == EVIDENCE_USES)
+        evidence = next(i for i, s in enumerate(steps) if is_evidence(s))
         for i, s in enumerate(steps):
             uses = str(s.get("uses", ""))
             run = s.get("run", "")
             if (uses.startswith(("docker/login-action@", "actions/attest-"))
-                    or "docker push" in run or "scripts/verify-exact-main-ci.py" in run):
+                    or "docker push" in run or runs_tool(s, "verify-exact-main-ci.py")):
                 self.assertGreater(i, evidence, names[i])
-                if "scripts/verify-exact-main-ci.py" in run:
+                if runs_tool(s, "verify-exact-main-ci.py"):
                     self.assertNotIn("if", s, names[i])
                 else:
                     # The only permitted condition skips registry steps after
                     # the gate itself reported a superseded (cancelled) sha.
                     self.assertEqual(s.get("if"), "steps.gate.outputs.superseded != 'true'", names[i])
-
-    def test_action_reuses_the_replaced_actions_tools_and_cache(self) -> None:
-        import yaml
-
-        action = yaml.safe_load(EVIDENCE_ACTION.read_text(encoding="utf-8"))
-        steps = action["runs"]["steps"]
-        by_uses = {str(s.get("uses", "")).split("@")[0]: s for s in steps if s.get("uses")}
-        by_name = {s["name"]: s for s in steps}
-        # Same pinned Syft 1.51.1 / Trivy 0.70.0 archives, by published digest.
-        syft = by_name["Install pinned Syft"]
-        self.assertEqual(syft["id"], "syft")
-        self.assertEqual(syft["env"]["SYFT_SHA256"], SYFT_SHA256)
-        self.assertIn("syft_1.51.1_linux_amd64.tar.gz", syft["run"])
-        self.assertIn('echo "cmd=$dir/syft" >> "$GITHUB_OUTPUT"', syft["run"])
-        trivy = by_name["Install pinned Trivy"]
-        self.assertEqual(trivy["env"]["TRIVY_SHA256"], TRIVY_SHA256)
-        self.assertIn("trivy_0.70.0_Linux-64bit.tar.gz", trivy["run"])
-        for step in (syft, trivy):
-            self.assertNotIn("uses", step)
-            self.assertIn("fetch-pinned-release-asset.sh", step["run"])
-            self.assertEqual(step["env"]["GH_TOKEN"], "${{ github.token }}")
-        cache = by_uses["actions/cache"]["with"]
-        self.assertEqual(cache["path"], "${{ github.workspace }}/.cache/trivy")
-        self.assertEqual(cache["key"], "cache-trivy-${{ steps.date.outputs.date }}")
-        run = steps[-1]
-        self.assertEqual(run["env"]["TRIVY_CACHE_DIR"], "${{ github.workspace }}/.cache/trivy")
-        self.assertEqual(run["env"]["SYFT_CMD"], "${{ steps.syft.outputs.cmd }}")
-        self.assertIn("run.sh", run["run"])
-        script = EVIDENCE_SCRIPT.read_text(encoding="utf-8")
-        for flag in ("-o spdx-json", "--format json", "--scanners vuln", "--severity CRITICAL",
-                     "--ignore-unfixed", "--exit-code 1"):
-            self.assertIn(flag, script)
-        self.assertIn("SYFT_CHECK_FOR_APP_UPDATE=false", script)
-        self.assertIn('wait "$sbom_pid" || sbom_status=$?', script)
-        self.assertIn('wait "$scan_pid" || scan_status=$?', script)
-
-    # --- behaviour, with stub docker/syft/trivy on PATH -------------------
-
-    STUBS = {
-        "docker": """#!/usr/bin/env bash
-case "$*" in
-  *"{{.Id}}"*) cat "$STUB_STATE/image_id" ;;
-  *"{{.Size}}"*) echo "${STUB_IMAGE_SIZE:-1000}" ;;
-  *) echo "unexpected docker $*" >&2; exit 99 ;;
-esac
-""",
-        "syft": """#!/usr/bin/env bash
-[ "$1 $2" = "scan $IMAGE" ] && [ "$3 $4" = "-o spdx-json" ] || { echo "bad syft args $*" >&2; exit 98; }
-touch "$STUB_STATE/syft.started"
-for _ in $(seq 1 "${STUB_WAIT_TICKS:-50}"); do
-  [ -e "$STUB_STATE/trivy.started" ] && { echo overlap > "$STUB_STATE/syft.saw"; break; }
-  sleep 0.1
-done
-[ -n "${STUB_RETAG:-}" ] && echo sha256:other > "$STUB_STATE/image_id"
-echo "syft log line" >&2
-[ -n "${STUB_SYFT_FAIL:-}" ] && { echo "syft exploded" >&2; echo partial; exit 3; }
-echo '{"spdxVersion": "SPDX-2.3"}'
-""",
-        "trivy": """#!/usr/bin/env bash
-touch "$STUB_STATE/trivy.started"
-for _ in $(seq 1 "${STUB_WAIT_TICKS:-50}"); do
-  [ -e "$STUB_STATE/syft.started" ] && { echo overlap > "$STUB_STATE/trivy.saw"; break; }
-  sleep 0.1
-done
-out=""
-while [ $# -gt 0 ]; do
-  case "$1" in --output) out=$2; shift ;; esac
-  shift
-done
-echo '{"Results": []}' > "$out"
-echo "trivy log line"
-[ -n "${STUB_TRIVY_FAIL:-}" ] && { echo "CRITICAL found" ; exit 1; }
-exit 0
-""",
-    }
-
-    def _run(self, **env_overrides: str):
-        import os
-
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
-        bin_dir, state, work = root / "bin", root / "state", root / "work"
-        for d in (bin_dir, state, work):
-            d.mkdir()
-        for name, body in self.STUBS.items():
-            (bin_dir / name).write_text(body, encoding="utf-8")
-            (bin_dir / name).chmod(0o755)
-        (state / "image_id").write_text("sha256:" + "a" * 64 + "\n", encoding="utf-8")
-        env = {
-            "PATH": f"{bin_dir}:{os.environ['PATH']}",
-            "HOME": str(root),
-            "RUNNER_TEMP": str(root),
-            "IMAGE": "ghcr.io/example/image:sha-test",
-            "SBOM_OUTPUT": str(work / "agent-image.spdx.json"),
-            "SCAN_OUTPUT": str(work / "trivy-image.json"),
-            "SYFT_CMD": str(bin_dir / "syft"),
-            "TRIVY_CACHE_DIR": str(root / "cache"),
-            "STUB_STATE": str(state),
-        }
-        env.update(env_overrides)
-        result = subprocess.run(["bash", str(EVIDENCE_SCRIPT)], cwd=work, env=env,
-                                capture_output=True, text=True, timeout=60, check=False)
-        return result, state, work
-
-    def test_runs_both_tools_concurrently_and_writes_unchanged_outputs(self) -> None:
-        result, state, work = self._run()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue((state / "syft.saw").exists(), "syft never overlapped trivy")
-        self.assertTrue((state / "trivy.saw").exists(), "trivy never overlapped syft")
-        self.assertEqual(json.loads((work / "agent-image.spdx.json").read_text())["spdxVersion"], "SPDX-2.3")
-        self.assertTrue((work / "trivy-image.json").is_file())
-        self.assertIn("syft log line", result.stdout)
-        self.assertIn("trivy log line", result.stdout)
-
-    def test_sbom_failure_fails_closed_with_logs_and_no_partial_sbom(self) -> None:
-        result, _, work = self._run(STUB_SYFT_FAIL="1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("SBOM generation failed with exit 3", result.stdout)
-        self.assertIn("syft exploded", result.stdout + result.stderr)
-        self.assertFalse((work / "agent-image.spdx.json").exists())
-        self.assertTrue((work / "trivy-image.json").is_file())
-
-    def test_scan_failure_fails_closed_and_keeps_report(self) -> None:
-        result, _, work = self._run(STUB_TRIVY_FAIL="1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Critical vulnerability scan failed with exit 1", result.stdout)
-        self.assertIn("CRITICAL found", result.stdout + result.stderr)
-        self.assertTrue((work / "trivy-image.json").is_file())
-
-    def test_both_failures_are_reported(self) -> None:
-        result, _, _ = self._run(STUB_SYFT_FAIL="1", STUB_TRIVY_FAIL="1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("SBOM generation failed", result.stdout)
-        self.assertIn("Critical vulnerability scan failed", result.stdout)
-
-    def test_image_changing_under_the_tools_fails_closed(self) -> None:
-        result, _, _ = self._run(STUB_RETAG="1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("changed from", result.stdout)
-
-    def test_low_disk_falls_back_to_sequential_and_still_gates(self) -> None:
-        huge = str(1 << 60)
-        result, state, _ = self._run(STUB_IMAGE_SIZE=huge, STUB_WAIT_TICKS="2")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("sequentially", result.stdout)
-        self.assertFalse((state / "syft.saw").exists())
-        result, _, _ = self._run(STUB_IMAGE_SIZE=huge, STUB_WAIT_TICKS="2", STUB_TRIVY_FAIL="1")
-        self.assertNotEqual(result.returncode, 0)
-        result, _, _ = self._run(STUB_IMAGE_SIZE=huge, STUB_WAIT_TICKS="2", STUB_SYFT_FAIL="1")
-        self.assertNotEqual(result.returncode, 0)
-
 
 
 if __name__ == "__main__":

@@ -8,7 +8,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
 WORKFLOW = WORKFLOWS / "release-handoff.yml"
-SCRIPT = ROOT / "scripts/ci/open_fleet_pin_pr.py"
+# The opener itself lives in switchroom/switchroom (scripts/open-agent-pin-pr.py,
+# tested there) and runs from the pinned release-tools action.
+TOOLS_ACTION = "switchroom/switchroom/.github/actions/release-tools@"
 DOC = ROOT / "website/docs/developer-guide/fork-agent-image.md"
 
 
@@ -22,7 +24,7 @@ def job_text() -> str:
 
 class ReleaseHandoffWorkflowTests(unittest.TestCase):
     def test_required_files_exist(self) -> None:
-        for path in (WORKFLOW, SCRIPT, DOC):
+        for path in (WORKFLOW, DOC):
             self.assertTrue(path.is_file(), path)
 
     def test_triggers_only_on_completed_fork_agent_image_runs_for_main(self) -> None:
@@ -90,7 +92,8 @@ class ReleaseHandoffWorkflowTests(unittest.TestCase):
         # The App token is used only by the pin step, never by checkout or download.
         self.assertEqual(job.count("steps.app-token.outputs.token"), 1)
         self.assertIn("GH_TOKEN: ${{ steps.app-token.outputs.token }}", job.split("name: Open the auto-merging pin PR", 1)[1])
-        self.assertIn("persist-credentials: false", job)
+        # Nothing is checked out, so no credential can persist in a workspace.
+        self.assertNotIn("actions/checkout", job)
 
     def test_workflow_holds_no_write_or_packages_permission(self) -> None:
         text = workflow_text()
@@ -121,12 +124,15 @@ class ReleaseHandoffWorkflowTests(unittest.TestCase):
     def test_pin_step_runs_the_script_with_auto_merge_and_source_run(self) -> None:
         job = job_text()
         pin = job.split("name: Open the auto-merging pin PR", 1)[1]
-        self.assertIn("python3 scripts/ci/open_fleet_pin_pr.py", pin)
+        self.assertIn('python3 "$RELEASE_TOOLS/open-agent-pin-pr.py"', pin)
+        self.assertIn("RELEASE_TOOLS: ${{ steps.tools.outputs.path }}", pin)
         self.assertIn('--source-run-url "$SOURCE_RUN_URL"', pin)
         self.assertIn("--fleet-repo switchroom/switchroom", pin)
         self.assertNotIn("--dry-run", pin)
-        script = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn('"pr", "merge", "--auto", "--squash"', script)
+        tools = job.split("name: Fetch pinned Switchroom release tools", 1)[1].split("\n      - name:", 1)[0]
+        self.assertRegex(tools, r"uses: switchroom/switchroom/\.github/actions/release-tools@[0-9a-f]{40}")
+        self.assertNotIn("if:", tools)
+        self.assertLess(job.index(TOOLS_ACTION), job.index("name: Open the auto-merging pin PR"))
 
     def test_documentation_describes_the_fleet_handoff(self) -> None:
         text = DOC.read_text(encoding="utf-8")

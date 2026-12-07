@@ -51,13 +51,11 @@ jobs:
       actions: read
       contents: read
     steps:
-      - name: Checkout handoff script from main
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/ci/open_fleet_pin_pr.py
-          sparse-checkout-cone-mode: false
+      # The pin-PR opener lives in switchroom/switchroom, next to the manifest
+      # it writes. Pinned by commit; the step only resolves the directory.
+      - name: Fetch pinned Switchroom release tools
+        id: tools
+        uses: switchroom/switchroom/.github/actions/release-tools@e9e56b4577b7f6efa48382c44bfef2c1bcad511d # main, switchroom#555
 
       # A "Fork Agent Image" run concludes success even when its detect job
       # decided the push could not change the image (docs-only) and publish
@@ -101,9 +99,10 @@ jobs:
         if: steps.locate.outputs.found == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_TOOLS: ${{ steps.tools.outputs.path }}
         run: |
           set -euo pipefail
-          python3 scripts/ci/open_fleet_pin_pr.py \
+          python3 "$RELEASE_TOOLS/open-agent-pin-pr.py" \
             --manifest "$RUNNER_TEMP/handoff/agent-image-manifest.json" \
             --expected-revision "$SOURCE_SHA" \
             --source-run-url "$SOURCE_RUN_URL" \

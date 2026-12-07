@@ -79,6 +79,14 @@ jobs:
         with:
           python-version: "3.14"
 
+      # The release scripts (exact-main gate, SBOM compaction, publication
+      # checks, Fleet manifest) live in switchroom/switchroom next to the Fleet
+      # manifest reader. Pinned by commit: the job runs those reviewed bytes,
+      # never a branch. The step only resolves the directory; no credentials.
+      - name: Fetch pinned Switchroom release tools
+        id: tools
+        uses: switchroom/switchroom/.github/actions/release-tools@e9e56b4577b7f6efa48382c44bfef2c1bcad511d # main, switchroom#555
+
       # GITHUB_SHA is the runner's exact checkout identity, passed as quoted data.
       # .dockerignore drops only root-level __pycache__; bytecode this step
       # wrote into pm/ changed `COPY pm/ pm/` and rebuilt every dependency stage.
@@ -141,16 +149,18 @@ jobs:
       # image ID at the same time: ~60s + ~40s became max() not sum. Both are
       # gates; the step fails if either fails or the image ID changes.
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: ./.github/actions/image-evidence
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@e9e56b4577b7f6efa48382c44bfef2c1bcad511d # main, switchroom#555
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json
           scan-output: trivy-image.json
 
       - name: Create bounded package SBOM for attestation
+        env:
+          RELEASE_TOOLS: ${{ steps.tools.outputs.path }}
         run: |
           set -euo pipefail
-          python3 scripts/compact-spdx-sbom.py \
+          python3 "$RELEASE_TOOLS/compact-spdx-sbom.py" \
             --input agent-image.spdx.json \
             --output agent-image.attestation.spdx.json \
             --max-bytes 16777216
@@ -206,6 +216,14 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.14"
+
+      # The release scripts (exact-main gate, SBOM compaction, publication
+      # checks, Fleet manifest) live in switchroom/switchroom next to the Fleet
+      # manifest reader. Pinned by commit: the job runs those reviewed bytes,
+      # never a branch. The step only resolves the directory; no credentials.
+      - name: Fetch pinned Switchroom release tools
+        id: tools
+        uses: switchroom/switchroom/.github/actions/release-tools@e9e56b4577b7f6efa48382c44bfef2c1bcad511d # main, switchroom#555
 
       # GITHUB_SHA is the runner's exact checkout identity, passed as quoted data.
       # .dockerignore drops only root-level __pycache__; bytecode this step
@@ -268,16 +286,18 @@ jobs:
       # image ID at the same time: ~60s + ~40s became max() not sum. Both are
       # gates; the step fails if either fails or the image ID changes.
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: ./.github/actions/image-evidence
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@e9e56b4577b7f6efa48382c44bfef2c1bcad511d # main, switchroom#555
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json
           scan-output: trivy-image.json
 
       - name: Create bounded package SBOM for attestation
+        env:
+          RELEASE_TOOLS: ${{ steps.tools.outputs.path }}
         run: |
           set -euo pipefail
-          python3 scripts/compact-spdx-sbom.py \
+          python3 "$RELEASE_TOOLS/compact-spdx-sbom.py" \
             --input agent-image.spdx.json \
             --output agent-image.attestation.spdx.json \
             --max-bytes 16777216
@@ -295,9 +315,10 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TOOLS: ${{ steps.tools.outputs.path }}
         run: |
           set -euo pipefail
-          python3 scripts/verify-exact-main-ci.py \
+          python3 "$RELEASE_TOOLS/verify-exact-main-ci.py" \
             --repository "$GITHUB_REPOSITORY" \
             --workflow "ci.yaml" \
             --sha "$GITHUB_SHA" \
@@ -319,19 +340,21 @@ jobs:
       - name: Push unique scanned candidate and verify immutable handoff
         if: steps.gate.outputs.superseded != 'true'
         id: publish
+        env:
+          RELEASE_TOOLS: ${{ steps.tools.outputs.path }}
         run: |
           set -euo pipefail
           CANDIDATE_IMAGE="$IMAGE_REPOSITORY:candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           docker tag "$TEST_IMAGE" "$CANDIDATE_IMAGE"
-          digest=$(docker push "$CANDIDATE_IMAGE" 2>&1 | tee /dev/stderr | python3 scripts/extract-image-push-digest.py)
+          digest=$(docker push "$CANDIDATE_IMAGE" 2>&1 | tee /dev/stderr | python3 "$RELEASE_TOOLS/extract-pushed-image-digest.py")
           immutable_ref="$IMAGE_REPOSITORY@$digest"
           local_image_id=$(docker image inspect --format '{{.Id}}' "$TEST_IMAGE")
           docker buildx imagetools inspect --raw "$immutable_ref" > remote-manifest.json
-          python3 scripts/verify-remote-image-config.py --image-id "$local_image_id" --manifest remote-manifest.json
+          python3 "$RELEASE_TOOLS/verify-remote-image-config.py" --image-id "$local_image_id" --manifest remote-manifest.json
           docker buildx imagetools create --prefer-index=false --tag "$TEST_IMAGE" "$immutable_ref"
           promoted_digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$TEST_IMAGE")
           test "$promoted_digest" = "$digest"
-          python3 scripts/emit-image-manifest.py \
+          python3 "$RELEASE_TOOLS/emit-agent-image-manifest.py" \
             --repository "$IMAGE_REPOSITORY" \
             --revision "${{ github.sha }}" \
             --digest "$digest" \
