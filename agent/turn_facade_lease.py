@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from agent.agent_init_session import agent_interface
+from agent.runtime_session_store import WorkerOwnerUnavailable, WorkerReceiptTimeout
 from persistence.core.errors import STORE_FAILURES
 from process_identity import holder_namespace_token
 
@@ -223,15 +224,15 @@ class DurableTurnLease:
                 _set_interrupt(False, agent._execution_thread_id)
 
     def _stop_on_exhausted_authority(self) -> bool:
-        """State.db stayed locked until no renewal can land before the row expires: stop now."""
-        logger.warning("Session turn lease refresh stayed locked through its lifetime: %s", self._current_session_id())
+        """Renewals kept missing (state.db locked or owner unreachable) until none can land before the row expires: stop now."""
+        logger.warning("Session turn lease refresh kept missing through its lifetime: %s", self._current_session_id())
         self._interrupt_turn("Session turn lease could not be refreshed; stopping to protect the transcript.")
         return False
 
     def refresh_tick(self):
         """One periodic renewal (every ``refresh_interval`` via the shared scheduler). A real
-        miss (rowcount 0) or a non-lock error interrupts the turn. A SQLite lock is a missed
-        tick only while the next attempt still lands before ``_authority_deadline``. Returning
+        miss (rowcount 0) or any other error interrupts the turn. A SQLite lock, or a gateway
+        owner that is briefly unreachable from a managed worker, is a missed tick only while the next attempt still lands before ``_authority_deadline``. Returning
         False stops the timer.
 
         Acquisition reclaims a row once ``expires_at <= now``, even if the old process is
@@ -276,13 +277,15 @@ class DurableTurnLease:
                 return False
             from storage_errors import is_lock_contention
 
-            if is_lock_contention(exc):
+            owner_stalled = isinstance(exc, (WorkerOwnerUnavailable, WorkerReceiptTimeout))
+            if owner_stalled or is_lock_contention(exc):
                 # The scheduler will not try again until one interval from now. If that attempt
                 # could not finish before the row expiry, stop before a successor can claim it.
                 if time.time() + self.refresh_interval + _REFRESH_EXPIRY_MARGIN_S >= self._authority_deadline:
                     return self._stop_on_exhausted_authority()
                 logger.warning(
-                    "Session turn lease refresh hit a SQLite lock; will retry: %s",
+                    "Session turn lease refresh missed (%s); will retry: %s",
+                    "owner unreachable" if owner_stalled else "SQLite lock",
                     self._current_session_id(),
                 )
                 return None
