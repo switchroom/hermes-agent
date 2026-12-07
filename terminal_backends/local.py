@@ -919,6 +919,10 @@ def routed_terminal_base() -> dict:
     return base
 
 
+# What a running Bot Desktop contributes to terminal children: where GUI apps open, nothing else.
+_BOT_DESKTOP_ROUTING_KEYS = ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS")
+
+
 def _make_run_env(env: dict) -> dict:
     """Build a run environment with a sane PATH and provider-var stripping, from
     :func:`routed_terminal_base` so the backend's own ``env`` and the served profile's own names
@@ -937,14 +941,17 @@ def _make_run_env(env: dict) -> dict:
     # plain ``ls`` must not keep the screen alive past idle_stop_minutes; empty for a screen inside the
     # terminal backend), and it wins over the login snapshot's seat DISPLAY; a user who wants their own
     # seat uses an inline ``DISPLAY=:0 cmd`` prefix, which bash applies after this env. Empty (or module
-    # missing) → the seat env passes through untouched.
+    # missing) → the seat env passes through untouched. Only the display-routing keys ride along: the
+    # launcher also publishes its private XDG_* dirs for the GUI children it spawns itself, and a
+    # terminal command that inherits them reads gh/git/pip config from the desktop's xfconf home.
     try:
         from bots.desktop.runtime import host_published_env
         published = host_published_env()
     except Exception:
         published = {}
-    if published:
-        run_env.update(published)
+    routing = {k: published[k] for k in _BOT_DESKTOP_ROUTING_KEYS if k in published}
+    if routing:
+        run_env.update(routing)
         run_env.pop("WAYLAND_DISPLAY", None)  # X11 desktop; a leaked Wayland socket flips GTK/Chromium backends
     # A `hermes chat -q` this command runs is this turn's request, not a person's (agent.turn_lineage).
     mark_turn_child_env(run_env)
