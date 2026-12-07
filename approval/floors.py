@@ -15,6 +15,7 @@ import time
 import uuid
 from approval import context as _ctx
 from approval.detection import parser_budget as _parser_budget
+from agent.redact import redact_approval_display
 from approval.detection.ansi_c import expand_ansi_c_quotes
 from utils import unlink_files_older_than
 from approval.detection.deny_projection import _deny_projection_variants
@@ -22,6 +23,8 @@ from approval.detection.patterns import (
     _FALLBACK_MATCH_SUFFIX, _MALFORMED_EXEC_DESCRIPTION, _PARSER_LIMIT_DESCRIPTION, _command_detection_variants)
 
 logger = logging.getLogger("approval.gate")
+
+_HARDLINE_LOG_CHARS = 4000
 
 
 def _match_user_deny_rule(command: str) -> str | None:
@@ -117,7 +120,12 @@ _RECOVERY_STEPS = (
 
 
 def _hardline_block_result(description: str, command: str = "") -> dict:
-    """Build the standard block result for a hardline match."""
+    """Build the standard block result for a hardline match. The command is logged (redacted, bounded)
+    so a false positive can be diagnosed from the log: the block message alone names the rule, not the text."""
+    if command:
+        shown = redact_approval_display(command)
+        logger.warning("Hardline block (%s): %s%s", description, shown[:_HARDLINE_LOG_CHARS],
+                       f"... [{len(shown) - _HARDLINE_LOG_CHARS} more characters]" if len(shown) > _HARDLINE_LOG_CHARS else "")
     message = (
         f"BLOCKED (hardline): {description}. "
         "This command is on the unconditional blocklist and cannot "
