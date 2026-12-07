@@ -32,7 +32,7 @@ The add-ons are the reliability and operations work a long-running, one-containe
 - **Long-running work.** Kanban worker recovery across gateway restarts, respawn and block-loop guards, durable human checkpoints, and clarification routing for background tasks.
 - **Messaging delivery.** Gateway fixes for restart drains, redelivery, completion delivery and notification transport, plus Slack and Telegram delivery fixes (thread handling, voice replies, per-topic voice mode).
 - **Approvals and safety.** Approval flows that keep a turn's command authority, smart approval of computer-use actions, and a sandboxed local Chromium for managed profiles.
-- **Bot Screen and Desktop.** Screen handoff and clipboard copy-out for an agent's own desktop session.
+- **Bot Screen and Desktop.** Screen handoff and a clipboard-read RPC for an agent's own desktop session.
 - **Image and release pipeline.** The Fork Agent Image workflow, the Release Handoff, and fork CI tuned to cheap hosted runners.
 
 The canonical list is the history. With a remote named `upstream` pointing at Nous, `git log --no-merges upstream/main..main` shows every commit this fork has on top of upstream.

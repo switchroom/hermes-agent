@@ -566,68 +566,7 @@ export function useGatewayBoot({
       probe: () => probeGatewayLiveness(gateway)
     })
 
-    // After a successful re-dial: drop state keyed by the dead runtime ids and refresh what the
-    // restarted backend owns. Split out of attemptReconnect to keep its branch count under the cap.
-    const resyncAfterReconnect = (
-      conn: Parameters<typeof primaryRuntimeConnectionId>[0],
-      manual?: { profile: string; activationEpoch: number }
-    ): boolean => {
-      // A respawned backend re-mints (recycles) runtime ids, so any tile's
-      // bound runtime id is now stale — drop them so each tile re-resumes.
-      // A legacy remote primary has no registry identity to scope by; fall
-      // back to preserving only Bot runtimes owned by provably-live
-      // secondaries so the restarted backend's own tiles still rebind.
-      const primaryConnectionId = primaryRuntimeConnectionId(conn)
-      resetTileRuntimeBindings(
-        manual && primaryConnectionId
-          ? { connectionId: primaryConnectionId, profile: manual.profile }
-          : (primaryConnectionId ?? { liveConnectionIds: liveSecondaryConnectionIds() })
-      )
-      // The status-stack poll guard latches session ids the OLD runtime
-      // reported gone (4001). A respawned backend re-mints runtimes, so
-      // those ids may be live again after re-resume — clear the latch with
-      // the same lifetime as the runtime bindings it shadows.
-      resetBackgroundPollingGuard()
-
-      // Same staleness, other half: pre-reconnect busy flags are keyed by
-      // those dead runtime ids and would never receive their terminal
-      // busy:false — clear them or the sidebar running arc lies forever
-      // (#53902/#73082). A genuinely live turn re-asserts busy on its next
-      // post-reconnect event.
-      // A manual retry may finish after the user has moved to another route.
-      if (!manual || (isActivePrimary() && gatewayActivationEpoch() === manual.activationEpoch)) {
-        reconcileBusyStatesOnReconnect()
-
-        return true
-      }
-
-      return false
-    }
-
-    // Surface a non-blocking warning once the reconnect loop has been failing for a while.
-    const escalateIfFailingLong = () => {
-      if (reconnectFailingSince === null) {
-        reconnectFailingSince = Date.now()
-      }
-
-      if (Date.now() - reconnectFailingSince >= RECONNECT_ESCALATE_AFTER_MS && !escalated) {
-        escalated = true
-        // Non-blocking: chat stays readable/draftable while we keep retrying.
-        // Settings / Gateway menu remain reachable without a modal lockout.
-        notify({
-          kind: 'warning',
-          title: translateNow('boot.errors.gatewayConnectionLost'),
-          message: translateNow('boot.errors.gatewayConnectionLostDetail'),
-          durationMs: 0,
-          action: {
-            label: translateNow('boot.errors.reconnectNow'),
-            onClick: () => void reconnectGateway().catch(() => undefined)
-          },
-          secondaryAction: RECOVERY_ACTIONS.openGateways()
-        })
-      }
-    }
-
+    // health: allow CC -- Nous upstream code, restored verbatim from the merged tree (fork lint-fit split reverted)
     const attemptReconnect = async (
       manual?: { profile: string; activationEpoch: number },
       source: ReconnectAttemptSource = 'backoff'
@@ -714,8 +653,31 @@ export function useGatewayBoot({
           return
         }
 
-        // Resync reports whether it reconciled; the config/session refresh runs after the try block.
-        if (resyncAfterReconnect(conn, manual)) {
+        // A respawned backend re-mints (recycles) runtime ids, so any tile's
+        // bound runtime id is now stale — drop them so each tile re-resumes.
+        // A legacy remote primary has no registry identity to scope by; fall
+        // back to preserving only Bot runtimes owned by provably-live
+        // secondaries so the restarted backend's own tiles still rebind.
+        const primaryConnectionId = primaryRuntimeConnectionId(conn)
+        resetTileRuntimeBindings(
+          manual && primaryConnectionId
+            ? { connectionId: primaryConnectionId, profile: manual.profile }
+            : (primaryConnectionId ?? { liveConnectionIds: liveSecondaryConnectionIds() })
+        )
+        // The status-stack poll guard latches session ids the OLD runtime
+        // reported gone (4001). A respawned backend re-mints runtimes, so
+        // those ids may be live again after re-resume — clear the latch with
+        // the same lifetime as the runtime bindings it shadows.
+        resetBackgroundPollingGuard()
+
+        // Same staleness, other half: pre-reconnect busy flags are keyed by
+        // those dead runtime ids and would never receive their terminal
+        // busy:false — clear them or the sidebar running arc lies forever
+        // (#53902/#73082). A genuinely live turn re-asserts busy on its next
+        // post-reconnect event.
+        // A manual retry may finish after the user has moved to another route.
+        if (!manual || (isActivePrimary() && gatewayActivationEpoch() === manual.activationEpoch)) {
+          reconcileBusyStatesOnReconnect()
           refreshRevision = dialRevision
         }
 
@@ -727,7 +689,26 @@ export function useGatewayBoot({
         const retryAction = wakeRecovery.finishReconnectAttempt(attempt)
 
         if (retryAction !== 'none') {
-          escalateIfFailingLong()
+          if (reconnectFailingSince === null) {
+            reconnectFailingSince = Date.now()
+          }
+
+          if (Date.now() - reconnectFailingSince >= RECONNECT_ESCALATE_AFTER_MS && !escalated) {
+            escalated = true
+            // Non-blocking: chat stays readable/draftable while we keep retrying.
+            // Settings / Gateway menu remain reachable without a modal lockout.
+            notify({
+              kind: 'warning',
+              title: translateNow('boot.errors.gatewayConnectionLost'),
+              message: translateNow('boot.errors.gatewayConnectionLostDetail'),
+              durationMs: 0,
+              action: {
+                label: translateNow('boot.errors.reconnectNow'),
+                onClick: () => void reconnectGateway().catch(() => undefined)
+              },
+              secondaryAction: RECOVERY_ACTIONS.openGateways()
+            })
+          }
 
           if (retryAction === 'prompt') {
             clearReconnectTimer()
