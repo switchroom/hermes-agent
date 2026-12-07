@@ -52,11 +52,11 @@ def test_unset_leaves_worker_priority_alone(monkeypatch, tmp_path, value):
 
 @pytest.mark.platforms("posix")
 def test_worker_nice_reniced_worker(monkeypatch, tmp_path):
-    assert _spawn(monkeypatch, tmp_path, 10) == [(os.PRIO_PROCESS, 4242, 10)]
+    assert _spawn(monkeypatch, tmp_path, 10) == [(os.PRIO_PGRP, 4242, 10)]
 
 
 @pytest.mark.platforms("posix")
-@pytest.mark.parametrize("value", [25, -5, "abc"])
+@pytest.mark.parametrize("value", [25, -5, "abc", True])
 def test_invalid_value_is_ignored(monkeypatch, tmp_path, value):
     assert _spawn(monkeypatch, tmp_path, value) == []
 
@@ -65,10 +65,21 @@ def test_invalid_value_is_ignored(monkeypatch, tmp_path, value):
 def test_real_child_inherits_niceness():
     from hermes_cli.kanban_worker_priority import apply_worker_nice
 
-    proc = subprocess.Popen(["sleep", "30"])
+    proc = subprocess.Popen(["sleep", "30"], start_new_session=True)
     try:
         assert apply_worker_nice(proc.pid, {"worker_nice": 10}) == 10
-        assert os.getpriority(os.PRIO_PROCESS, proc.pid) == 10
+        assert os.getpriority(os.PRIO_PROCESS, proc.pid) == 10  # the group leader is the child
     finally:
         proc.kill()
         proc.wait()
+
+
+@pytest.mark.platforms("posix")
+def test_refused_setpriority_is_ignored(monkeypatch):
+    from hermes_cli.kanban_worker_priority import apply_worker_nice
+
+    def refuse(*_):
+        raise PermissionError
+
+    monkeypatch.setattr(os, "setpriority", refuse)
+    assert apply_worker_nice(1, {"worker_nice": 10}) == 0
