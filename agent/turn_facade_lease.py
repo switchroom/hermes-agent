@@ -274,16 +274,20 @@ class DurableTurnLease:
         except Exception as exc:
             if self.stop.is_set():
                 return False
+            from agent.runtime_session_store import WorkerOwnerUnavailable, WorkerReceiptTimeout
             from storage_errors import is_lock_contention
 
-            if is_lock_contention(exc):
+            # A managed worker renews through the owner's RPC. An owner that is briefly
+            # unreachable (a stalled gateway loop) is a missed tick like a held lock, not a
+            # lost lease: the row stays ours until the authority deadline.
+            if is_lock_contention(exc) or isinstance(exc, (WorkerOwnerUnavailable, WorkerReceiptTimeout)):
                 # The scheduler will not try again until one interval from now. If that attempt
                 # could not finish before the row expiry, stop before a successor can claim it.
                 if time.time() + self.refresh_interval + _REFRESH_EXPIRY_MARGIN_S >= self._authority_deadline:
                     return self._stop_on_exhausted_authority()
                 logger.warning(
-                    "Session turn lease refresh hit a SQLite lock; will retry: %s",
-                    self._current_session_id(),
+                    "Session turn lease refresh hit a lock or an unreachable owner (%s); will retry: %s",
+                    type(exc).__name__, self._current_session_id(),
                 )
                 return None
             logger.warning(
