@@ -1042,15 +1042,9 @@ def _cmd_unblock(args: argparse.Namespace) -> int:
     reason = _stripped_or_none(getattr(args, "reason", None))
     author = _profile_author() if reason else None
     suffix = f": {reason}" if reason else ""
-    from tools.kanban_tools import _resolve_notify_target
-
-    target = _resolve_notify_target()
-    if target is not None and target["notifier_profile"] != _profile_author():
-        # The chat belongs to another profile's delivery context: unblock without subscribing it.
-        target = None
     with kbc.connect_closing() as conn:
         op = _commented(conn, reason, author, "UNBLOCK", lambda tid: kb.unblock_task(
-            conn, tid, expected_event_id=expected_event_id, notify_target=target),
+            conn, tid, expected_event_id=expected_event_id),
             after=expected_event_id is not None)
         return _bulk_apply(ids, op, lambda tid: f"Unblocked {tid}{suffix}",
                            lambda tid: f"cannot unblock {tid} (not blocked, scheduled or block-loop triage?)")

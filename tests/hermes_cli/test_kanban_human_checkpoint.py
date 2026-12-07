@@ -86,25 +86,18 @@ def test_checkpoint_reaches_passive_notifier_without_wake(board):
     assert not notice.wake_kinds
 
 
-def test_guarded_resume_subscribes_requester_only_on_success(board):
+def test_guarded_resume_honours_event_guard_and_leaves_subscribers_alone(board):
     conn, task_id = board
     kbn.add_notify_sub(conn, task_id=task_id, platform="telegram", chat_id="older",
                        thread_id="topic", delivery_mode="notify")
     assert kb.block_task(conn, task_id, reason="needs decision")
     observed = kb.list_events(conn, task_id)[-1].id
-    target = {"platform": "slack", "chat_id": "C2", "thread_id": "T2",
-              "user_id": "U2", "notifier_profile": "worker", "delivery_mode": "notify+wake",
-              "delivery_metadata": {"scope_id": "W2", "parent_chat_id": "C2"}}
-    assert not kb.unblock_task(conn, task_id, expected_event_id=observed - 1,
-                               notify_target=target)
-    assert len(kbn.list_notify_subs(conn)) == 1
-    assert kb.unblock_task(conn, task_id, expected_event_id=observed, notify_target=target)
+    assert not kb.unblock_task(conn, task_id, expected_event_id=observed - 1)
+    assert kb.get_task(conn, task_id).status == "blocked"
+    assert kb.unblock_task(conn, task_id, expected_event_id=observed)
+    assert kb.get_task(conn, task_id).status == "ready"
     subs = kbn.list_notify_subs(conn)
-    assert len(subs) == 2
-    assert next(s for s in subs if s["chat_id"] == "older")["delivery_mode"] == "notify"
-    new = next(s for s in subs if s["chat_id"] == "C2")
-    assert (new["thread_id"], new["user_id"], new["notifier_profile"]) == ("T2", "U2", "worker")
-    assert new["delivery_metadata"]["scope_id"] == "W2"
+    assert [(s["chat_id"], s["delivery_mode"]) for s in subs] == [("older", "notify")]
 
 
 def test_response_loss_after_remote_apply_is_held_across_restart(board):
@@ -163,12 +156,14 @@ def test_response_loss_after_remote_apply_is_held_across_restart(board):
         assert kb.list_events(reader, task_id)[-1].id in sub["checkpoint_pending_event_ids"]
 
 
-@pytest.mark.parametrize("platform,chat,thread,session_key,expected_platform", [
-    ("slack", "C4", "T4", "", "slack"),
-    ("telegram", "42", "topic-4", "", "telegram"),
-    ("", "", "", "desktop-4", "tui"),
+@pytest.mark.parametrize("platform,chat,thread,session_key", [
+    ("slack", "C4", "T4", ""),
+    ("telegram", "42", "topic-4", ""),
+    ("", "", "", "desktop-4"),
 ])
-def test_real_unblock_tool_subscribes_exact_origin(board, platform, chat, thread, session_key, expected_platform):
+def test_real_unblock_tool_never_subscribes_the_caller(board, platform, chat, thread, session_key):
+    """Who hears about a task is decided at create time or by an explicit subscribe, never as a
+    side effect of unblocking it (HF-917: each unblocking chat became another waker)."""
     conn, task_id = board
     assert kb.block_task(conn, task_id, reason="human decision")
     observed = kb.list_events(conn, task_id)[-1].id
@@ -181,11 +176,24 @@ def test_real_unblock_tool_subscribes_exact_origin(board, platform, chat, thread
         assert out.get("ok") is True, out
     finally:
         clear_session_vars(tokens)
-    subs = kbn.list_notify_subs(conn, task_id)
-    assert len(subs) == 1
-    assert (subs[0]["platform"], subs[0]["chat_id"], subs[0]["thread_id"]) == (
-        expected_platform, chat or session_key, thread)
-    assert subs[0]["notifier_profile"] == "worker"
+    assert kb.get_task(conn, task_id).status == "ready"
+    assert kbn.list_notify_subs(conn, task_id) == []
+
+
+def test_unblock_from_a_second_chat_keeps_exactly_one_waker(board):
+    conn, task_id = board
+    kbn.add_notify_sub(conn, task_id=task_id, platform="slack", chat_id="C1",
+                       thread_id="T1", delivery_mode="notify+wake")
+    assert kb.block_task(conn, task_id, reason="human decision")
+    tokens = set_session_vars(platform="telegram", chat_id="42", thread_id="topic-2",
+                              user_id="person-2", profile="worker")
+    try:
+        out = json.loads(registry.dispatch("kanban_unblock", {"task_id": task_id}))
+        assert out.get("ok") is True, out
+    finally:
+        clear_session_vars(tokens)
+    assert [(s["platform"], s["chat_id"], s["delivery_mode"])
+            for s in kbn.list_notify_subs(conn, task_id)] == [("slack", "C1", "notify+wake")]
 
 
 def test_foreign_session_profile_cannot_attach_to_resume(board):
@@ -205,7 +213,7 @@ def test_foreign_session_profile_cannot_attach_to_resume(board):
     assert kbn.list_notify_subs(conn, task_id) == []
 
 
-def test_cli_resume_captures_requesting_thread_only_after_guarded_success(board):
+def test_cli_unblock_resumes_without_subscribing_the_requesting_thread(board):
     from hermes_cli.kanban import _cmd_unblock
 
     conn, task_id = board
@@ -216,14 +224,13 @@ def test_cli_resume_captures_requesting_thread_only_after_guarded_success(board)
     try:
         args = Namespace(task_ids=[task_id], expected_event_id=observed - 1, reason=None)
         assert _cmd_unblock(args) == 1
-        assert kbn.list_notify_subs(conn, task_id) == []
+        assert kb.get_task(conn, task_id).status == "blocked"
         args.expected_event_id = observed
         assert _cmd_unblock(args) == 0
     finally:
         clear_session_vars(tokens)
-    assert [(s["platform"], s["chat_id"], s["thread_id"], s["user_id"])
-            for s in kbn.list_notify_subs(conn, task_id)] == [
-                ("telegram", "42", "topic-cli", "person-cli")]
+    assert kb.get_task(conn, task_id).status == "ready"
+    assert kbn.list_notify_subs(conn, task_id) == []
 
 
 def test_known_unsent_checkpoint_retries_through_existing_consumer(board, monkeypatch):
