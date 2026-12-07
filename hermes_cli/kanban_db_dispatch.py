@@ -969,6 +969,49 @@ def _protocol_violation_streak(conn: sqlite3.Connection, task_id: str) -> int:
     return streak
 
 
+# A gateway stop or restart (or a user's Stop) interrupts a running worker through no fault of
+# the card (``owner_interrupted``), so it is not charged against ``failure_limit``: on a busy
+# restart day a long card would otherwise block after a handful of planned restarts. A card
+# that keeps being interrupted (one that restarts its own gateway) is still bounded by this
+# separate cap, counted by ``_owner_interrupt_count``. Per-task ``max_retries`` does not apply.
+_OWNER_INTERRUPT_LIMIT = 8
+
+# Run outcomes that mean the card moved on since its last interruption: they end the count.
+_OWNER_INTERRUPT_RESET_OUTCOMES = frozenset(
+    {"completed", "review_requested", "changes_requested", "blocked"})
+
+
+def _owner_interrupt_count(conn: sqlite3.Connection, task_id: str) -> int:
+    """Count the task's owner-interrupted runs since it last moved on.
+
+    Walks closed runs newest-first (including the one ``detect_crashed_workers``
+    just closed) and counts ``crashed`` runs marked ``owner_interrupted`` in their
+    metadata. A run that completed, requested or returned a review, or blocked
+    ends the walk, and so does an operator unblock (runs started before the latest
+    ``unblocked`` event are not counted). Other failures (crashes, timeouts,
+    protocol violations, rate limits) are neutral: they have their own budgets,
+    and alternating with them must not reset this one.
+    """
+    since = conn.execute(
+        "SELECT MAX(created_at) FROM task_events WHERE task_id = ? AND kind = 'unblocked'",
+        (task_id,),
+    ).fetchone()[0]
+    rows = conn.execute(
+        "SELECT outcome, metadata FROM task_runs "
+        "WHERE task_id = ? AND ended_at IS NOT NULL AND (? IS NULL OR started_at >= ?) "
+        "ORDER BY id DESC LIMIT ?",
+        (task_id, since, since, _PROTOCOL_VIOLATION_SCAN_LIMIT),
+    ).fetchall()
+    count = 0
+    for row in rows:
+        outcome = row["outcome"] or ""
+        if outcome in _OWNER_INTERRUPT_RESET_OUTCOMES:
+            break
+        if outcome == "crashed" and _kb._json_dict(row["metadata"]).get("owner_interrupted"):
+            count += 1
+    return count
+
+
 WORKER_OUTPUT_SEP = " Worker's last output: "  # dead-worker error text: our words, then the worker's
 _PROTOCOL_VIOLATION_ERROR = (
     # Worker subprocess returned 0 but its task is still ``running`` in the DB — it exited without calling
@@ -1221,11 +1264,11 @@ def _reclaim_dead_workers(conn: sqlite3.Connection, board: Optional[str] = None)
                 "outcome": dead.run_outcome,
                 "retry_status": retry_status,
             })
-            if dead.rate_limited or dead.protocol_violation:
+            if dead.rate_limited or dead.protocol_violation or dead.event_payload.get("owner_interrupted"):
                 # Stamp last_failure_error WITHOUT touching ``consecutive_failures``
                 # for the board UI and the retry worker (``check_respawn_guard``
                 # judges a rate-limited run by its outcome, not this text); a
-                # below-budget protocol violation never reaches
+                # below-budget protocol violation or owner interruption never reaches
                 # ``_record_task_failure``, which stamps this column otherwise.
                 conn.execute(
                     "UPDATE tasks SET last_failure_error = ? WHERE id = ?",
@@ -1253,8 +1296,11 @@ def _account_crashes(
 
     A crash its owner recorded as an interrupted turn (``owner_interrupted``: a
     gateway stop or restart, or a user's Stop) never counts toward the systemic
-    trip: one stop interrupts every running worker with the same error, and
-    that says nothing about the host. It is still charged like any crash.
+    trip (one stop interrupts every running worker with the same error, and
+    that says nothing about the host) and is not charged against
+    ``failure_limit``. Its own cap (``_OWNER_INTERRUPT_LIMIT`` interruptions
+    since the card last moved on) blocks a card that keeps being interrupted,
+    sticky, so a card restarting its own gateway cannot loop forever.
     """
     auto_blocked: list[str] = []
     fp_counts: dict[str, int] = {}
@@ -1309,9 +1355,30 @@ def _account_crashes(
                 end_run=False,
                 event_payload_extra={"pid": pid, "claimer": claimer, "terminal_provider": True},
             )
+        elif dead.event_payload.get("owner_interrupted"):
+            interrupts = _owner_interrupt_count(conn, tid)
+            if interrupts < _OWNER_INTERRUPT_LIMIT:
+                # Already back at ``ready`` with the error stamped; not charged.
+                continue
+            tripped = _record_task_failure(
+                conn, tid,
+                error=(f"interrupted by a gateway stop or restart {interrupts} times without "
+                       "finishing; the card may be restarting its own gateway. Check it, then "
+                       f"unblock. Last: {error_text}"),
+                outcome="crashed",
+                failure_limit=_OWNER_INTERRUPT_LIMIT,
+                force_trip=True,
+                release_claim=False,
+                end_run=False,
+                event_payload_extra={
+                    "pid": pid,
+                    "claimer": claimer,
+                    "owner_interrupts": interrupts,
+                    "owner_interrupt_limit": _OWNER_INTERRUPT_LIMIT,
+                },
+            )
         else:
-            is_systemic = (not dead.event_payload.get("owner_interrupted")
-                           and fp_counts.get(_error_fingerprint(error_text), 0) >= 3)
+            is_systemic = fp_counts.get(_error_fingerprint(error_text), 0) >= 3
             extra = {"pid": pid, "claimer": claimer}
             if is_systemic:
                 # Trips at 1, below any ``failure_limit``: hold it for an operator.

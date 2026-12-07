@@ -319,14 +319,15 @@ def _owner_interrupted(board, tid: str) -> int:
 
 
 def test_a_gateway_stop_that_interrupts_many_workers_is_not_a_systemic_failure(board):
-    """Three workers one stop interrupted share an error; each is charged once, none is held."""
+    """Three workers one stop interrupted share an error; none is charged, none is held."""
     tids = ["t_stop_a", "t_stop_b", "t_stop_c"]
     runs = [_owner_interrupted(board, tid) for tid in tids]
     board.tick(failure_limit=4)
     for tid, run_id in zip(tids, runs):
         row = board.state(tid)
         assert row["status"] == "ready"
-        assert row["consecutive_failures"] == 1
+        assert row["consecutive_failures"] == 0
+        assert "owner admission settled interrupted" in row["last_failure_error"]
         assert "owner admission settled interrupted" in board.run(run_id)["error"]
     assert board.conn.execute(
         "SELECT count(*) FROM task_events WHERE kind='gave_up'").fetchone()[0] == 0
@@ -346,7 +347,7 @@ def test_three_identical_unexplained_crashes_still_trip_the_systemic_breaker(boa
 def test_a_crash_is_booked_against_the_configured_failure_limit(board):
     """``kanban.failure_limit`` reaches the crash sweep: a crash under it never trips the breaker
     (no ``gave_up`` and block that a later promotion has to undo)."""
-    _owner_interrupted(board, "t_budget")
+    board.running("t_budget", claim_expires_in=900, heartbeat_age=30, owner=False)
     board.conn.execute("UPDATE tasks SET consecutive_failures = 2 WHERE id = 't_budget'")
     board.conn.commit()
     board.tick(failure_limit=4)
@@ -354,3 +355,95 @@ def test_a_crash_is_booked_against_the_configured_failure_limit(board):
     assert (row["status"], row["consecutive_failures"]) == ("ready", 3)
     assert board.conn.execute(
         "SELECT count(*) FROM task_events WHERE task_id='t_budget' AND kind='gave_up'").fetchone()[0] == 0
+
+
+# --- an owner interruption is not charged against failure_limit; its own cap bounds it -----
+
+def _seed_closed_runs(board, tid: str, outcomes: list[str], *, start: int = NOW - 10_000) -> None:
+    """Closed runs for ``tid`` before its live one (lower ids, older starts).
+
+    ``"interrupted"`` is a crash its owner recorded as an interrupted turn; ``"crashed"`` is a
+    plain crash; anything else is that run outcome as-is.
+    """
+    for i, kind in enumerate(outcomes):
+        meta = {"owner_interrupted": True} if kind == "interrupted" else {}
+        outcome = "crashed" if kind == "interrupted" else kind
+        board.conn.execute(
+            "INSERT INTO task_runs (task_id, profile, status, outcome, metadata, started_at, ended_at) "
+            "VALUES (?, 'fan', ?, ?, ?, ?, ?)",
+            (tid, outcome, outcome, json.dumps(meta), start + i * 10, start + i * 10 + 5))
+    board.conn.commit()
+
+
+def _gave_up(board, tid: str) -> list[dict]:
+    return [json.loads(r[0]) for r in board.conn.execute(
+        "SELECT payload FROM task_events WHERE task_id = ? AND kind = 'gave_up'", (tid,))]
+
+
+def test_an_owner_interruption_is_not_charged_against_the_failure_limit(board):
+    """A card one failure short of ``kanban.failure_limit`` survives a gateway restart."""
+    _owner_interrupted(board, "t_long")
+    board.conn.execute("UPDATE tasks SET consecutive_failures = 3 WHERE id = 't_long'")
+    board.conn.commit()
+    board.tick(failure_limit=4)
+    row = board.state("t_long")
+    assert (row["status"], row["consecutive_failures"]) == ("ready", 3)
+    assert "owner admission settled interrupted" in row["last_failure_error"]
+    assert _gave_up(board, "t_long") == []
+
+
+def test_owner_interruptions_below_the_cap_keep_the_card_retrying(board):
+    _seed_closed_runs(board, "t_busy", ["interrupted"] * (kbd._OWNER_INTERRUPT_LIMIT - 2))
+    _owner_interrupted(board, "t_busy")
+    board.tick(failure_limit=4)
+    row = board.state("t_busy")
+    assert (row["status"], row["consecutive_failures"]) == ("ready", 0)
+    assert _gave_up(board, "t_busy") == []
+
+
+def test_owner_interruptions_at_the_cap_block_the_card_with_a_clear_reason(board):
+    """A card that keeps being interrupted (it may restart its own gateway) is held, sticky."""
+    assert kbd._OWNER_INTERRUPT_LIMIT == 8
+    _seed_closed_runs(board, "t_loop", ["interrupted"] * 7)
+    _owner_interrupted(board, "t_loop")
+    board.tick(failure_limit=4)
+    row = board.state("t_loop")
+    assert row["status"] == "blocked"
+    assert kb._has_sticky_block(board.conn, "t_loop")
+    assert "restarting its own gateway" in row["last_failure_error"]
+    [payload] = _gave_up(board, "t_loop")
+    assert (payload["owner_interrupts"], payload["owner_interrupt_limit"]) == (8, 8)
+
+
+def test_other_failures_do_not_reset_the_owner_interrupt_count(board):
+    """Plain crashes, timeouts and rate limits in between are neutral, so alternating with them
+    cannot keep a self-interrupting card under the cap forever."""
+    _seed_closed_runs(board, "t_mixed", ["interrupted", "crashed", "interrupted", "timed_out",
+                                         "interrupted", "rate_limited", "interrupted",
+                                         "interrupted", "interrupted", "interrupted"])
+    _owner_interrupted(board, "t_mixed")
+    board.tick(failure_limit=4)
+    assert board.state("t_mixed")["status"] == "blocked"
+    [payload] = _gave_up(board, "t_mixed")
+    assert payload["owner_interrupts"] == 8
+
+
+@pytest.mark.parametrize("progress", ["completed", "review_requested", "changes_requested", "blocked"])
+def test_progress_resets_the_owner_interrupt_count(board, progress):
+    _seed_closed_runs(board, "t_progress", ["interrupted"] * 7 + [progress])
+    _owner_interrupted(board, "t_progress")
+    board.tick(failure_limit=4)
+    assert board.state("t_progress")["status"] == "ready"
+    assert _gave_up(board, "t_progress") == []
+
+
+def test_an_operator_unblock_resets_the_owner_interrupt_count(board):
+    """After the cap trips and an operator unblocks, the next restart does not re-trip at once."""
+    _seed_closed_runs(board, "t_unblocked", ["interrupted"] * 8)
+    run_id = _owner_interrupted(board, "t_unblocked")
+    board.event("t_unblocked", None, "unblocked", {}, NOW - 200)  # before the live run started
+    board.conn.commit()
+    board.tick(failure_limit=4)
+    assert board.state("t_unblocked")["status"] == "ready"
+    assert board.run(run_id)["outcome"] == "crashed"
+    assert _gave_up(board, "t_unblocked") == []
