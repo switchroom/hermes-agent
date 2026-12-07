@@ -83,7 +83,13 @@ class _Board:
         self.conn.execute(
             "INSERT INTO tasks (id, title, assignee, status, created_at, claim_lock, claim_expires, "
             "worker_pid, worker_started_at, last_heartbeat_at, current_run_id, started_at, priority) "
-            "VALUES (?, ?, 'fan', 'running', ?, ?, ?, ?, ?, ?, ?, ?, 5)",
+            "VALUES (?, ?, 'fan', 'running', ?, ?, ?, ?, ?, ?, ?, ?, 5) "
+            # A later attempt on the same card keeps its failure counters.
+            "ON CONFLICT(id) DO UPDATE SET status = 'running', claim_lock = excluded.claim_lock, "
+            "claim_expires = excluded.claim_expires, worker_pid = excluded.worker_pid, "
+            "worker_started_at = excluded.worker_started_at, "
+            "last_heartbeat_at = excluded.last_heartbeat_at, "
+            "current_run_id = excluded.current_run_id, started_at = excluded.started_at",
             (tid, tid, NOW - 86400, lock, NOW + claim_expires_in,
              worker_pid if record_worker_pid else None,
              FINGERPRINT if record_worker_pid else None,
@@ -319,14 +325,14 @@ def _owner_interrupted(board, tid: str) -> int:
 
 
 def test_a_gateway_stop_that_interrupts_many_workers_is_not_a_systemic_failure(board):
-    """Three workers one stop interrupted share an error; each is charged once, none is held."""
+    """Three workers one stop interrupted share an error; none is held or charged."""
     tids = ["t_stop_a", "t_stop_b", "t_stop_c"]
     runs = [_owner_interrupted(board, tid) for tid in tids]
     board.tick(failure_limit=4)
     for tid, run_id in zip(tids, runs):
         row = board.state(tid)
         assert row["status"] == "ready"
-        assert row["consecutive_failures"] == 1
+        assert row["consecutive_failures"] == 0
         assert "owner admission settled interrupted" in board.run(run_id)["error"]
     assert board.conn.execute(
         "SELECT count(*) FROM task_events WHERE kind='gave_up'").fetchone()[0] == 0
@@ -346,7 +352,7 @@ def test_three_identical_unexplained_crashes_still_trip_the_systemic_breaker(boa
 def test_a_crash_is_booked_against_the_configured_failure_limit(board):
     """``kanban.failure_limit`` reaches the crash sweep: a crash under it never trips the breaker
     (no ``gave_up`` and block that a later promotion has to undo)."""
-    _owner_interrupted(board, "t_budget")
+    board.running("t_budget", claim_expires_in=900, heartbeat_age=30, owner=False)
     board.conn.execute("UPDATE tasks SET consecutive_failures = 2 WHERE id = 't_budget'")
     board.conn.commit()
     board.tick(failure_limit=4)
@@ -354,3 +360,48 @@ def test_a_crash_is_booked_against_the_configured_failure_limit(board):
     assert (row["status"], row["consecutive_failures"]) == ("ready", 3)
     assert board.conn.execute(
         "SELECT count(*) FROM task_events WHERE task_id='t_budget' AND kind='gave_up'").fetchone()[0] == 0
+
+
+# --- a restart is a free retry, up to a cap ------------------------------------------------
+
+def _gave_up(board, tid: str) -> int:
+    return board.conn.execute(
+        "SELECT count(*) FROM task_events WHERE task_id = ? AND kind = 'gave_up'", (tid,)).fetchone()[0]
+
+
+def test_repeated_gateway_restarts_never_charge_or_block_a_card(board):
+    """Five restarts in a row interrupt the same card: it is never charged and never blocked."""
+    for _ in range(5):
+        run_id = _owner_interrupted(board, "t_long")
+        board.tick(failure_limit=2)
+        row = board.state("t_long")
+        assert (row["status"], row["consecutive_failures"]) == ("ready", 0)
+        assert json.loads(board.run(run_id)["metadata"])["owner_interrupted"] is True
+        assert "owner admission settled interrupted" in row["last_failure_error"]
+    assert _gave_up(board, "t_long") == 0
+
+
+def test_interrupts_past_the_free_retries_are_charged_and_block_at_the_limit(board):
+    """A card that keeps restarting its own gateway cannot loop forever."""
+    for _ in range(kbd.OWNER_INTERRUPT_FREE_RETRIES):
+        _owner_interrupted(board, "t_loop")
+        board.tick(failure_limit=2)
+    assert board.state("t_loop")["consecutive_failures"] == 0
+    _owner_interrupted(board, "t_loop")
+    board.tick(failure_limit=2)
+    assert (board.state("t_loop")["status"], board.state("t_loop")["consecutive_failures"]) == ("ready", 1)
+    _owner_interrupted(board, "t_loop")
+    board.tick(failure_limit=2)
+    row = board.state("t_loop")
+    assert (row["status"], row["consecutive_failures"]) == ("blocked", 2)
+    assert _gave_up(board, "t_loop") == 1
+
+
+def test_an_unexplained_crash_is_still_charged_after_free_interrupts(board):
+    """Free interrupts leave the breaker armed for a crash the owner did not explain."""
+    _owner_interrupted(board, "t_mixed")
+    board.tick(failure_limit=2)
+    board.running("t_mixed", claim_expires_in=900, heartbeat_age=30, owner=False)
+    board.tick(failure_limit=2)
+    row = board.state("t_mixed")
+    assert (row["status"], row["consecutive_failures"]) == ("ready", 1)
