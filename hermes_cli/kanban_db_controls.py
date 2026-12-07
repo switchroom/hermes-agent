@@ -44,23 +44,17 @@ def _block_parked(conn, task_id, row, reason, kind, expected_run_id, expected_ev
 def block_task(
     conn: sqlite3.Connection, task_id: str, *, reason: Optional[str] = None,
     kind: Optional[str] = None, expected_run_id: Optional[int] = None,
-    expected_event_id: Optional[int] = None, count_recurrence: bool = True,
-    source: Optional[str] = None,
+    expected_event_id: Optional[int] = None,
 ) -> bool:
     """Commit the guarded block (see ``_block_task``). A running card's managed turn sees its run
     end through the worker's own run watch, which asks its owner for the native interrupt.
-
-    ``count_recurrence=False`` is for a block nobody asked for (the dispatcher
-    parking a card): it neither counts toward nor erases the block-loop history.
-    ``source`` marks the ``blocked`` event so its owner can find the block again.
     """
     return _block_task(conn, task_id, reason=reason, kind=kind, expected_run_id=expected_run_id,
-                       expected_event_id=expected_event_id, count_recurrence=count_recurrence, source=source)
+                       expected_event_id=expected_event_id)
 
 
 def _block_task(
     conn: sqlite3.Connection, task_id: str, *, reason, kind, expected_run_id, expected_event_id,
-    count_recurrence: bool = True, source: Optional[str] = None,
 ) -> bool:
     """Block active work; an explicit ``needs_input`` also stops queued work.
 
@@ -105,10 +99,7 @@ def _block_task(
         new_status, event_kind, set_sql, params, payload = kb._route_block(
             kind, reason, source_status, prev_kind=kb._row_get(cur_row, "block_kind"),
             prev_recurrences=int(kb._row_get(cur_row, "block_recurrences") or 0),
-            count=count_recurrence,
         )
-        if source:
-            payload["source"] = source
         if rekind_reason:
             payload["requested_kind"] = requested_kind
             payload["rekind_reason"] = rekind_reason
@@ -139,7 +130,7 @@ def _block_task(
 
 def _route_block(
     kind: Optional[str], reason: Optional[str], source_status: str, *,
-    prev_kind: Optional[str], prev_recurrences: int, count: bool = True,
+    prev_kind: Optional[str], prev_recurrences: int,
 ) -> tuple[str, str, str, tuple, dict]:
     """Resolve the existing dependency lane and block-loop policy."""
     from hermes_cli import kanban_db as kb
@@ -147,10 +138,10 @@ def _route_block(
     payload = {"reason": reason, "kind": kind, "source_status": source_status}
     if kind == "dependency":
         return "todo", "dependency_wait", "block_kind    = ?", (kind,), payload
-    recurrences = (prev_recurrences if prev_kind == kind else 0) + (1 if count else 0)
+    recurrences = (prev_recurrences if prev_kind == kind else 0) + 1
     set_sql = "block_kind    = ?,\n                       block_recurrences = ?"
     payload = {"reason": reason, "kind": kind, "recurrences": recurrences, "source_status": source_status}
-    if count and recurrences >= kb.BLOCK_RECURRENCE_LIMIT:
+    if recurrences >= kb.BLOCK_RECURRENCE_LIMIT:
         payload["limit"] = kb.BLOCK_RECURRENCE_LIMIT
         return "triage", "block_loop_detected", set_sql, (kind, recurrences), payload
     return "blocked", "blocked", set_sql, (kind, recurrences), payload
@@ -171,7 +162,6 @@ def _triaged_by_block_loop(conn: sqlite3.Connection, task_id: str) -> bool:
 
 def unblock_task(
     conn: sqlite3.Connection, task_id: str, *, expected_event_id: Optional[int] = None,
-    request_id: Optional[str] = None,
 ) -> bool:
     """Resume blocked/scheduled work, optionally only from its observed event.
     A card the block-loop breaker sent to ``triage`` resumes the same way.
@@ -179,17 +169,9 @@ def unblock_task(
     Callers preparing an activation retain their original event token across
     retries. Reading a fresh token after a newer Stop is a new resume decision,
     not a safe retry. The guard runs before any dangling-run recovery.
-
-    A caller may label a guarded transition with ``request_id``. The existing
-    native event retains that label and its observed predecessor so a lost
-    response can be reconciled without mistaking another operator's resume
-    for this request. The label is provenance, not permission or a new grant.
     """
     from hermes_cli import kanban_db as kb
 
-    if request_id is not None and (expected_event_id is None or not isinstance(request_id, str)
-                                   or not request_id.strip() or len(request_id) > 200):
-        raise ValueError("request_id requires an event guard and a nonempty label of at most 200 characters")
     now = int(time.time())
     with kb.write_txn(conn):
         if not _event_matches(conn, task_id, expected_event_id):
@@ -222,7 +204,5 @@ def unblock_task(
             return False
         payload = ({"status": new_status, "resume_status": resume_status}
                    if new_status != "ready" or resume_status != "ready" else None)
-        if request_id is not None:
-            payload = {**(payload or {}), "request_id": request_id, "expected_event_id": expected_event_id}
         kb._append_event(conn, task_id, "unblocked", payload)
         return True
