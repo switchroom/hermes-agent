@@ -1593,7 +1593,7 @@ class SessionAuthority:
                 epoch=self.epoch, session_id=ref.session_id, gate=self.gate_refusal(), head=head), then=stamp)
         # The claim and execution stamp must order with Stop and session mutations. The viewer's
         # storage reads can wait outside both gates, after Stop can latch this exact generation.
-        if row:
+        if row and row != 'held':  # 'held': the claim went back to the queue, nothing started to refresh
             refresh = track_mutation(self, self._publish_pending_off_loop(ref, live, row['generation']))
             await asyncio.shield(refresh)
         # Input scheduled while this claim's transaction ran may postdate its read: re-read
