@@ -232,8 +232,9 @@ class DurableTurnLease:
     def refresh_tick(self):
         """One periodic renewal (every ``refresh_interval`` via the shared scheduler). A real
         miss (rowcount 0) or any other error interrupts the turn. A SQLite lock, or a gateway
-        owner that is briefly unreachable from a managed worker, is a missed tick only while the next attempt still lands before ``_authority_deadline``. Returning
-        False stops the timer.
+        owner that is briefly unreachable from a managed worker, is a missed tick only while
+        the next attempt still lands before ``_authority_deadline``. Returning False stops
+        the timer.
 
         Acquisition reclaims a row once ``expires_at <= now``, even if the old process is
         alive. Holder-qualified release does not block that path, so a run of lock errors
