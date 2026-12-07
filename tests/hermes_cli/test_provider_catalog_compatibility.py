@@ -1,4 +1,8 @@
-"""Provider profiles must not redefine existing catalog/overlay routing contracts."""
+"""Provider profiles must not redefine existing catalog/overlay routing contracts.
+
+A models.dev entry adds the profile's own credential and endpoint names to the catalog entry
+(Nous 468d7b29c4); it still never replaces the overlay's transport, base URL, aggregator or auth type.
+"""
 
 from types import SimpleNamespace
 
@@ -22,6 +26,9 @@ def test_catalog_and_overlay_contract_survives_registered_profile(provider, cano
     overlay = catalog.HERMES_OVERLAYS.get(canonical, catalog.HermesOverlay())
 
     resolved = catalog.get_provider(provider, allow_network=False)
+    profile = catalog._plugin_profile_pdef(canonical)
+    profile = profile if profile is not None and profile.id == canonical else None
+    profile_env = profile.api_key_env_vars if profile else ()
 
     assert resolved is not None
     assert resolved.id == canonical
@@ -29,8 +36,8 @@ def test_catalog_and_overlay_contract_survives_registered_profile(provider, cano
     assert resolved.name == info.name
     assert resolved.transport == overlay.transport
     assert resolved.base_url == (overlay.base_url_override or info.api)
-    assert resolved.base_url_env_var == overlay.base_url_env_var
-    assert resolved.api_key_env_vars == tuple(dict.fromkeys((*info.env, *overlay.extra_env_vars)))
+    assert resolved.base_url_env_var == (overlay.base_url_env_var or (profile.base_url_env_var if profile else ""))
+    assert resolved.api_key_env_vars == tuple(dict.fromkeys((*info.env, *profile_env, *overlay.extra_env_vars)))
     assert resolved.is_aggregator == overlay.is_aggregator
     assert resolved.auth_type == overlay.auth_type
     assert resolved.doc == info.doc

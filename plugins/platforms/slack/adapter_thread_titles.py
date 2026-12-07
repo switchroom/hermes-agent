@@ -57,7 +57,7 @@ def _log_title_failure(what: str, exc: BaseException) -> bool:
     if code:
         logger.warning("[Slack] %s failed: %s", what, code)
     else:
-        logger.warning("[Slack] %s failed: %s", what, type(exc).__name__, exc_info=True)
+        logger.warning("[Slack] %s failed: %s", what, type(exc).__name__, exc_info=exc)
     return False
 
 
