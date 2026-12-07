@@ -110,20 +110,30 @@ def daemon(root, home, env, *, barrier, fixture='local_recovery_daemon.py'):
             assert desc.get('state') == 'ready', log.read()
             yield proc, desc
         finally:
-            # The gateway installs plugins beside its start through child processes (uv builds into
-            # HERMES_HOME); killing only the daemon leaves them writing while the caller deletes it, so
-            # take every descendant (killed before the daemon, while the parent links still exist).
-            try:
-                tree = psutil.Process(proc.pid).children(recursive=True)
-            except psutil.Error:
-                tree = []
-            for child in tree:  # before the daemon: a reparented orphan is outside the test's process subtree
-                with suppress(psutil.Error):
-                    child.kill()
-            if proc.poll() is None:
-                proc.kill()
-            psutil.wait_procs(tree, timeout=10)
-            proc.wait(timeout=10)
+            kill_tree(proc)
+
+
+def kill_tree(proc):
+    # The gateway installs plugins beside its start through child processes (uv builds into
+    # HERMES_HOME); killing only the daemon leaves them writing while the caller deletes it, so
+    # take every descendant, deepest first, while the parent links still exist: killing a worker
+    # before its own children reparents them to init, outside the test's process subtree, where the
+    # live-system guard refuses the next kill. psutil lists parents before their children.
+    try:
+        tree = psutil.Process(proc.pid).children(recursive=True)
+    except psutil.Error:
+        tree = []
+    killed = []
+    for child in reversed(tree):
+        with suppress(psutil.Error):
+            # A pass the gateway hands to init on purpose (the scratch prune) has already left.
+            if any(ancestor.pid == proc.pid for ancestor in child.parents()):
+                child.kill()
+                killed.append(child)
+    if proc.poll() is None:
+        proc.kill()
+    psutil.wait_procs(killed, timeout=10)
+    proc.wait(timeout=10)
 
 
 def probe(tmp_path):
