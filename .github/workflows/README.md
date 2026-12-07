@@ -299,9 +299,15 @@ ones. OSV runs on a weekly schedule.
 - **Release mode:** every required job must be `success`. The PR-only checks are steps of `repo-guards`, which
   runs on every event, so they never reach the gate as a skip.
 
-Branch protection requires only this check. The `(v2)` suffix is deliberate.
-When a new job joins the required set, bump the version here and in the
-`protect-main` ruleset together, so old greens on open PRs stop counting.
+Branch protection requires only this check. When a new job joins the
+required set, rename the check here and in the `main: pipeline gate` ruleset
+together, so old greens on open PRs stop counting.
+
+`main` merges through a GitHub merge queue (squash, one PR per merge). The
+ruleset does not require a branch to be up to date with `main`: the queue's
+`merge_group` run tests the PR on top of current `main` instead, so nobody
+runs update-branch. Enqueue a reviewed PR with
+`gh pr merge <n> --auto --match-head-commit <sha>`.
 
 ### Release mode (`inputs.release == true`)
 
