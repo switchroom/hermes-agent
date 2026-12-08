@@ -19,6 +19,19 @@ import type { ChatBarState } from './types'
 const setApprovalModeForProfile = vi.hoisted(() => vi.fn(async () => {}))
 const setActiveProject = vi.hoisted(() => vi.fn(async () => {}))
 const toggleReview = vi.hoisted(() => vi.fn())
+// What the git bridge reports for each cwd. The store re-probes a mounted rail ~100ms after it
+// registers; with no bridge that probe clears the seeded status, the Git section unmounts mid-test
+// and takes the open branch menu with it (a flake that only shows on a loaded runner). Answering
+// the probe with the seed keeps the store's real refresh path and makes it idempotent.
+const repoStatusFixture = vi.hoisted(() => new Map<string, unknown>())
+
+vi.mock('@/lib/desktop-git', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  desktopGit: () => ({
+    repoStatus: async (cwd: string) => repoStatusFixture.get(cwd) ?? null,
+    worktreeList: async () => []
+  })
+}))
 
 vi.mock('@/store/approval-mode', async importOriginal => {
   const actual = await importOriginal<Record<string, unknown>>()
@@ -107,23 +120,24 @@ function Harness({
 }
 
 function seedRepoStatus() {
-  $repoStatusByCwd.set({
-    '/home/user/hermes-desktop': {
-      added: 12,
-      ahead: 0,
-      behind: 0,
-      branch: 'bb/hitbox',
-      changed: 1,
-      conflicted: 0,
-      defaultBranch: 'main',
-      detached: false,
-      files: [],
-      removed: 3,
-      staged: 0,
-      unstaged: 1,
-      untracked: 0
-    }
-  })
+  const status = {
+    added: 12,
+    ahead: 0,
+    behind: 0,
+    branch: 'bb/hitbox',
+    changed: 1,
+    conflicted: 0,
+    defaultBranch: 'main',
+    detached: false,
+    files: [],
+    removed: 3,
+    staged: 0,
+    unstaged: 1,
+    untracked: 0
+  }
+
+  repoStatusFixture.set('/home/user/hermes-desktop', status)
+  $repoStatusByCwd.set({ '/home/user/hermes-desktop': status })
 }
 
 describe('ComposerCompactControlsSheet (HADESK-369)', () => {
@@ -160,6 +174,7 @@ describe('ComposerCompactControlsSheet (HADESK-369)', () => {
     $approvalModes.set({})
     $modelPickerOpen.set(false)
     $repoStatusByCwd.set({})
+    repoStatusFixture.clear()
     $worktreeDialog.set(null)
     toggleReview.mockClear()
   })
