@@ -195,7 +195,7 @@ def unblock_task(
         # Leaving block-loop triage restarts the loop count: the operator has
         # answered the loop, so the next distinct block must not re-triage at once.
         cur = conn.execute(
-            "UPDATE tasks SET status = ?, current_run_id = NULL, "
+            "UPDATE tasks SET status = ?, current_run_id = NULL, scheduled_until = NULL, "
             "consecutive_failures = 0, last_failure_error = NULL, "
             "block_recurrences = CASE WHEN status = 'triage' THEN 0 ELSE block_recurrences END "
             f"WHERE id = ? AND status IN ({', '.join('?' for _ in statuses)})", (new_status, task_id, *statuses),
