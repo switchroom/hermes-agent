@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import time
 import re
 from functools import partial
 from pathlib import Path
@@ -602,10 +601,6 @@ _EVENT_FORMATTERS: dict[str, Callable[[Any, _KanbanNotification], tuple]] = {
 # --- Delivery of one claimed batch (one subscription, N events) ---
 
 
-class _DeliveryHeld(RuntimeError):
-    """An adapter refusal/unconfirmed receipt is not proof of a dead destination."""
-
-
 class _KanbanNotification:
     """Deliver one subscription's claimed events, then settle the cursor.
 
@@ -846,8 +841,7 @@ class _KanbanNotification:
         _send_res = None
         async def send_ping():
             nonlocal _send_res
-            reply = {"reply_to": metadata["reply_to"]} if metadata.get("reply_to") else {}
-            _send_res = await adapter.send(sub["chat_id"], msg, metadata=metadata, **reply)
+            _send_res = await adapter.send(sub["chat_id"], msg, metadata=metadata)
         if not await present_notification(send_ping, platform=self.platform_str, diagnostic=diagnostic_event(ev)):
             return False
         # SendResult(success=False) without an exception is a FAILED delivery
@@ -859,7 +853,7 @@ class _KanbanNotification:
 
                 if isinstance(adapter, LocalSessionAdapter):
                     return False  # The in-process stream refused admission before delivery.
-            raise _DeliveryHeld(f"adapter send() reported failure: {getattr(_send_res, 'error', None) or 'unknown error'}")
+            raise RuntimeError(f"adapter send() reported failure: {getattr(_send_res, 'error', None) or 'unknown error'}")
         logger.debug("kanban notifier: delivered %s event for %s to %s/%s on board %s",
                      ev.kind, self.task_id, self.platform_str, sub["chat_id"], self.board_slug)
         if ev.kind in _ARTIFACT_KINDS:
@@ -893,15 +887,7 @@ class _KanbanNotification:
             logger.debug("kanban notifier: artifact delivery for %s failed: %s", self.task_id, art_exc)
 
     async def _send_pings(self) -> bool:
-        """Send every text ping; False when delivery is held or failed."""
-        holds = getattr(self.runner, "_kanban_delivery_holds", None)
-        if holds is None:
-            holds = self.runner._kanban_delivery_holds = {}
-        hold_key = (self.board_slug, *self.sub_key)
-        attempts, retry_at = holds.get(hold_key, (0, 0))
-        if time.monotonic() < retry_at:
-            await self.rewind()
-            return False
+        """Send every text ping; False when a send failed (claim already rewound/dropped)."""
         for ev in self.d["events"]:
             msg = self.format_event(ev)
             if msg is None:
@@ -951,18 +937,6 @@ class _KanbanNotification:
                     **({"delivered": True} if ev.kind == "checkpoint" else {}),
                 ))
                 self.clear_failures()
-                holds.pop(hold_key, None)
-                attempts = 0
-            except _DeliveryHeld as exc:
-                # Durable custody remains in the subscription. Only retry timing
-                # is process-local, so a restart permits one fresh authorized try.
-                self.clear_failures()
-                delay = min(300, 30 * 2 ** min(attempts, 4))
-                holds[hold_key] = (min(attempts + 1, 4), time.monotonic() + delay)
-                logger.warning("kanban notifier: delivery held for %s on %s; subscription and cursor retained; retry in %ss: %s",
-                               self.task_id, self.platform_str, delay, exc)
-                await self.rewind()
-                return False
             except Exception as exc:
                 if ev.kind == "checkpoint":
                     logger.warning("kanban notifier: checkpoint send uncertain for %s on %s; retained for reconciliation: %s",
