@@ -6,6 +6,8 @@ bootstrap-installer-build.yml
 canary-release.yml
 catalog-core-imports.yml
 ci-review-comment.yml
+codeql-canaries.yml
+codeql.yml
 deploy-site.yml
 desktop-bundle-smoke.yml
 desktop-bundled-release.yml

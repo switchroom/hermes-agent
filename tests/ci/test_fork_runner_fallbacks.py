@@ -15,7 +15,6 @@ DISABLED = {
 }
 EXPECTED = {
     ".github/workflows/tests.yml": "ubuntu-latest-96-core",
-    ".github/workflows/e2e-desktop-core.yml": "ubuntu-latest-32-core",
     ".github/workflows/rust-tests.yml": "ubuntu-latest-32-core",
     ".github/workflows/js-tests.yml": "ubuntu-latest-32-core",
 }
