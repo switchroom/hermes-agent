@@ -117,6 +117,13 @@ def scratch(tmp_path, request):
         (units / "hermes-dashboard.service").write_text(_UNIT, encoding="utf-8")
     env = home_env(home, user)
     env["XDG_CONFIG_HOME"] = str(user / ".config")
+    # The backend shells out to ``gh`` (``gh auth token``) at its own pace; gh mints ``$XDG_STATE_HOME/gh/device-id``
+    # (default ``~/.local/state``) on first run, which would land inside the snapshotted account some runs and not
+    # others. Keep every state/cache/data dir a child may create, and gh's config dir, outside the account.
+    outside = tmp_path / "outside-account"
+    for name in ("STATE", "CACHE", "DATA"):
+        env[f"XDG_{name}_HOME"] = str(outside / name.lower())
+    env["GH_CONFIG_DIR"] = str(outside / "gh-config")
     port = free_port()
     log_path = tmp_path / "serve.log"
     with log_path.open("w") as log:
