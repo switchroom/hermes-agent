@@ -149,7 +149,7 @@ jobs:
       # image ID at the same time: ~60s + ~40s became max() not sum. Both are
       # gates; the step fails if either fails or the image ID changes.
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: switchroom/switchroom/.github/actions/agent-image-evidence@e9e56b4577b7f6efa48382c44bfef2c1bcad511d # main, switchroom#555
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@dabe330cb5f45bef744a02f24cbfeecae3d899b0 # main, switchroom#561
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json
@@ -286,7 +286,7 @@ jobs:
       # image ID at the same time: ~60s + ~40s became max() not sum. Both are
       # gates; the step fails if either fails or the image ID changes.
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: switchroom/switchroom/.github/actions/agent-image-evidence@e9e56b4577b7f6efa48382c44bfef2c1bcad511d # main, switchroom#555
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@dabe330cb5f45bef744a02f24cbfeecae3d899b0 # main, switchroom#561
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json
