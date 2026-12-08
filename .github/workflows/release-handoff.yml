@@ -55,7 +55,7 @@ jobs:
       # it writes. Pinned by commit; the step only resolves the directory.
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@e9e56b4577b7f6efa48382c44bfef2c1bcad511d # main, switchroom#555
+        uses: switchroom/switchroom/.github/actions/release-tools@dabe330cb5f45bef744a02f24cbfeecae3d899b0 # main, switchroom#561
 
       # A "Fork Agent Image" run concludes success even when its detect job
       # decided the push could not change the image (docs-only) and publish
