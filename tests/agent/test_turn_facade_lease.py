@@ -223,6 +223,65 @@ def test_refresh_tick_sqlite_lock_keeps_the_turn(kind):
     assert lease.stop.is_set() is False
 
 
+def _owner_exc(name):
+    from agent.runtime_session_store import WorkerOwnerUnavailable, WorkerReceiptTimeout
+
+    return {"owner_unavailable": WorkerOwnerUnavailable, "receipt_timeout": WorkerReceiptTimeout}[name]("owner_unavailable")
+
+
+@pytest.mark.parametrize("kind", ["client", "owner"])
+@pytest.mark.parametrize("exc_name", ["owner_unavailable", "receipt_timeout"])
+def test_refresh_tick_owner_stall_is_a_missed_tick_then_recovers(kind, exc_name):
+    """A managed worker renews through the owner's RPC. One unreachable-owner miss with authority
+    left must not interrupt, and the next successful renewal moves the deadline."""
+    db = _Db()
+    outcomes = [_owner_exc(exc_name), True]
+
+    def refresh(session_id, holder, **kwargs):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    db.refresh_session_turn_lease = refresh
+    lease, calls = _active_lease(db, kind)
+    lease._authority_deadline = before = time.time() + 120.0  # authority left, well short of a full TTL
+
+    assert lease.refresh_tick() is None
+    assert calls == [] and lease.interrupt_message is None and lease.stop.is_set() is False
+    assert lease._authority_deadline == before  # a miss never moves the deadline
+
+    assert lease.refresh_tick() is None
+    assert calls == []
+    assert lease._authority_deadline > before
+
+
+@pytest.mark.parametrize("kind", ["client", "owner"])
+def test_refresh_tick_owner_stall_through_the_deadline_still_interrupts(kind):
+    db = _Db()
+
+    def down(session_id, holder, **kwargs):
+        raise _owner_exc("owner_unavailable")
+
+    db.refresh_session_turn_lease = down
+    lease, calls = _active_lease(db, kind)
+    # The next attempt (one interval away) could not land before expiry: stop now.
+    lease._authority_deadline = time.time() + lease.refresh_interval
+
+    assert lease.refresh_tick() is False
+    assert calls == ["Session turn lease could not be refreshed; stopping to protect the transcript."]
+
+
+@pytest.mark.parametrize("kind", ["client", "owner"])
+def test_refresh_tick_fenced_holder_still_interrupts_at_once(kind):
+    db = _Db()
+    db.refresh_session_turn_lease = lambda *a, **k: False
+    lease, calls = _active_lease(db, kind)
+
+    assert lease.refresh_tick() is False
+    assert calls == ["Session turn lease lost; stopping to protect the transcript."]
+
+
 class _MovingClock:
     """Wall clock that runs at real speed from a chosen instant, so the store's expiry stamps and
     the lease's deadline arithmetic see the same time while real lock waits elapse."""
