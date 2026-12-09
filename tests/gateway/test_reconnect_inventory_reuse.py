@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from utils import files as utils_files
 from tests.module_clock import install_module_clock
 
 
@@ -41,6 +42,10 @@ async def _make_authority(tmp_path, monkeypatch, *, extra_config: str = ""):
         + extra_config
     )
     monkeypatch.setenv("HERMES_HOME", str(home))
+    # The inventory cache key carries config_cache_version, which holds a content digest only while
+    # config.yaml is under 2 s old. The test writes it just above, so the key would flip when the
+    # file settles mid-test (a slow runner) and force a second, legitimate rebuild. Settle it now.
+    monkeypatch.setattr(utils_files, "RACY_MTIME_WINDOW_NS", 0)
     monkeypatch.setattr(run, "_hermes_home", home)
     monkeypatch.setattr(banner, "_available_skills_cache", None)
     store = SessionStore(tmp_path / "sessions", GatewayConfig())
