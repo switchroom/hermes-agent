@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/fork-agent-image.yml"
 HANDOFF = ROOT / ".github/workflows/release-handoff.yml"
-DOC = ROOT / "website/docs/developer-guide/fork-agent-image.md"
+DOC = ROOT / "apps/docs/content/en/developer-guide/fork-agent-image.md"
 SHA = "1" * 40
 # The release scripts and the SBOM/scan action live in switchroom/switchroom
 # (tests there cover their behaviour). This repository pins them by commit.

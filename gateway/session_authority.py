@@ -401,14 +401,6 @@ class SessionAuthority:
         rows = [admission_row(row) for row in authority_persistence(self).admissions.list(session_id=ref.session_id)]
         return rows if live is None else masked_pending(live, rows, shown)
 
-    @staticmethod
-    def _mask_settling(rows, settling):
-        if not settling:
-            return rows
-        rows = {row['admission_id']: row for row in rows}
-        rows.update(settling)
-        return sorted(rows.values(), key=lambda row: row['seq'])
-
     def _handle(self, ref):
         row = authority_persistence(self).sessions.get(ref.session_id)
         if row is None:  # deleted after ``authorize``: the commit lands before the retirement runs
@@ -516,7 +508,8 @@ class SessionAuthority:
         if (refresh := live.claim_refresh) is not None:
             # A deferred refresh can reuse this already ordered snapshot even through repeated attaches.
             live.event_stream.pending_version += 1
-            refresh.attachment = self._pending_projection(ref, live), snapshot
+            from gateway.session_claim_publish import pending_projection
+            refresh.attachment = pending_projection(self, ref, live), snapshot
         return snapshot
 
     def _retire_overflowed(self, session_id, transport):
@@ -632,23 +625,6 @@ class SessionAuthority:
                 break
         else:
             self._schedule_pending_retry(live, ref)
-
-    def _pending_projection(self, ref, live):
-        from gateway.session_queued_controls import steering_admissions
-        stream = live.event_stream
-        return _PendingProjection(stream.pending_version, tuple(stream.execution.items()), dict(live.settling),
-                                  steering_admissions(self, ref), self.launch_sources.get(ref.session_id))
-
-    def _read_session_info(self, ref, view):
-        snapshot = authority_persistence(self).admissions.pending_snapshot(
-            session_id=ref.session_id, transfer_ids=view.steering)
-        if snapshot is None:
-            raise AuthorityRefusal('not_found')
-        rows = self._mask_settling([admission_row(row) for row in snapshot.rows], view.settling)
-        handle = self._handle_from_rows(ref, snapshot, rows)
-        launch_source = view.launch_source if view.launch_source is not None else snapshot.source
-        receipts = (self._pending_receipt(row, launch_source=launch_source) for row in rows)
-        return self._session_info_payload(ref, handle, receipts)
 
     def _session_info_payload(self, ref, handle, pending):
         # Turns bump runtime_revision without session.updated. Prepared mutations need this CAS revision.
