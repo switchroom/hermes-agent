@@ -11,7 +11,7 @@ WORKFLOW = WORKFLOWS / "release-handoff.yml"
 # The opener itself lives in switchroom/switchroom (scripts/open-agent-pin-pr.py,
 # tested there) and runs from the pinned release-tools action.
 TOOLS_ACTION = "switchroom/switchroom/.github/actions/release-tools@"
-DOC = ROOT / "website/docs/developer-guide/fork-agent-image.md"
+DOC = ROOT / "apps/docs/content/en/developer-guide/fork-agent-image.md"
 
 
 def workflow_text() -> str:

@@ -401,14 +401,6 @@ class SessionAuthority:
         rows = [admission_row(row) for row in authority_persistence(self).admissions.list(session_id=ref.session_id)]
         return rows if live is None else masked_pending(live, rows, shown)
 
-    @staticmethod
-    def _mask_settling(rows, settling):
-        if not settling:
-            return rows
-        rows = {row['admission_id']: row for row in rows}
-        rows.update(settling)
-        return sorted(rows.values(), key=lambda row: row['seq'])
-
     def _handle(self, ref):
         row = authority_persistence(self).sessions.get(ref.session_id)
         if row is None:  # deleted after ``authorize``: the commit lands before the retirement runs
@@ -516,7 +508,8 @@ class SessionAuthority:
         if (refresh := live.claim_refresh) is not None:
             # A deferred refresh can reuse this already ordered snapshot even through repeated attaches.
             live.event_stream.pending_version += 1
-            refresh.attachment = self._pending_projection(ref, live), snapshot
+            from gateway.session_claim_publish import pending_projection
+            refresh.attachment = pending_projection(self, ref, live), snapshot
         return snapshot
 
     def _retire_overflowed(self, session_id, transport):
@@ -632,23 +625,6 @@ class SessionAuthority:
                 break
         else:
             self._schedule_pending_retry(live, ref)
-
-    def _pending_projection(self, ref, live):
-        from gateway.session_queued_controls import steering_admissions
-        stream = live.event_stream
-        return _PendingProjection(stream.pending_version, tuple(stream.execution.items()), dict(live.settling),
-                                  steering_admissions(self, ref), self.launch_sources.get(ref.session_id))
-
-    def _read_session_info(self, ref, view):
-        snapshot = authority_persistence(self).admissions.pending_snapshot(
-            session_id=ref.session_id, transfer_ids=view.steering)
-        if snapshot is None:
-            raise AuthorityRefusal('not_found')
-        rows = self._mask_settling([admission_row(row) for row in snapshot.rows], view.settling)
-        handle = self._handle_from_rows(ref, snapshot, rows)
-        launch_source = view.launch_source if view.launch_source is not None else snapshot.source
-        receipts = (self._pending_receipt(row, launch_source=launch_source) for row in rows)
-        return self._session_info_payload(ref, handle, receipts)
 
     def _session_info_payload(self, ref, handle, pending):
         # Turns bump runtime_revision without session.updated. Prepared mutations need this CAS revision.
@@ -904,11 +880,18 @@ class SessionAuthority:
         if (scope := _lease_scope.get()) is not None:
             scope.write_started = True
         native_write_started.set(True)  # shielded from here: a cancelled caller may still commit
+
+        async def refused(exc):
+            if getattr(exc, 'reason', None) == 'queue_full':
+                sid = (await asyncio.to_thread(self._current_owner, ref.session_id)
+                       if ref.session_id in self.rotated_owners else ref.session_id)
+                self._wake_full_fifo(SessionRef(self.profile_id, sid))
         return await tracked_write(self, partial(
             self._admit_native_write, principal_id='messaging:' + identity, session_id=ref.session_id,
             request_id=request_id, payload=payload, fence=fence, rewrite=rewrite,
             raw=getattr(event, 'raw_message', None)),
-            then=admitted, ordered=True, after=lambda _receipt: self._schedule_admitted(committed[0]))
+            then=admitted, ordered=True, after=lambda _receipt: self._schedule_admitted(committed[0]),
+            refused=refused)
 
     def _admit_native_write(self, *, principal_id, session_id, request_id, payload, fence=None, rewrite=None,
                             raw=None):
@@ -955,6 +938,15 @@ class SessionAuthority:
 
     def _schedule_admitted(self, ref, _receipt=None):
         # tracked_write's ``after``: in the admitting caller's own step (see tracked_write).
+        self._schedule(ref)
+
+    def _wake_full_fifo(self, ref, exc=None):
+        """Schedule a drain when a full FIFO refused new input (#166476); also ``tracked_write``'s
+        ``refused`` hook (``exc``). A held head stays queued: the drain's ``holds_head`` decides."""
+        if exc is not None and getattr(exc, 'reason', None) != 'queue_full':
+            return
+        if self.retiring or getattr(self.runner, '_draining', False) or ref.session_id not in self.sessions:
+            return
         self._schedule(ref)
 
     async def recover_native_sessions(self, bindings):
@@ -1086,7 +1078,8 @@ class SessionAuthority:
             return self._admitted(request.ref, None, row)
         from gateway.session_runtime_workers import tracked_write
         return await tracked_write(self, admit, then=admitted, ordered=True,
-                                   after=partial(self._schedule_admitted, request.ref))
+                                   after=partial(self._schedule_admitted, request.ref),
+                                   refused=partial(self._wake_full_fifo, request.ref))
 
     def _release_refused_capture(self, request, payload):
         """A refused submission's captured bytes have no owner unless another admission holds the

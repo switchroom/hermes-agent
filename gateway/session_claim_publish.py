@@ -38,14 +38,14 @@ async def publish_pending_off_loop(self, ref, live, generation):
                 with stream.lock:
                     if not current_refresh():
                         break
-                    view = self._pending_projection(ref, live)
+                    view = pending_projection(self, ref, live)
                     live.pending_ticket += 1
                     ticket = live.pending_ticket
-                payload = await read_claim_projection(self._read_session_info, ref, view)
+                payload = await read_claim_projection(lambda r, v: read_session_info(self, r, v), ref, view)
             with stream.lock:
                 if not current_refresh() or live.pending_published > ticket:
                     break  # a read that started later already published newer state
-                current = self._pending_projection(ref, live)
+                current = pending_projection(self, ref, live)
                 if view != current:
                     if refresh.attachment is None or refresh.attachment[0] != current:
                         continue
@@ -66,3 +66,33 @@ async def publish_pending_off_loop(self, ref, live, generation):
     from gateway.session_bot_mailbox import wake_bot_receipts
     if not self.retiring and self.sessions.get(ref.session_id) is live:
         wake_bot_receipts(self, ref.session_id)
+
+
+def mask_settling(rows, settling):
+    if not settling:
+        return rows
+    rows = {row['admission_id']: row for row in rows}
+    rows.update(settling)
+    return sorted(rows.values(), key=lambda row: row['seq'])
+
+
+def pending_projection(self, ref, live):
+    from gateway.session_authority import _PendingProjection
+    from gateway.session_queued_controls import steering_admissions
+    stream = live.event_stream
+    return _PendingProjection(stream.pending_version, tuple(stream.execution.items()), dict(live.settling),
+                              steering_admissions(self, ref), self.launch_sources.get(ref.session_id))
+
+
+def read_session_info(self, ref, view):
+    from gateway.session_authority import admission_row, authority_persistence
+    from persistence.core.errors import AuthorityRefusal
+    snapshot = authority_persistence(self).admissions.pending_snapshot(
+        session_id=ref.session_id, transfer_ids=view.steering)
+    if snapshot is None:
+        raise AuthorityRefusal('not_found')
+    rows = mask_settling([admission_row(row) for row in snapshot.rows], view.settling)
+    handle = self._handle_from_rows(ref, snapshot, rows)
+    launch_source = view.launch_source if view.launch_source is not None else snapshot.source
+    receipts = (self._pending_receipt(row, launch_source=launch_source) for row in rows)
+    return self._session_info_payload(ref, handle, receipts)
