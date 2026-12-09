@@ -19,19 +19,6 @@ import type { ChatBarState } from './types'
 const setApprovalModeForProfile = vi.hoisted(() => vi.fn(async () => {}))
 const setActiveProject = vi.hoisted(() => vi.fn(async () => {}))
 const toggleReview = vi.hoisted(() => vi.fn())
-// What the git bridge reports for each cwd. The store re-probes a mounted rail ~100ms after it
-// registers; with no bridge that probe clears the seeded status, the Git section unmounts mid-test
-// and takes the open branch menu with it (a flake that only shows on a loaded runner). Answering
-// the probe with the seed keeps the store's real refresh path and makes it idempotent.
-const repoStatusFixture = vi.hoisted(() => new Map<string, unknown>())
-
-vi.mock('@/lib/desktop-git', async importOriginal => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  desktopGit: () => ({
-    repoStatus: async (cwd: string) => repoStatusFixture.get(cwd) ?? null,
-    worktreeList: async () => []
-  })
-}))
 
 vi.mock('@/store/approval-mode', async importOriginal => {
   const actual = await importOriginal<Record<string, unknown>>()
@@ -50,6 +37,13 @@ vi.mock('@/store/review', async importOriginal => ({
 vi.mock('@/store/interface-mode', async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
   $showsAdvancedChrome: atom(true)
+}))
+
+// The Git row probes its repo 100 ms after mounting. With no bridge that probe wipes the seeded
+// status and unmounts the row (and any menu opened from it) mid-test, so answer with the seed.
+vi.mock('@/lib/desktop-git', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  desktopGit: () => ({ repoStatus: async () => SEEDED_REPO_STATUS, worktreeList: async () => [] })
 }))
 
 vi.mock('@/store/projects', async importOriginal => {
@@ -119,25 +113,24 @@ function Harness({
   )
 }
 
-function seedRepoStatus() {
-  const status = {
-    added: 12,
-    ahead: 0,
-    behind: 0,
-    branch: 'bb/hitbox',
-    changed: 1,
-    conflicted: 0,
-    defaultBranch: 'main',
-    detached: false,
-    files: [],
-    removed: 3,
-    staged: 0,
-    unstaged: 1,
-    untracked: 0
-  }
+const SEEDED_REPO_STATUS = {
+  added: 12,
+  ahead: 0,
+  behind: 0,
+  branch: 'bb/hitbox',
+  changed: 1,
+  conflicted: 0,
+  defaultBranch: 'main',
+  detached: false,
+  files: [],
+  removed: 3,
+  staged: 0,
+  unstaged: 1,
+  untracked: 0
+}
 
-  repoStatusFixture.set('/home/user/hermes-desktop', status)
-  $repoStatusByCwd.set({ '/home/user/hermes-desktop': status })
+function seedRepoStatus() {
+  $repoStatusByCwd.set({ '/home/user/hermes-desktop': SEEDED_REPO_STATUS })
 }
 
 describe('ComposerCompactControlsSheet (HADESK-369)', () => {
@@ -174,7 +167,6 @@ describe('ComposerCompactControlsSheet (HADESK-369)', () => {
     $approvalModes.set({})
     $modelPickerOpen.set(false)
     $repoStatusByCwd.set({})
-    repoStatusFixture.clear()
     $worktreeDialog.set(null)
     toggleReview.mockClear()
   })
@@ -356,6 +348,22 @@ describe('ComposerCompactControlsSheet (HADESK-369)', () => {
     fireEvent.click(await screen.findByText('bb/hitbox'))
     expect(toggleReview).toHaveBeenCalledWith(null, 'main')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session controls' })).toBeNull())
+  })
+
+  it('keeps the Workspace row visible inside the compact sheet on a folderless Home chat', async () => {
+    $currentCwd.set('')
+    const onChangeCwd = vi.fn(async () => {})
+    render(<Harness compactControls cwd="" onChangeCwd={onChangeCwd} />)
+
+    fireEvent.click(screen.getByTestId('composer-compact-controls-trigger'))
+    await screen.findByRole('dialog', { name: 'Session controls' })
+
+    const projectTrigger = screen.getByTestId('composer-project-pill')
+    expect(projectTrigger.textContent).toContain('Home')
+
+    fireEvent.pointerDown(projectTrigger, { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Docs Site' }))
+    await waitFor(() => expect(onChangeCwd).toHaveBeenCalledWith('/home/user/docs-site', 'sess-1'))
   })
 
   it('closes the sheet when a Git row branch action opens the worktree dialog', async () => {

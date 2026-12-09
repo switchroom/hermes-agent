@@ -12,6 +12,7 @@ import sys
 
 from gateway.session_busy_controls import authorize
 from gateway.session_persistence import authority_persistence
+from gateway.session_contract import SUBSCRIPTION_REQUIRED
 from persistence.core.errors import AuthorityRefusal
 
 logger = logging.getLogger(__name__)
@@ -152,7 +153,7 @@ async def attach_file(connection, ref, params):
             or (staged_upload is not None and not isinstance(staged_upload, dict))):
         raise AuthorityRefusal('invalid_params')
     if ref.session_id not in connection.subscriptions:
-        raise AuthorityRefusal('permission_denied')
+        raise AuthorityRefusal('permission_denied', **SUBSCRIPTION_REQUIRED)
     authorize(connection, ref, params, 'session:submit')
     if staged_upload is not None and not _reachable_upload_home(connection, staged_upload.get('profile_home')):
         raise AuthorityRefusal('permission_denied')
