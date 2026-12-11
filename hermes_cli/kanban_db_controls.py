@@ -176,6 +176,9 @@ def unblock_task(
     with kb.write_txn(conn):
         if not _event_matches(conn, task_id, expected_event_id):
             return False
+        if kb._task_status(conn, task_id) == "ready":
+            from hermes_cli.kanban_db_guard_wait import lift_for_one_run
+            return lift_for_one_run(conn, task_id)
         statuses = ("blocked", "scheduled", "triage") if _triaged_by_block_loop(conn, task_id) else ("blocked", "scheduled")
         resume_status = (
             kb._resume_status_from_events(conn, task_id)
