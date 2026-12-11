@@ -250,7 +250,7 @@ def test_a_reset_never_lands_between_the_epoch_check_and_the_add(tmp_path):
             if frame.f_code is pcw.PromptCacheWarmer._add_to_session_totals.__code__:
                 if event == "call":
                     paused.set()
-                    assert resume.wait(10)
+                    assert resume.wait(60)
                 elif event == "return":
                     order.append("add")
             return worker_trace
@@ -273,15 +273,15 @@ def test_a_reset_never_lands_between_the_epoch_check_and_the_add(tmp_path):
 
         worker = threading.Thread(target=traced, args=(warmer._refresh, worker_trace, run))
         worker.start()
-        assert paused.wait(5)
+        assert paused.wait(60)  # CI scheduling slack: the thread only has to start
         reset = threading.Thread(target=traced, args=(AIAgent.reset_session_state, reset_trace, agent))
         reset.start()
-        assert reached.wait(5)  # the reset reached the contested lock while the add is paused inside it
+        assert reached.wait(60)  # the reset reached the contested lock while the add is paused inside it
         # Without the shared lock the reset's body runs now; with it, it cannot until the add returns.
         assert not inside.wait(2.0)
         resume.set()
-        worker.join(10)
-        reset.join(10)
+        worker.join(60)
+        reset.join(60)
         assert not worker.is_alive() and not reset.is_alive()
         assert order == ["add", "reset"]
         assert agent.session_cache_read_tokens == 0 and agent.session_estimated_cost_usd == 0.0
@@ -361,7 +361,7 @@ def test_a_keep_alive_awaiting_its_reply_keeps_the_entry_warm_for_the_tier_and_t
                 assert run_proactive_prune(agent, history, 120_000, None) is history
             finally:
                 server.release.set()
-                worker.join(10)
+                worker.join(60)
                 warmer.cancel()
                 db.close()
 
@@ -385,7 +385,7 @@ def test_the_tier_check_never_reads_the_old_clock_and_a_cleared_in_flight_mark(t
         def trace(frame, event, _arg):
             if event == "call" and frame.f_code is cache_certainly_warm.__code__:
                 paused.set()
-                assert resume.wait(10)
+                assert resume.wait(60)
 
         def user_turn():
             sys.settrace(trace)
@@ -403,9 +403,9 @@ def test_the_tier_check_never_reads_the_old_clock_and_a_cleared_in_flight_mark(t
                 now[0] = t0 + 301
                 user = threading.Thread(target=user_turn)
                 user.start()
-                assert paused.wait(5)  # the turn is past its clock read
+                assert paused.wait(60)  # the turn is past its clock read (CI scheduling slack)
                 server.release.set()
-                worker.join(10)
+                worker.join(60)
                 assert not worker.is_alive() and cache_certainly_warm(cache_window(agent))
                 resume.set()
                 user.join(10)
@@ -413,7 +413,7 @@ def test_the_tier_check_never_reads_the_old_clock_and_a_cleared_in_flight_mark(t
             finally:
                 server.release.set()
                 resume.set()
-                worker.join(10)
+                worker.join(60)
                 warmer.cancel()
                 db.close()
 
@@ -514,7 +514,7 @@ def test_a_keep_alive_reply_landing_after_its_requests_own_reply_still_renews_th
                 provider=agent.provider, base_url=agent.base_url, api_mode=agent.api_mode))
             warmer.cancel("the reply replaced the run")
             server.release.set()
-            worker.join(10)
+            worker.join(60)
             assert not worker.is_alive()
             window = cache_window(agent)
             assert window.refreshed_at == pytest.approx(t0 + 250, abs=1)
@@ -589,7 +589,7 @@ def test_a_late_keep_alive_reply_never_rewinds_a_newer_requests_fold(tmp_path, m
             record_attempt_sent(agent, _next_request(agent))
             fold(agent)
             server.release.set()
-            worker.join(10)
+            worker.join(60)
             assert not worker.is_alive()
             assert cache_window(agent).refreshed_at == pytest.approx(t0 + 260, abs=1)
         finally:

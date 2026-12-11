@@ -16,6 +16,7 @@ import threading
 from types import SimpleNamespace
 import uuid
 
+from gateway.session_owner_backfill import backfill_compression_created_sources, backfill_legacy_session_owners
 from gateway.session_contract import (
     CANONICAL_GATEWAY_PROTOCOL, SUBSCRIPTION_REQUIRED, AdmissionReceipt, PendingAdmission, SessionActor, SessionHandle,
     SessionRef, Submission, SubscriptionSnapshot,
@@ -87,8 +88,9 @@ class LiveSession:
     # Failed-delegation wakes run in a row with no viewer (session_completion_notes.UNATTENDED_WAKE_LIMIT).
     unattended_wakes: int = 0
     mutation_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    # Held by the FIFO claim and by compress across its summarization (which runs outside
-    # ``mutation_lock``, so admissions are not parked behind an LLM call): no turn is claimed
+    # Held by the FIFO claim and by compress across its summarization (LOCAL compress runs outside
+    # ``mutation_lock`` so admissions are not parked behind an LLM call; messaging /compress holds
+    # ``mutation_lock`` because its transcript write cannot be rolled back): no turn is claimed
     # under a compression that is still preparing its replacement transcript.
     claim_gate: asyncio.Lock = field(default_factory=asyncio.Lock)
     # Set by ``_schedule`` while a drain is alive. The claim commits off-loop, so input admitted
@@ -205,6 +207,12 @@ class SessionAuthority:
         self.waiters = {}
         self.events = {}
         self.native_waiters = set()
+        # Queued native admission id -> its admitting event's raw_message (an adapter with
+        # ``claim_admission_turn`` only), in memory until the row ends: its turn and no-waiter reply bind it.
+        self.admission_raw = {}
+        # Ids taken (``take_admission_raw``) while some admission write may still publish its entry:
+        # that late publication is dropped. Emptied whenever no publication is in flight.
+        self._raw_lock, self._raw_publishing, self._raw_taken = threading.Lock(), 0, set()
         self.pending_results = {}
         # Replies of recovered no-waiter turns, sent only once their terminal outcome commits.
         self.pending_deliveries = {}
@@ -886,21 +894,26 @@ class SessionAuthority:
                 sid = (await asyncio.to_thread(self._current_owner, ref.session_id)
                        if ref.session_id in self.rotated_owners else ref.session_id)
                 self._wake_full_fifo(SessionRef(self.profile_id, sid))
+        raw = getattr(event, 'raw_message', None)
+        opted = callable(getattr(type(self.runner._adapter_for_source(source)), 'claim_admission_turn', None))
         return await tracked_write(self, partial(
             self._admit_native_write, principal_id='messaging:' + identity, session_id=ref.session_id,
             request_id=request_id, payload=payload, fence=fence, rewrite=rewrite,
-            raw=getattr(event, 'raw_message', None)),
+            raw=raw, owner_raw=raw if opted else None),
             then=admitted, ordered=True, after=lambda _receipt: self._schedule_admitted(committed[0]),
             refused=refused)
 
     def _admit_native_write(self, *, principal_id, session_id, request_id, payload, fence=None, rewrite=None,
-                            raw=None):
+                            raw=None, owner_raw=None):
         # Off the loop and in admission order: the redelivery reconcile reads the ledger it decides
         # against, so a concurrent first delivery of the same message cannot slip between them.
         from gateway.session_ingress_media import drop_capture_lease, reconcile_native_retry, release_unheld_media
         fresh = payload.get('native_text_v1', {}).get('media', [])
         session_id = self._current_owner(session_id)
         store = authority_persistence(self)
+        if owner_raw is not None:
+            with self._raw_lock:
+                self._raw_publishing += 1
         try:
             payload = reconcile_native_retry(store, principal_id=principal_id, session_id=session_id,
                                              request_id=request_id, payload=payload, raw=raw)
@@ -910,12 +923,32 @@ class SessionAuthority:
                                                   rewrite=rewrite.rewrite if rewrite is not None else None)
             if rewrite is not None:
                 rewrite.applied = created
+            if created and owner_raw is not None:
+                # In this write, not the loop-side callback: a running drain claims the row once committed,
+                # and may already have run or cancelled it (then the entry is dropped, never orphaned).
+                with self._raw_lock:
+                    if row.admission_id not in self._raw_taken:
+                        self.admission_raw[row.admission_id] = owner_raw
             return admission_row(row)
         except Exception:
             # A refused admission owns nothing it captured (unless another admission holds the same bytes).
             drop_capture_lease()
             release_unheld_media(store, fresh, retain_history=False)
             raise
+        finally:
+            if owner_raw is not None:
+                with self._raw_lock:
+                    self._raw_publishing -= 1
+                    if not self._raw_publishing:
+                        self._raw_taken.clear()
+
+    def take_admission_raw(self, admission_id):
+        """Pop the row's ``admission_raw`` entry as the row ends here (run, failed claim, cancellation)."""
+        with self._raw_lock:
+            raw = self.admission_raw.pop(admission_id, None)
+            if raw is None and self._raw_publishing:
+                self._raw_taken.add(admission_id)  # its committing write may not have published it yet
+            return raw
 
     def _current_owner(self, session_id):
         """``session_id`` unless the exhaustion auto-reset rotated it away after this admission
@@ -1203,6 +1236,7 @@ class SessionAuthority:
         # Published once: a later exact retry re-collects media but never repeats the completion.
         self.cancel_obligations.discard(admission_id)
         self.native_waiters.discard(admission_id)
+        self.take_admission_raw(admission_id)
         drop_producer_turn(self, admission_id)
         waiter = self.waiters.pop(admission_id, None)
         if waiter is not None and not waiter.done():
@@ -1851,6 +1885,8 @@ class SessionAuthority:
                 if isinstance(exc, ManagedExecutionUnknown):
                     return
                 raise
+            finally:
+                self.take_admission_raw(admission_id)  # also a claim that failed before execute_admission
             from gateway.session_runtime_workers import track_mutation
             from gateway.session_settlement_recovery import settle_and_deliver
             delivery = track_mutation(self, settle_and_deliver(self, live, ref, row, response, outcome))
@@ -1896,47 +1932,6 @@ class SessionAuthority:
         if released is not None and not (self.runner._draining or self.retiring):
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(released.wait(), _MARKER_RELEASE_WAIT_S)
-
-
-def backfill_legacy_session_owners(store):
-    """Stamp this store's own profile onto pre-ownership NULL rows (#94724).
-
-    The owner is the only writer while it holds the profile, so the offline REST backfill is
-    refused for as long as it runs; doing it here is what migrates an upgraded install. Idempotent
-    and never overwrites an owner, so every start runs it. A store outside the profile tree has
-    no derivable owner and keeps NULL. *store* is the profile's storage interface handle.
-    """
-    import logging
-    from persistence_assembly import store_location
-    stamp = store.sessions.store_owner()
-    if not stamp:
-        return 0
-    try:
-        stamped = store.sessions.backfill_session_owners(stamp=stamp)
-    except Exception:
-        logging.getLogger(__name__).warning('Legacy session owner backfill failed for %s', store_location(store.scope),
-                                            exc_info=True)
-        return 0
-    if stamped:
-        logging.getLogger(__name__).info('Stamped %d legacy session row(s) with owner profile %r', stamped, stamp)
-    return stamped
-
-
-def backfill_compression_created_sources(store):
-    """List conversations compressed before write-time stamping under their surface again: a chain
-    root without a created_source takes its nearest stamped continuation's. Idempotent and never
-    overwrites a known value, so every start runs it, like the owner backfill above."""
-    import logging
-    from persistence_assembly import store_location
-    try:
-        stamped = store.lineage.stamp_legacy_compression_chains()
-    except Exception:
-        logging.getLogger(__name__).warning('Compression created_source repair failed for %s',
-                                            store_location(store.scope), exc_info=True)
-        return 0
-    if stamped:
-        logging.getLogger(__name__).info('Stamped created_source on %d compressed session row(s)', stamped)
-    return stamped
 
 
 async def initialize_session_authority(runner, *, profile_id, instance_id, persistence=None, register=True):
