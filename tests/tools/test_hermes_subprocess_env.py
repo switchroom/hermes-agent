@@ -142,7 +142,8 @@ class TestTierInvariants:
     def test_tier1_covers_dashboard_auth(self):
         # Credentialed CLIs (claude/codex) must not be able to mint dashboard sessions.
         assert {"HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
-                "HERMES_DASHBOARD_OIDC_CLIENT_SECRET", "HERMES_DASHBOARD_DRAIN_SECRET"} <= _ALWAYS_STRIP_KEYS
+                "HERMES_DASHBOARD_OIDC_CLIENT_SECRET", "HERMES_DASHBOARD_DRAIN_SECRET",
+                "HERMES_POOL_CLAIM_SECRET"} <= _ALWAYS_STRIP_KEYS
 
 
 _DASHBOARD_LOGIN = {
@@ -328,3 +329,13 @@ class TestDashboardBasicAuthSetStripped:
             basic_plugin._settings()
         assert skipped.value.level != "warning", skipped.value.reason
         assert "username is not set" in skipped.value.reason
+    def test_hermes_proxy_token_registered_and_scrubbed_from_subprocesses(self):
+        from hermes_cli.config import OPTIONAL_ENV_VARS
+
+        assert OPTIONAL_ENV_VARS.get("HERMES_PROXY_TOKEN", {}).get("password") is True
+        assert "HERMES_PROXY_TOKEN" in _ALWAYS_STRIP_KEYS
+        env = {**_SAFE_SAMPLE, "HERMES_PROXY_TOKEN": "pinned-proxy-secret"}
+        assert "HERMES_PROXY_TOKEN" not in _sanitize_subprocess_env(dict(env))
+        with patch.dict(os.environ, env, clear=True):
+            assert "HERMES_PROXY_TOKEN" not in build_subprocess_env(scrub_secrets=True)
+            assert "HERMES_PROXY_TOKEN" not in hermes_subprocess_env(inherit_credentials=True)
