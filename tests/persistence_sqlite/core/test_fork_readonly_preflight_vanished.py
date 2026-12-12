@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 
 from persistence.sqlite._state.repair import preflight_db_writability
-from tests.persistence_sqlite.core.test_readonly_preflight import hermes_home  # noqa: F401 -- upstream fixture
+from tests.persistence_sqlite.core import test_readonly_preflight as _upstream
+
+hermes_home = _upstream.hermes_home
 
 pytestmark = [
     pytest.mark.platforms("posix"),

@@ -1,6 +1,8 @@
 """Fork-only assertions moved out of the upstream test module (FS-3c-4D)."""
 
-from tests.cron.test_cron_script import cron_env  # noqa: F401 -- upstream fixture
+from tests.cron import test_cron_script as _upstream
+
+cron_env = _upstream.cron_env
 
 
 class TestCronExecutionId:

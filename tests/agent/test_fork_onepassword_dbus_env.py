@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from agent.secret_sources import onepassword as op
-from tests.agent.test_onepassword_secrets import _clean_op_env, _reset_caches  # noqa: F401 -- upstream autouse fixtures
+from tests.agent.test_onepassword_secrets import _clean_op_env, _reset_caches
 
 
 @pytest.mark.platforms("linux")
