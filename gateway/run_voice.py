@@ -94,12 +94,14 @@ class GatewayVoiceMixin(GatewayVoiceRealtimeMixin):
     def _voice_mode_for_source(self, source: SessionSource) -> Optional[str]:
         """Effective ``/voice`` mode: the topic's own choice, else the chat-level one, else None
         (``voice.auto_tts`` decides). Readers use this; writers use :meth:`_voice_key_for_source`."""
+        # Read at every messaging turn's start: a runner built without __init__ has no saved modes.
+        modes = getattr(self, "_voice_mode", None) or {}
         key = self._voice_key_for_source(source)
-        if (mode := self._voice_mode.get(key)) is not None:
+        if (mode := modes.get(key)) is not None:
             return mode
         profile = self._adapter_profile_for_source(source)
         chat_key = self._voice_key(source.platform, source.chat_id, profile=profile)
-        return self._voice_mode.get(chat_key) if chat_key != key else None
+        return modes.get(chat_key) if chat_key != key else None
 
     def _bind_voice_input_callback(self, adapter) -> None:
         """Route voice transcripts back through the adapter that captured them."""

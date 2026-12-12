@@ -111,7 +111,8 @@ async def test_runner_tts_failure_still_delivers_text_exactly_once():
     runner = _runner(adapter, Platform.SLACK)
     with patch("tools.tts_tool.text_to_speech_tool", _fake_tts(log, fail=True)):
         await _gateway_turn(adapter, Platform.SLACK, runner)
-    assert [c for k, c in log if k == "text"] == ["reply text"]
+    # Upstream also tells the chat once why the voice reply is missing; the reply itself goes out once.
+    assert [c for k, c in log if k == "text"].count("reply text") == 1
     assert not any(k == "upload" for k, _ in log)
 
 
@@ -123,7 +124,8 @@ async def test_runner_upload_failure_still_delivers_text_exactly_once():
     runner = _runner(adapter, Platform.SLACK)
     with patch("tools.tts_tool.text_to_speech_tool", _fake_tts(log)):
         await _gateway_turn(adapter, Platform.SLACK, runner)
-    assert [c for k, c in log if k == "text"] == ["reply text"]
+    # Upstream also tells the chat once why the voice reply is missing; the reply itself goes out once.
+    assert [c for k, c in log if k == "text"].count("reply text") == 1
 
 
 @pytest.mark.asyncio
