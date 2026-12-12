@@ -316,7 +316,6 @@ _PY_TEST_HARNESS = (
     "scripts/run_tests_parallel.py",
     "scripts/run_tests_launch.py",
     "scripts/run_tests_fork_child.py",
-    "scripts/test_discovery.py",
     "scripts/run_tests/",
     "scripts/run_tests_pooled.py",
 )
