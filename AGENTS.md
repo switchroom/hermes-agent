@@ -169,3 +169,6 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 | `providers/` | `providers/README.md` | `ProviderProfile` registry and ABC |
 
 PR workflow: `CONTRIBUTING.md` (maintainers: the `hermes-agent-dev` skill, not shipped here).
+
+## Switchroom fork
+Rules: `docs/switchroom-fork.md`.
