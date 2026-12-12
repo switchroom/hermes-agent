@@ -154,7 +154,7 @@ class ArmGuardTests(unittest.TestCase):
         self.assertEqual(puts, ["MERGE", "SQUASH"])
 
     def test_restore_failure_is_reported_and_result_written(self):
-        res, puts = self.run_arm(queue=[], put_fails_on=2)
+        res, _puts = self.run_arm(queue=[], put_fails_on=2)
         self.assertEqual(res["status"], "ruleset_restore_failed")
         self.assertFalse(res.get("status") == "green")
 

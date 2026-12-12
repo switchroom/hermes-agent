@@ -26,6 +26,7 @@ import json
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 REPO_DEFAULT = "switchroom/hermes-agent"
@@ -264,7 +265,8 @@ def arm(repo, pr, head, out, merge_timeout_s, busy_timeout_s, sleep=time.sleep):
             sleep(60)
         if status != "merged":
             run(["gh", "pr", "merge", str(pr), "-R", repo, "--disable-auto"], check=False)
-    except Exception as exc:  # noqa: BLE001 - report, then restore in finally
+    except Exception as exc:  # health: allow BLE001 -- arm boundary: report any failure, then restore the ruleset in finally
+        traceback.print_exc()
         status = "error"
         extra["detail"] = str(exc)[-300:]
     finally:
@@ -275,7 +277,8 @@ def arm(repo, pr, head, out, merge_timeout_s, busy_timeout_s, sleep=time.sleep):
                 if now != original:
                     print(f"ruleset NOT restored: {now}", file=sys.stderr)
                     status = "ruleset_restore_failed"
-            except Exception as exc:  # noqa: BLE001 - never lose the result artifact
+            except Exception as exc:  # health: allow BLE001 -- a failed restore must be reported, never lose the result artifact
+                traceback.print_exc()
                 print(f"ruleset restore raised: {exc}", file=sys.stderr)
                 status = "ruleset_restore_failed"
                 extra["restore_error"] = str(exc)[-300:]
