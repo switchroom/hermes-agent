@@ -245,7 +245,7 @@ jobs:
     # 18-19 min; machines scale linearly where more trees per box starved them.
     # --slice partitions by the committed weights in scripts/run_tests_slice_weights.json
     # (the e2e files' walls included), so every slice computes the same split alone.
-    name: e2e (${{ matrix.slice }}/5)
+    name: e2e (${{ matrix.slice }}/${{ matrix.slices }})
     if: inputs.e2e
     runs-on: ${{ github.repository == 'NousResearch/hermes-agent' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'ubuntu-latest-32-core' || 'ubuntu-latest' }}
     # Separate machines preserve the three-process-tree limit inside each job.
@@ -253,10 +253,6 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(github.repository == 'switchroom/hermes-agent' && '{"slice":[1,2,3,4],"slices":[4]}' || '{"slice":[1],"slices":[1]}') }}
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        slice: [1, 2, 3, 4, 5]
     steps:
       - name: Checkout code
         uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
@@ -353,7 +349,6 @@ jobs:
           mapfile -t files < <(find tests/e2e -name 'test_*.py' -not -path 'tests/e2e/core/upgrade/*' | sort)
           scripts/run_tests.sh --include-integration --split-over 300 --slice ${{ matrix.slice }}/${{ matrix.slices }} "${files[@]}"
         env:
-          HERMES_TEST_SLICE: ${{ matrix.slice }}/5
           HERMES_E2E_STRICT_ACCEPTANCE: ${{ inputs.strict_acceptance }}
           # An e2e file is a process tree, not one CPU-bound pytest worker. With
           # 32 files at once the hosted run starved live children before their
