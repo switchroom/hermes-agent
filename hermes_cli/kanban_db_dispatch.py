@@ -2719,8 +2719,6 @@ def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -
         )
     # Intentionally NOT closing log_f: the child keeps writing after return;
     # the OS-level FD stays open in the child until it exits.
-    from hermes_cli.kanban_worker_priority import apply_worker_nice
-    apply_worker_nice(proc.pid)
     if _kb._IS_WINDOWS:
         _live_worker_procs[proc.pid] = proc
     return proc.pid
