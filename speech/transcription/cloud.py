@@ -19,6 +19,7 @@ from urllib.parse import urljoin
 
 from hermes_cli.version_info import hermes_user_agent
 from utils import is_truthy_value
+from speech.elevenlabs_error import elevenlabs_error_detail
 from speech.transcription.audio import _transcode_audio_for_stt
 from speech.transcription.settings import (
     DEFAULT_GROQ_STT_MODEL, DEFAULT_STT_MODEL, ELEVENLABS_STT_BASE_URL,
@@ -352,13 +353,6 @@ def _transcribe_xai(
                           lambda body: body.get("text", "").strip(), _log)
 
 
-def _elevenlabs_error_detail(err_body: dict[str, Any]) -> str:
-    error_value = err_body.get("detail") or err_body.get("error")
-    if isinstance(error_value, dict):
-        return str(error_value.get("message") or error_value)
-    return str(error_value) if error_value else ""
-
-
 def _transcribe_elevenlabs(
     file_path: str, model_name: str, *, language: Optional[str] = None, prompt: Optional[str] = None
 ) -> dict[str, Any]:
@@ -390,7 +384,7 @@ def _transcribe_elevenlabs(
         logger.info("Transcribed %s via ElevenLabs Scribe (%s, %d chars)",
                     Path(file_path).name, model_name, len(transcript_text))
 
-    return _rest_provider(file_path, "elevenlabs", stt_provider_label("elevenlabs"), _post, _elevenlabs_error_detail,
+    return _rest_provider(file_path, "elevenlabs", stt_provider_label("elevenlabs"), _post, elevenlabs_error_detail,
                           _extract_transcript_text, _log)
 
 
@@ -495,6 +489,31 @@ def unset_openai_audio_route(openai_cfg: dict) -> str:
     return "openai" if direct is not None else NOUS_MANAGED_PROVIDER
 
 
+def _unwrap_json_transcript_layers(text: str) -> str:
+    """Unwrap nested ``{ "text": "<json string>" }`` envelopes in a transcript.
+
+    Some OpenAI-compatible gateways (observed on Bifrost) double-encode: the
+    outer response's ``text`` field holds a *stringified* inner
+    ``{ text, usage, ... }`` object, so a single unwrap leaves raw JSON in the
+    user's message. Unwrap while the whole string is a JSON object with a
+    string ``text``; bounded so genuine dictation of JSON code (or a
+    non-``text`` JSON payload) passes through unchanged."""
+    for _ in range(8):
+        candidate = text.strip()
+        if not candidate.startswith("{"):
+            break
+        try:
+            parsed = json.loads(candidate)
+        except (ValueError, TypeError):
+            break
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("text"), str):
+            break
+        text = parsed["text"]
+        if not text.strip():
+            break
+    return text
+
+
 def _extract_transcript_text(transcription: Any) -> str:
     """Normalize text / object / dict transcription responses to a plain string.
 
@@ -518,5 +537,6 @@ def _extract_transcript_text(transcription: Any) -> str:
             raise STTResponseError(str(error) if error else "Transcription response contained no text")
         else:
             text = str(transcription).strip()
+    text = _unwrap_json_transcript_layers(text).strip()
     match = _ASR_TEXT_RE.match(text)
     return match.group("text").strip() if match else text
