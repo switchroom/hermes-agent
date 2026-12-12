@@ -322,7 +322,9 @@ jobs:
           CI_REVIEWED: ${{ contains(github.event.pull_request.labels.*.name, 'ci-reviewed') }}
           _HERMES_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           _HERMES_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/ci/scan_supply_chain.py patterns
+        run: |
+          python3 scripts/ci/scan_supply_chain.py patterns
+          python3 scripts/ci/fork_install_hook_scan.py
 
       - name: Emit review_status (supply-chain scan)
         id: emit-scan
