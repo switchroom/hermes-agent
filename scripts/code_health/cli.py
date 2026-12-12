@@ -70,6 +70,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--base", help="base revision (default: merge-base of HEAD with origin/main)")
     p.add_argument("--inherited-base", action="append", default=[],
                    help="additional explicitly trusted comparison parent (repeatable)")
+    p.add_argument("--inherited-upstream", metavar="REF",
+                   help="trust the merge-base of REF (the upstream tip) and the base as an "
+                        "additional comparison parent, so content byte-identical to upstream "
+                        "is not growth")
     p.add_argument("--head", help="head commit or tree (default: the working tree, untracked included)")
     p.add_argument("--report", action="store_true", help="burn-down summary of the whole head tree")
     p.add_argument("--json", action="store_true", help="machine-readable findings")
@@ -168,6 +172,34 @@ def run(repo: Path, base: str, head: str | None, as_json: bool = False,
     return 1 if failed else 0
 
 
+def _require_ancestor(repo: Path, parent: str, head: str | None) -> None:
+    proc = subprocess.run(["git", "merge-base", "--is-ancestor", parent, head or "HEAD"],
+                          cwd=repo, capture_output=True, stdin=subprocess.DEVNULL,
+                          timeout=60, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(f"trusted parent {parent} is not an ancestor of the head")
+
+
+def _trusted_parents(repo: Path, args: argparse.Namespace, base: str,
+                     head: str | None) -> tuple[str, ...]:
+    """Explicit parents must be allowlisted; the upstream merge-base is derived from a ref the
+    caller fetched, never named by the change under test. Every parent must precede the head."""
+    trusted = [gitio.resolve_rev(repo, p) for p in args.inherited_base]
+    for parent in trusted:
+        if parent not in _TRUSTED_ALIGNMENT_PARENTS:
+            raise RuntimeError(f"unapproved inherited parent {parent}")
+    if args.inherited_upstream:
+        tip = gitio.resolve_rev(repo, args.inherited_upstream)
+        proc = subprocess.run(["git", "merge-base", tip, base], cwd=repo, capture_output=True,
+                              text=True, stdin=subprocess.DEVNULL, timeout=60, check=False)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            raise RuntimeError(f"no merge-base between {args.inherited_upstream} and the base")
+        trusted.append(proc.stdout.strip())
+    for parent in trusted:
+        _require_ancestor(repo, parent, head)
+    return tuple(dict.fromkeys(trusted))
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     repo = gitio.repo_root(Path.cwd())
@@ -180,30 +212,14 @@ def main(argv: list[str] | None = None) -> int:
             return _report(repo, head)
         if args.base:  # CI: the base is the target branch tip, which also holds the switch
             base = gitio.resolve_rev(repo, args.base)
-            trusted = tuple(gitio.resolve_rev(repo, p) for p in args.inherited_base)
-            for parent in trusted:
-                if parent not in _TRUSTED_ALIGNMENT_PARENTS:
-                    raise RuntimeError(f"unapproved inherited parent {parent}")
-                proc = subprocess.run(["git", "merge-base", "--is-ancestor", parent,
-                                       args.head or "HEAD"], cwd=repo, capture_output=True,
-                                      stdin=subprocess.DEVNULL, timeout=60, check=False)
-                if proc.returncode != 0:
-                    raise RuntimeError(f"trusted parent {parent} is not an ancestor of the head")
+            trusted = _trusted_parents(repo, args, base, args.head)
             return run(repo, base, head, as_json=args.json, inherited_bases=trusted)
         # Locally the base is the merge-base, which lags main; the switch comes from the main tip
         # so a flip on main reaches a branch without a rebase. The head never supplies it.
         tip = gitio.commit_or_none(repo, args.head) if args.head else None
         base = gitio.default_base(repo, tip or "HEAD")
         switch_rev = gitio.commit_or_none(repo, "origin/main") or base
-        trusted = tuple(gitio.resolve_rev(repo, p) for p in args.inherited_base)
-        for parent in trusted:
-            if parent not in _TRUSTED_ALIGNMENT_PARENTS:
-                raise RuntimeError(f"unapproved inherited parent {parent}")
-            proc = subprocess.run(["git", "merge-base", "--is-ancestor", parent,
-                                   args.head or "HEAD"], cwd=repo, capture_output=True,
-                                  stdin=subprocess.DEVNULL, timeout=60, check=False)
-            if proc.returncode != 0:
-                raise RuntimeError(f"trusted parent {parent} is not an ancestor of the head")
+        trusted = _trusted_parents(repo, args, base, args.head)
         return run(repo, base, head, as_json=args.json, switch_rev=switch_rev,
                    inherited_bases=trusted)
     except RuntimeError as exc:
