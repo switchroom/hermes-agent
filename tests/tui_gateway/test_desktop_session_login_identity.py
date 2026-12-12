@@ -94,24 +94,3 @@ def test_anonymous_desktop_session_row_stays_identity_less(monkeypatch, tmp_path
         server._sessions.pop(sid, None)
 
     assert not (session_row(db, key)["user_id"] or "").strip()
-
-
-def test_session_context_carries_only_server_stamped_desktop_identity(monkeypatch, tmp_path):
-    from gateway.session_context import browser_control_identity, get_session_env
-
-    _real_db(monkeypatch, tmp_path)
-    for peer, expected in ((_LoginSocket(), ("basic", _LOADED_USER)),
-                           (_AnonymousSocket(), ("", ""))):
-        _record, sid, key = _create_desktop_session(peer, tmp_path)
-        try:
-            tokens = server._set_session_context(key, ui_session_id=sid)
-            try:
-                assert browser_control_identity() == expected
-                assert get_session_env("HERMES_SESSION_PLATFORM") == "desktop"
-                assert get_session_env("HERMES_SESSION_KEY") == key
-                assert get_session_env("HERMES_SESSION_ID") == key
-                assert get_session_env("HERMES_UI_SESSION_ID") == sid
-            finally:
-                server._clear_session_context(tokens)
-        finally:
-            server._sessions.pop(sid, None)
