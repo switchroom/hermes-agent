@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from tests.ci.test_repo_guard_checks import commit, git, repo, step
+from tests.ci import test_repo_guard_checks as _guard
+from tests.ci.test_repo_guard_checks import commit, git
+
+# Upstream's fixtures, bound as attributes so pytest collects them here without a
+# by-name import that the test parameters would shadow.
+repo = _guard.repo
+step = _guard.step
 
 
 def test_contributor_check_skips_authors_merged_in_from_another_history(repo, step):
