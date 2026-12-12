@@ -61,18 +61,27 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # The helper comes from the workflow's own revision (main on a schedule), never from the
+      # tree under test.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: tools
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
       - name: Freeze the cutoff and merge
         id: try
         env:
           UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
         run: |
           set -euo pipefail
+          echo /tools/ >> .git/info/exclude
           git config user.name "Ken Thompson"
           git config user.email "me@kenthompson.com.au"
           git fetch --no-tags "$UPSTREAM_URL" "refs/heads/${UPSTREAM_REF}:refs/remotes/upstream/sync-cutoff"
           CUTOFF=$(git rev-parse refs/remotes/upstream/sync-cutoff)
           # The cutoff SHA is fixed here; later upstream pushes do not move it.
-          python3 scripts/ci/fork_nous_sync.py try-merge --cutoff "$CUTOFF" \
+          python3 "$GITHUB_WORKSPACE/tools/scripts/ci/fork_nous_sync.py" try-merge --cwd "$GITHUB_WORKSPACE" --cutoff "$CUTOFF" \
             --out "$RUNNER_TEMP/merge.json" \
             --message "Align with Nous main ${CUTOFF:0:10} (Nous upstream sync, automated)"
           python3 - <<'PY'
@@ -103,10 +112,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      # The helper script comes from main, never from the merged tree under test.
+      # The helper script comes from the workflow's own revision, never from the merged tree.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: main
           persist-credentials: false
           sparse-checkout: scripts/ci
 
@@ -174,7 +182,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: main
           persist-credentials: false
           sparse-checkout: |
             scripts/ci
