@@ -53,7 +53,7 @@ def test_exact_local_diff_selects_modified_paths(tmp_path: Path) -> None:
 
 def test_diverged_pr_excludes_base_only_workflow_changes(tmp_path: Path) -> None:
     repo, _ = _repo(tmp_path)
-    workflow = repo / ".github/workflows/ci.yaml"
+    workflow = repo / ".github/workflows/fork-ci.yml"
     workflow.parent.mkdir(parents=True)
     workflow.write_text("name: original\n")
     _git(repo, "add", ".")

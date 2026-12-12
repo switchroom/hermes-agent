@@ -1,2 +1,1 @@
-@AGENTS.md
-@SWITCHROOM.md
+AGENTS.md

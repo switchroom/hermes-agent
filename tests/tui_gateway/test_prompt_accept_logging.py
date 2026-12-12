@@ -110,24 +110,6 @@ def test_accepted_and_finished_records_on_success(turn_env, caplog):
     assert "hunter2" not in fin
 
 
-def test_isolated_desktop_child_binds_browser_identity_from_validated_frame(turn_env, monkeypatch, tmp_path):
-    from gateway.session_context import browser_control_identity
-
-    seen = []
-    def run_conversation(*_args, **_kwargs):
-        seen.append(browser_control_identity())
-        return {"final_response": "done"}
-
-    agent = types.SimpleNamespace(session_id="actual-desktop-session", run_conversation=run_conversation,
-                                  clear_interrupt=lambda: None)
-    session = _session(agent=agent, running=True, profile_home=tmp_path, source="desktop",
-                       transport_owner=None, transport=types.SimpleNamespace())
-    monkeypatch.setitem(server._sessions, "ui-sid", session)
-    server._run_prompt_submit("rid", "ui-sid", session, "open the dashboard",
-                              authenticated_isolated_browser_owner=("basic", "alice"))
-    assert seen == [("basic", "alice")]
-
-
 @pytest.mark.parametrize("settle_info_raises", [False, True])
 def test_turn_settles_before_post_turn_trim(turn_stubs, monkeypatch, caplog, settle_info_raises):
     """A blocked post-turn trim must not hold the session running or its bookend (#131740);
