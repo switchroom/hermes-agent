@@ -54,8 +54,6 @@ def test_starlette_server_pins_and_lock_exclude_cve_2026_48710():
 
 
 CA_TRUST_PACKAGES = {"certifi"}
-APPROVED_SECURITY_EXEMPTION: dict[str, str] = {}
-BROTLICFFI_PIN = "1.2.1.0"  # cleared the 3-day window (uploaded 2026-10-22); no exemption needed
 # Temporary quarantine exemptions for reviewed releases inside the 3-day window.
 # Each entry maps package -> (reviewed_version, fixed_utc_cutoff_rfc3339).
 # Pinning a fixed cutoff right after the reviewed upload-time (never `false`)
@@ -67,50 +65,28 @@ TEMPORARY_RELEASE_AGE_EXEMPTIONS: dict[str, tuple[str, str]] = {
 
 
 def test_every_dependency_is_held_to_one_three_day_release_age():
-    """Keep the three-day quarantine except for individually reviewed necessities.
+    """Hermes's deps must be >= 3 days old when locked, exact pins included (Teknium ruling).
 
+    A per-package exemption or date would quietly let a fresh release into the lock; the
+    check runs at lock time only, so users never need a mirror that serves upload times.
     The permanent exception is CA trust stores: a CA revocation must ship the day it is released.
-    brotlicffi 1.2.1.0 (GHSA-9v8h-qqgm-4m35 fix) has cleared the window, so it needs no exemption. Temporary exemptions for reviewed releases are
-    pinned to an exact version and a fixed UTC cutoff right after that upload, so no subsequent
-    release can bypass the 3-day window.
+    Temporary exemptions for reviewed releases are pinned to an exact version and a fixed UTC
+    cutoff right after that upload, so no subsequent release can bypass the 3-day window.
     """
     manifest = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     uv = manifest["tool"]["uv"]
     lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
     assert uv["exclude-newer"] == "3 days"
     exempt = uv.get("exclude-newer-package", {})
-    assert set(exempt) <= (CA_TRUST_PACKAGES | APPROVED_SECURITY_EXEMPTION.keys()
-                           | set(TEMPORARY_RELEASE_AGE_EXEMPTIONS)), exempt
+    assert set(exempt) <= (CA_TRUST_PACKAGES | set(TEMPORARY_RELEASE_AGE_EXEMPTIONS)), exempt
     for pkg, value in exempt.items():
-        if pkg in CA_TRUST_PACKAGES or pkg in APPROVED_SECURITY_EXEMPTION:
+        if pkg in CA_TRUST_PACKAGES:
             assert value is False, (pkg, value)
         else:
             approved_version, expected_cutoff = TEMPORARY_RELEASE_AGE_EXEMPTIONS[pkg]
             assert value == expected_cutoff, (pkg, value, expected_cutoff)
             locked_versions = [row["version"] for row in lock["package"] if row["name"] == pkg]
             assert locked_versions == [approved_version], (pkg, locked_versions, approved_version)
-    assert set(APPROVED_SECURITY_EXEMPTION) <= set(exempt) and CA_TRUST_PACKAGES <= set(exempt), exempt
-    assert "brotlicffi" not in exempt
-    brotlicffi_requirements = [
-        Requirement(dep)
-        for dep in manifest["project"]["optional-dependencies"].get("messaging", [])
-        if Requirement(dep).name == "brotlicffi"
-    ]
-    assert len(brotlicffi_requirements) == 1
-    pins = list(brotlicffi_requirements[0].specifier)
-    assert len(pins) == 1 and pins[0].operator == "=="
-    assert pins[0].version == BROTLICFFI_PIN
-    lock_versions = [
-        row["version"] for row in lock["package"] if row["name"] == "brotlicffi"
-    ]
-    assert lock_versions == [BROTLICFFI_PIN]
-    hermes = next(row for row in lock["package"] if row["name"] == manifest["project"]["name"])
-    locked_requirement = [
-        dep for dep in hermes["metadata"]["requires-dist"]
-        if dep["name"] == "brotlicffi" and dep.get("marker") == "extra == 'messaging'"
-    ]
-    assert len(locked_requirement) == 1
-    assert locked_requirement[0]["specifier"] == "==1.2.1.0"
     assert lock["options"].get("exclude-newer-span") == "P3D"
     assert lock["options"].get("exclude-newer-package", {}) == exempt
 
