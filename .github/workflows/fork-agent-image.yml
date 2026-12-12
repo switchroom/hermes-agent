@@ -308,7 +308,7 @@ jobs:
       # image CI aggregate has passed; other products' tests continue in CI.
       # Missing, failed or stale aggregate proof blocks publication.
       # --superseded-ok: when this sha's CI run was cancelled because main
-      # moved on (ci.yaml cancels superseded main pushes), end without
+      # moved on (fork-ci.yml cancels superseded main pushes), end without
       # publishing (superseded=true) instead of failing; the newer sha
       # publishes. Every other cancelled, failed or missing proof still fails.
       - name: Verify exact main image CI gate before registry access
@@ -320,9 +320,9 @@ jobs:
           set -euo pipefail
           python3 "$RELEASE_TOOLS/verify-exact-main-ci.py" \
             --repository "$GITHUB_REPOSITORY" \
-            --workflow "ci.yaml" \
+            --workflow "fork-ci.yml" \
             --sha "$GITHUB_SHA" \
-            --workflow-path ".github/workflows/ci.yaml" \
+            --workflow-path ".github/workflows/fork-ci.yml" \
             --required-job "Image required checks pass" \
             --wait \
             --timeout-minutes 60 \

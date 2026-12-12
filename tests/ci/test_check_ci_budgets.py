@@ -19,7 +19,7 @@ from hermes_platform.resolver import locate_command
 from scripts.ci import check_ci_budgets
 
 ROOT = Path(__file__).resolve().parents[2]
-CI_WORKFLOW = ROOT / ".github/workflows/ci.yaml"
+CI_WORKFLOW = ROOT / ".github/workflows/fork-ci.yml"
 _EXPR_RE = re.compile(r"\$\{\{\s*([^}]+?)\s*\}\}")
 # Jobs in ci.yaml / its reusable workflows intentionally exempt from per-lane execution budgets
 # (the aggregator job running the budget check itself, plus heavy conditional/release E2E lanes).

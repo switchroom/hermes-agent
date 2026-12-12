@@ -12,7 +12,7 @@ from ruamel.yaml import YAML
 
 from tests.ci import _gha_expr as gha
 
-CI = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yaml"
+CI = Path(__file__).resolve().parents[2] / ".github/workflows/fork-ci.yml"
 
 
 def _cancels(event: str, ref: str, release: bool = False) -> bool:

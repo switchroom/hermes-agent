@@ -126,11 +126,24 @@ def _label_exempt_files(lanes: Mapping[str, str]) -> bool:
     return not any(path.endswith(".pth") for path in files)
 
 
+_ALL_JOBS = (
+    "detect", "tests", "catalog-tests", "native-install-tests", "tests-os", "lint", "js-tests",
+    "installer-tests", "rust-tests", "bootstrap-installer", "e2e-desktop-core",
+    "e2e-desktop-update", "docs-site", "repo-guards", "review-labels", "osv-scanner",
+    "remote-backends",
+)
+
+
 def selected_jobs(
     lanes: Mapping[str, str], repository: str, event_name: str, *, release: bool = False,
     head_repository: str = "",
+    reused: bool = False,
 ) -> dict[str, bool]:
     """One applicability decision consumed by both CI jobs and their gate.
+
+    ``reused`` means a push to main whose exact commit already passed this
+    workflow as a merge-queue run (scripts/ci/fork_push_reuse.py): every lane
+    already ran on those bytes, so only the cheap always-on guards repeat.
 
     ``head_repository`` is the PR head repository. On the fork, a same-repo
     PR's CI edits no longer need the ``ci-reviewed`` label: only people with
@@ -151,6 +164,11 @@ def selected_jobs(
     # classifier lane true must not schedule them on the fork. ``release`` does
     # not opt the fork back in; image publication is its own dispatch.
     _ = release
+    if reused and fork and event_name == "push":
+        return {
+            name: name in {"detect", "repo-guards"}
+            for name in _ALL_JOBS
+        }
     return {
         "detect": True,
         "tests": on("python"),
@@ -216,6 +234,7 @@ def main() -> int:
             lanes, os.environ.get("REPO", ""), os.environ.get("EVENT_NAME", ""),
             release=os.environ.get("RELEASE") == "true",
             head_repository=os.environ.get("HEAD_REPO", ""),
+            reused=os.environ.get("REUSED") == "true",
         )
         out = "selected_jobs=" + json.dumps(selected, separators=(",", ":"))
         print(out)

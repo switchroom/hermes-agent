@@ -172,6 +172,28 @@ def _alignment_parents(head: str | None) -> tuple[str, ...]:
     return _ALIGNMENT_PARENTS
 
 
+_UPSTREAM_URL = "https://github.com/NousResearch/hermes-agent.git"
+_UPSTREAM_REF = "refs/code-health/upstream-main"
+
+
+def _upstream_ref() -> str | None:
+    """Nous's tip, so a change byte-identical to Nous is not counted as growth over the trimmed
+    fork. CI (on the fork) fetches it; a local run uses an `upstream` remote only when it already
+    points at Nous. No tip means the plain ratchet, which is the stricter verdict."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        if os.environ.get("GITHUB_REPOSITORY", "") not in _FORK_REPOSITORIES:
+            return None
+        proc = subprocess.run(["git", "fetch", "--quiet", "--no-tags", _UPSTREAM_URL,
+                               f"+refs/heads/main:{_UPSTREAM_REF}"], cwd=REPO,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=300,
+                              check=False)
+        return _UPSTREAM_REF if proc.returncode == 0 else None
+    url = gitio.git(REPO, "remote", "get-url", "upstream", check=False).strip().lower()
+    if url.removesuffix(".git") != _UPSTREAM_URL.removesuffix(".git").lower():
+        return None
+    return "refs/remotes/upstream/main" if gitio.commit_or_none(REPO, "refs/remotes/upstream/main") else None
+
+
 @dataclass
 class _Job:
     argv: list[str]
@@ -243,6 +265,8 @@ def _jobs(names: list[str], base: str | None, head: str | None,
             health += ["--head", head] if head else []
             for parent in inherited:
                 health += ["--inherited-base", parent]
+            if base and (upstream := _upstream_ref()):
+                health += ["--inherited-upstream", upstream]
             jobs[name] = _Job(health, root, env)
     return jobs
 
