@@ -190,6 +190,34 @@ def test_an_interrupted_settle_is_not_an_unknown_outcome(kanban_home, ci):
         assert kbd.check_respawn_guard(conn, tid) == "active_pr"
 
 
+def test_a_worker_quoting_the_unknown_note_does_not_lift_the_guard(kanban_home, ci):
+    quote = f"I read '{UNKNOWN_NOTE}' as a requeue"
+    with kbc.connect() as conn:
+        tid = _parked_card(conn, attempt_note="owner admission settled interrupted", worker_output=quote)
+        assert kbd.check_respawn_guard(conn, tid) == "active_pr"
+
+
+def test_a_worker_quote_without_an_attempt_note_does_not_lift_the_guard(kanban_home, ci):
+    with kbc.connect() as conn:
+        tid = _parked_card(conn, worker_output=f"... {UNKNOWN_NOTE} ...")
+        assert kbd.check_respawn_guard(conn, tid) == "active_pr"
+
+
+def test_a_reclaimed_run_quoting_the_note_after_worker_output_stays_held(kanban_home, ci):
+    from hermes_cli.kanban_db_dispatch import WORKER_OUTPUT_SEP
+    with kbc.connect() as conn:
+        tid = kb.create_task(conn, title="sync", assignee="dev")
+        run_id = _claim(conn, tid, at(7, 51))
+        _comment_pr(conn, tid, at(7, 54))
+        with kb.write_txn(conn):
+            conn.execute("UPDATE task_runs SET outcome='reclaimed', status='reclaimed', ended_at=?, error=? WHERE id=?",
+                         (at(8, 3), f"stale_lock=x{WORKER_OUTPUT_SEP}quoting [{UNKNOWN_NOTE}]", run_id))
+            kb._append_event(conn, tid, "reclaimed", {"stale_lock": "x"}, run_id=run_id)
+            conn.execute("UPDATE tasks SET status='ready', current_run_id=NULL, claim_lock=NULL WHERE id=?", (tid,))
+        _stamp_last_event(conn, tid, at(8, 3))
+        assert kbd.check_respawn_guard(conn, tid) == "active_pr"
+
+
 def test_12_dec_sequence_is_released_when_ci_fails_not_at_the_operator_lift(kanban_home, ci):
     """Crash 08:03, CI failed 08:12, the card used to wait until 09:40."""
     calls, spawn = _spawned()

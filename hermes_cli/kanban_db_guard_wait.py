@@ -63,11 +63,22 @@ def _unknown_outcome_unspent(conn: sqlite3.Connection, task_id: str, claimed: sq
     or a ``reclaimed`` one whose run error does. The requeue only happens once nothing can still
     be executing the attempt, so the run that opened the PR resuming is not a second worker. One
     respawn is allowed; the next claim spends it."""
-    return conn.execute(
-        "SELECT 1 FROM task_events e LEFT JOIN task_runs r ON r.id = e.run_id "
-        "WHERE e.task_id = ? AND e.id > ? AND e.kind IN ('crashed', 'reclaimed') "
-        "AND (e.payload LIKE ? OR r.error LIKE ?) LIMIT 1",
-        (task_id, claimed["id"], f"%{_UNKNOWN_OUTCOME_NOTE}%", f"%{_UNKNOWN_OUTCOME_NOTE}%")).fetchone() is not None
+    from hermes_cli.kanban_db_dispatch import WORKER_OUTPUT_SEP
+
+    # Structured fields only: a worker's last output (in the crashed payload and the run
+    # error) can quote the note and must not lift the guard.
+    rows = conn.execute(
+        "SELECT e.kind, json_extract(e.payload, '$.attempt_note'), r.error FROM task_events e "
+        "LEFT JOIN task_runs r ON r.id = e.run_id "
+        "WHERE e.task_id = ? AND e.id > ? AND e.kind IN ('crashed', 'reclaimed')",
+        (task_id, claimed["id"])).fetchall()
+    for kind, attempt_note, error in rows:
+        if kind == "crashed" and attempt_note == _UNKNOWN_OUTCOME_NOTE:
+            return True
+        if kind == "reclaimed" and (error or "").split(WORKER_OUTPUT_SEP, 1)[0].rstrip().endswith(
+                f"[{_UNKNOWN_OUTCOME_NOTE}]"):
+            return True
+    return False
 
 
 def ci_finish_unspent(conn: sqlite3.Connection, task_id: str, pr_urls: list[str]) -> bool:
