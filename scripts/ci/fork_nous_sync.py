@@ -35,8 +35,10 @@ DISABLED_LIST = HERE / "fork_disabled_workflows.txt"
 WORKFLOW_DIR = ".github/workflows"
 
 
-def run(args, cwd=None, check=True):
-    return subprocess.run(args, cwd=cwd, check=check, capture_output=True, text=True)
+def run(args, cwd=None, check=True, timeout=900):
+    return subprocess.run(
+        args, cwd=cwd, check=check, capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=timeout)
 
 
 def git(cwd, *args, check=True):
@@ -75,7 +77,8 @@ def try_merge(cwd, cutoff, out, message):
         return write_result(out, status="noop", commits=0, **meta)
     commits = int(git(cwd, "rev-list", "--count", f"{base}..{cutoff}"))
     meta["commits"] = commits
-    merged = run(["git", "merge", "--no-edit", "-m", message, cutoff], cwd=cwd, check=False)
+    merged = run(["git", "-c", "user.name=Ken Thompson", "-c", "user.email=me@kenthompson.com.au",
+                  "merge", "--no-edit", "-m", message, cutoff], cwd=cwd, check=False)
     if merged.returncode != 0:
         files = git(cwd, "diff", "--name-only", "--diff-filter=U", check=False).splitlines()
         run(["git", "merge", "--abort"], cwd=cwd, check=False)
@@ -103,6 +106,8 @@ def plugin_imports(core, switchroom, private, out, require_private=False):
     os.environ["HERMES_AGENT_SRC"] = str(Path(core).resolve())
     path = Path(switchroom) / "tests" / "test_plugin_core_imports.py"
     spec = importlib.util.spec_from_file_location("switchroom_plugin_core_imports", path)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"cannot load {path}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     case = mod.PluginCoreImportTests("test_public_plugin_core_imports_resolve")
@@ -184,7 +189,8 @@ def queue_method(rs):
 
 def put_ruleset(repo, rs_id, body):
     subprocess.run(["gh", "api", "-X", "PUT", f"repos/{repo}/rulesets/{rs_id}", "--input", "-"],
-                   input=json.dumps(body), check=True, capture_output=True, text=True)
+                   input=json.dumps(body), check=True, capture_output=True, text=True,
+                   encoding="utf-8", errors="replace", timeout=120)
 
 
 def find_queue_ruleset(repo):
@@ -275,23 +281,45 @@ def main(argv=None):
     a.add_argument("--merge-timeout-min", type=int, default=90)
     a.add_argument("--busy-timeout-min", type=int, default=30)
     args = p.parse_args(argv)
-    if args.cmd == "try-merge":
-        try_merge(args.cwd, args.cutoff, args.out, args.message)
-    elif args.cmd == "pr-body":
-        res = json.loads(Path(args.result).read_text(encoding="utf-8"))
-        print(pr_body(res, args.run_url))
-    elif args.cmd == "wait-ci":
-        state = wait_ci(args.repo, args.sha, args.timeout_min * 60)
-        status = {"success": "green", "red": "ci_red", "timeout": "ci_timeout"}[state]
-        write_result(args.out, status=status, head=args.sha)
-        return 0 if state == "success" else 1
-    elif args.cmd == "plugin-imports":
-        return plugin_imports(args.core, args.switchroom, args.private, args.out,
-                              args.require_private)
-    elif args.cmd == "arm":
-        arm(args.repo, args.pr, args.head, args.out, args.merge_timeout_min * 60,
-            args.busy_timeout_min * 60)
+    return _COMMANDS[args.cmd](args)
+
+
+def _cmd_try_merge(args):
+    try_merge(args.cwd, args.cutoff, args.out, args.message)
     return 0
+
+
+def _cmd_pr_body(args):
+    res = json.loads(Path(args.result).read_text(encoding="utf-8-sig"))
+    print(pr_body(res, args.run_url))
+    return 0
+
+
+def _cmd_wait_ci(args):
+    state = wait_ci(args.repo, args.sha, args.timeout_min * 60)
+    status = {"success": "green", "red": "ci_red", "timeout": "ci_timeout"}[state]
+    write_result(args.out, status=status, head=args.sha)
+    return 0 if state == "success" else 1
+
+
+def _cmd_plugin_imports(args):
+    return plugin_imports(args.core, args.switchroom, args.private, args.out,
+                          args.require_private)
+
+
+def _cmd_arm(args):
+    arm(args.repo, args.pr, args.head, args.out, args.merge_timeout_min * 60,
+        args.busy_timeout_min * 60)
+    return 0
+
+
+_COMMANDS = {
+    "try-merge": _cmd_try_merge,
+    "pr-body": _cmd_pr_body,
+    "wait-ci": _cmd_wait_ci,
+    "plugin-imports": _cmd_plugin_imports,
+    "arm": _cmd_arm,
+}
 
 
 if __name__ == "__main__":
