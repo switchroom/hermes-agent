@@ -468,3 +468,10 @@ jobs:
       - name: Regenerate every icon target, verify structure, diff against committed
         if: ${{ !cancelled() && steps.setup-pm.outcome == 'success' }}
         run: just check-icons
+
+      # Fork-only, appended last to keep syncs conflict-free: AGENTS.md is the single instruction
+      # file per directory; CLAUDE.md and AGENT.md are symlinks to it. Markdown-only changes skip
+      # the Python lane, so this step is unconditional. Local: `python3 scripts/ci/check_instruction_files.py`.
+      - name: Keep AGENTS.md the single instruction file
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/check_instruction_files.py
