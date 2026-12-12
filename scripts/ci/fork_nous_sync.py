@@ -201,10 +201,30 @@ def find_queue_ruleset(repo):
     raise SystemExit("no ruleset with a merge_queue rule")
 
 
+QUEUE_QUERY = (
+    "query($o:String!,$r:String!){repository(owner:$o,name:$r){mergeQueue(branch:\"main\")"
+    "{entries(first:100){nodes{pullRequest{number}}}}}}"
+)
+
+
+def queued_prs(repo):
+    """PR numbers sitting in the merge queue, including ones enqueued directly."""
+    owner, name = repo.split("/", 1)
+    data = gh_json(["api", "graphql", "-f", f"query={QUEUE_QUERY}", "-F", f"o={owner}",
+                    "-F", f"r={name}"])
+    queue = ((data or {}).get("data") or {}).get("repository", {}).get("mergeQueue") or {}
+    nodes = (queue.get("entries") or {}).get("nodes") or []
+    return [n["pullRequest"]["number"] for n in nodes if n.get("pullRequest")]
+
+
 def other_armed_prs(repo, own):
+    """Other PRs with auto-merge armed or already queued (autoMergeRequest is null once queued)."""
     prs = gh_json(["pr", "list", "-R", repo, "--state", "open", "--json", "number,autoMergeRequest",
                    "--limit", "100"])
-    return [p["number"] for p in prs if p["autoMergeRequest"] and p["number"] != own]
+    busy = {p["number"] for p in prs if p["autoMergeRequest"]}
+    busy.update(queued_prs(repo))
+    busy.discard(own)
+    return sorted(busy)
 
 
 def arm(repo, pr, head, out, merge_timeout_s, busy_timeout_s, sleep=time.sleep):
@@ -218,8 +238,12 @@ def arm(repo, pr, head, out, merge_timeout_s, busy_timeout_s, sleep=time.sleep):
     original = queue_method(rs)
     flipped = False
     status = "merge_timeout"
+    extra = {}
     try:
         if original != "MERGE":
+            # Re-check right before the flip: a PR may have been queued while we waited.
+            if other_armed_prs(repo, pr):
+                return write_result(out, status="queue_busy", pr=pr, head=head)
             try:
                 put_ruleset(repo, rs["id"], ruleset_with_method(rs, "MERGE"))
             except subprocess.CalledProcessError as exc:
@@ -240,15 +264,23 @@ def arm(repo, pr, head, out, merge_timeout_s, busy_timeout_s, sleep=time.sleep):
             sleep(60)
         if status != "merged":
             run(["gh", "pr", "merge", str(pr), "-R", repo, "--disable-auto"], check=False)
+    except Exception as exc:  # noqa: BLE001 - report, then restore in finally
+        status = "error"
+        extra["detail"] = str(exc)[-300:]
     finally:
         if flipped:
-            put_ruleset(repo, rs["id"], ruleset_with_method(rs, original))
-            now = queue_method(find_queue_ruleset(repo))
-            if now != original:
-                print(f"ruleset NOT restored: {now}", file=sys.stderr)
+            try:
+                put_ruleset(repo, rs["id"], ruleset_with_method(rs, original))
+                now = queue_method(find_queue_ruleset(repo))
+                if now != original:
+                    print(f"ruleset NOT restored: {now}", file=sys.stderr)
+                    status = "ruleset_restore_failed"
+            except Exception as exc:  # noqa: BLE001 - never lose the result artifact
+                print(f"ruleset restore raised: {exc}", file=sys.stderr)
                 status = "ruleset_restore_failed"
+                extra["restore_error"] = str(exc)[-300:]
     write_result(out, status=status, pr=pr, head=head, ruleset_restored=flipped,
-                 original_method=original)
+                 original_method=original, **extra)
 
 
 def main(argv=None):

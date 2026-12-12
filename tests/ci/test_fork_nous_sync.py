@@ -115,6 +115,50 @@ class RulesetTests(unittest.TestCase):
         self.assertNotIn("id", body)
 
 
+class ArmGuardTests(unittest.TestCase):
+    RS = RulesetTests.RS
+
+    def run_arm(self, queue, put_fails_on=None, others=None):
+        g_ = SYNC["arm"].__globals__
+        saved = {k: g_[k] for k in ("gh_json", "run", "put_ruleset", "find_queue_ruleset", "queued_prs")}
+        puts = []
+        views = iter([{"state": "MERGED"}])
+
+        def put(repo, rid, body):
+            puts.append(SYNC["queue_method"](body))
+            if put_fails_on and len(puts) == put_fails_on:
+                raise RuntimeError("boom")
+
+        def fake_json(args, check=True):
+            if args[:2] == ["pr", "list"]:
+                return others or []
+            return next(views)
+
+        g_.update(gh_json=fake_json, run=lambda *a, **k: None, put_ruleset=put,
+                  find_queue_ruleset=lambda repo: self.RS, queued_prs=lambda repo: queue)
+        out = Path(tempfile.mkdtemp()) / "arm.json"
+        try:
+            SYNC["arm"]("r/r", 7, "abc", str(out), 1, 0, sleep=lambda s: None)
+        finally:
+            g_.update(saved)
+        return json.loads(out.read_text()), puts
+
+    def test_directly_queued_pr_without_auto_merge_blocks_the_flip(self):
+        res, puts = self.run_arm(queue=[368])
+        self.assertEqual(res["status"], "queue_busy")
+        self.assertEqual(puts, [])
+
+    def test_own_queue_entry_is_not_busy(self):
+        res, puts = self.run_arm(queue=[7])
+        self.assertEqual(res["status"], "merged")
+        self.assertEqual(puts, ["MERGE", "SQUASH"])
+
+    def test_restore_failure_is_reported_and_result_written(self):
+        res, puts = self.run_arm(queue=[], put_fails_on=2)
+        self.assertEqual(res["status"], "ruleset_restore_failed")
+        self.assertFalse(res.get("status") == "green")
+
+
 class CheckStateTests(unittest.TestCase):
     def test_wait_ci_reports_green_red_and_timeout(self):
         fn = SYNC["wait_ci"]
@@ -136,6 +180,10 @@ class WorkflowTests(unittest.TestCase):
         disabled = SYNC["disabled_names"]()
         self.assertNotIn("fork-nous-sync.yml", disabled)
         self.assertEqual(self.text.count("github.repository == 'switchroom/hermes-agent'"), 2)
+
+    def test_real_runs_require_the_private_plugin_check(self):
+        self.assertIn("REQUIRE_PRIVATE: ${{ inputs.dry_run != true && '--require-private' || '' }}", self.text)
+        self.assertIn("$PRIVATE_ARGS $REQUIRE_PRIVATE --out", self.text)
 
     def test_scheduled_and_dispatchable_with_dry_run(self):
         self.assertIn("schedule:", self.text)

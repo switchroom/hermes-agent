@@ -152,13 +152,15 @@ jobs:
 
       - name: Resolve plugin imports against the merged tree
         env:
-          PRIVATE_ARGS: ${{ steps.private.outputs.present == 'true' && format('--private {0}/private --require-private', runner.temp) || '' }}
+          PRIVATE_ARGS: ${{ steps.private.outputs.present == 'true' && format('--private {0}/private', runner.temp) || '' }}
+          # A real run fails closed without the private tree; a dry run reports the skip.
+          REQUIRE_PRIVATE: ${{ inputs.dry_run != true && '--require-private' || '' }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out"
           python3 scripts/ci/fork_nous_sync.py plugin-imports \
             --core "$RUNNER_TEMP/core" --switchroom "$RUNNER_TEMP/switchroom" \
-            $PRIVATE_ARGS --out "$RUNNER_TEMP/out/plugins.json"
+            $PRIVATE_ARGS $REQUIRE_PRIVATE --out "$RUNNER_TEMP/out/plugins.json"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
