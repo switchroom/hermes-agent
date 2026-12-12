@@ -118,7 +118,7 @@ def _detect_outputs(lanes: dict[str, bool], event_name: str = "workflow_dispatch
     action = _yaml(".github/actions/detect-changes/action.yml")
     action_out = {k: gha.render(v["value"], {"steps": {"classify": {"outputs": raw}}})
                   for k, v in action["outputs"].items()}
-    detect = _yaml(".github/workflows/ci.yaml")["jobs"]["detect"]
+    detect = _yaml(".github/workflows/fork-ci.yml")["jobs"]["detect"]
     gate = next(s for s in detect["steps"] if s.get("id") == "gate-lanes")
     classify = next(s for s in detect["steps"] if s.get("id") == "classify")
     assert classify["uses"] == "./.github/actions/detect-changes"
@@ -207,7 +207,7 @@ def _run_workflow(rel: str, *, inputs: dict[str, Any], detect: dict[str, Any] | 
 
 
 def _ci_run(lanes: dict[str, bool]) -> dict:
-    return _run_workflow(".github/workflows/ci.yaml", inputs={}, detect=_detect_outputs(lanes))
+    return _run_workflow(".github/workflows/fork-ci.yml", inputs={}, detect=_detect_outputs(lanes))
 
 
 def _reached(run: dict, *path: str) -> dict | None:
@@ -431,7 +431,7 @@ def test_every_detect_output_a_lane_sets_is_consumed_by_some_job():
     e2e_desktop_* and os_tests are not separate fork readers: desktop jobs follow
     python_prod/frontend, and tests-os is not a fork surface.
     """
-    ci = _yaml(".github/workflows/ci.yaml")
+    ci = _yaml(".github/workflows/fork-ci.yml")
     text = json.dumps({k: v for k, v in ci["jobs"].items() if k != "detect"})
     policy = (_REPO / "scripts/ci/ci_policy.py").read_text(encoding="utf-8")
     replaced = {"e2e_desktop_core", "e2e_desktop_update", "os_tests"}
@@ -612,7 +612,7 @@ def test_replay_uses_executed_gate_output(monkeypatch):
     if not all(_consumers_reached(_ci_run(_real_classifier([path])), "desktop_updater").values()):
         pytest.skip("selected_jobs does not start tests-os for a desktop-updater-only change")
     assert all(_consumers_reached(_ci_run(_real_classifier([path])), "desktop_updater").values())
-    workflow = _mutated_yaml(monkeypatch, ".github/workflows/ci.yaml")
+    workflow = _mutated_yaml(monkeypatch, ".github/workflows/fork-ci.yml")
     gate = next(s for s in workflow["jobs"]["detect"]["steps"] if s.get("id") == "gate-lanes")
     needle = "    for lane, value in values.items():"
     assert needle in gate["run"]
@@ -892,7 +892,7 @@ def _strict_env(run: dict, path: tuple[str, ...], rel: str, job: str, step_name:
 def test_strict_acceptance_dispatch_reaches_every_e2e_suite(value):
     """`gh workflow run ci.yaml -f strict_acceptance=upd-txn` (the batch's acceptance run)."""
     lanes = cc.classify([])  # a dispatch has no diff: every lane on
-    run = _run_workflow(".github/workflows/ci.yaml", inputs={"release": False, "strict_acceptance": value},
+    run = _run_workflow(".github/workflows/fork-ci.yml", inputs={"release": False, "strict_acceptance": value},
                         detect=_detect_outputs(lanes), event_name="workflow_dispatch")
     if _fork_leaves_unshipped("e2e"):
         for path, _rel, _job, _step in _STRICT_STEPS:
@@ -906,7 +906,7 @@ def test_strict_acceptance_dispatch_reaches_every_e2e_suite(value):
 def test_pull_requests_and_main_pushes_never_run_e2e(event_name):
     """E2E suites run only on a release run or a manual dispatch, whatever the diff or labels select."""
     lanes = cc.classify([], run_e2e=True)  # every lane on, as a label or an update-path diff would
-    run = _run_workflow(".github/workflows/ci.yaml", inputs={}, detect=_detect_outputs(lanes, event_name),
+    run = _run_workflow(".github/workflows/fork-ci.yml", inputs={}, detect=_detect_outputs(lanes, event_name),
                         event_name=event_name)
     for lane in ("e2e", "e2e_upgrade", "e2e_desktop_update"):
         assert not any(_consumers_reached(run, lane).values()), f"{event_name}: {lane} ran"
@@ -927,12 +927,8 @@ def test_a_canary_e2e_run_reaches_every_e2e_suite():
                         detect=_detect_outputs(cc.classify([]), "workflow_run", inputs), event_name="workflow_run")
     for lane in ("e2e", "e2e_upgrade", "e2e_desktop_update"):
         reached = _consumers_reached(run, lane)
-        if _fork_leaves_unshipped(lane):
-            assert not any(reached.values()), f"fork scheduled unshipped {lane}: {reached}"
-        else:
-            assert reached and all(reached.values()), f"{lane}: {reached}"
-    if not _fork_leaves_unshipped("e2e_desktop_core"):
-        assert "e2e-desktop-core" in run
+        assert reached and all(reached.values()), f"{lane}: {reached}"
+    assert "e2e-desktop-core" in run
 
 
 def test_windows_install_update_dispatch_alone_sets_strict():
@@ -963,7 +959,7 @@ def test_windows_arm64_is_path_gated_on_prs_and_fails_open_on_push_and_release(m
     # The fork does not schedule tests-os; prove the gating against the upstream repository.
     monkeypatch.setenv("GITHUB_REPOSITORY", "NousResearch/hermes-agent")
     pr_plain = _run_workflow(
-        ".github/workflows/ci.yaml", inputs={},
+        ".github/workflows/fork-ci.yml", inputs={},
         detect=_detect_outputs(cc.classify(["agent/x.py"]), "pull_request"),
         event_name="pull_request",
     )
@@ -971,21 +967,21 @@ def test_windows_arm64_is_path_gated_on_prs_and_fails_open_on_push_and_release(m
     assert _reached(pr_plain, "tests-os", "os-tests-win-arm64") is None
 
     pr_arm64 = _run_workflow(
-        ".github/workflows/ci.yaml", inputs={},
+        ".github/workflows/fork-ci.yml", inputs={},
         detect=_detect_outputs(cc.classify(["pm/packages.py"]), "pull_request"),
         event_name="pull_request",
     )
     assert _reached(pr_arm64, "tests-os", "os-tests-win-arm64") is not None
 
     push_main = _run_workflow(
-        ".github/workflows/ci.yaml", inputs={},
+        ".github/workflows/fork-ci.yml", inputs={},
         detect=_detect_outputs(cc.classify([]), "push"),
         event_name="push",
     )
     assert _reached(push_main, "tests-os", "os-tests-win-arm64") is not None
 
     release_run = _run_workflow(
-        ".github/workflows/ci.yaml", inputs={"release": True},
+        ".github/workflows/fork-ci.yml", inputs={"release": True},
         detect=_detect_outputs(cc.classify(["agent/x.py"]), "workflow_dispatch", {"release": True}),
         event_name="workflow_dispatch",
     )

@@ -36,8 +36,7 @@ concurrency:
 jobs:
   decide:
     name: Decide trusted-tier approval
-    # The fork has no Blacksmith runners (the job would sit queued forever); upstream keeps its pool.
-    runs-on: ${{ github.repository == 'NousResearch/hermes-agent' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
       # The default branch, never the PR head: only the gate's own script is needed.

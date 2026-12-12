@@ -30,8 +30,7 @@ concurrency:
 jobs:
   core:
     name: Desktop core E2E (Linux, ${{ matrix.shard }}/${{ strategy.job-total }})
-    # Fork has no Blacksmith entitlement; a bare Blacksmith label never starts.
-    runs-on: ${{ github.repository == 'NousResearch/hermes-agent' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     # Each shard stops after 5 failures (maxFailures); this bound is for a hang.
     timeout-minutes: 40
     strategy:
