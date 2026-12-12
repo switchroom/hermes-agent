@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from gateway.session_claim_publish import publish_pending_off_loop
 from tests.fixtures.storage_seed import seed_session
 from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
 
@@ -476,7 +477,7 @@ async def test_slow_profile_claim_reads_leave_controls_and_other_profiles_runnin
     monkeypatch.setattr(StoreHolder, '_isolated_read_ctx', observe_slow_reader)
     with slow_db, healthy_db, closing(connect_tracked(slow_holder.db_path, isolation_level=None)) as writer:
         writer.execute('BEGIN EXCLUSIVE')
-        blocked = [asyncio.create_task(slow._publish_pending_off_loop(*args)) for args in releases]
+        blocked = [asyncio.create_task(publish_pending_off_loop(slow, *args)) for args in releases]
         try:
             await asyncio.wait_for(entering.get(), 3)
             assert all(not task.done() for task in blocked)
@@ -487,7 +488,7 @@ async def test_slow_profile_claim_reads_leave_controls_and_other_profiles_runnin
                 },
             }), 2)
             assert reply.get('result', {}).get('execution_generation') == generation, reply
-            await asyncio.wait_for(healthy._publish_pending_off_loop(target, live, generation), 2)
+            await asyncio.wait_for(publish_pending_off_loop(healthy, target, live, generation), 2)
             assert all(not task.done() for task in blocked)
             assert entering.empty(), 'the slow profile occupied more than one projection worker'
         finally:

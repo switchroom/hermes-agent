@@ -1,4 +1,3 @@
-# health: allow FILE_LINES -- Upstream's startup backfills live here again (mirrors upstream); the fork's claim-refresh logic sits in session_claim_publish.py and pending extraction is tracked separately.
 """Gateway-owned live sessions and canonical durable FIFO scheduling.
 
 Only the runtime bootstrap holding profile ownership may initialize this service.
@@ -25,6 +24,7 @@ from gateway.run_inbound_reaped import evict_reaped_agent_off_loop
 from gateway.session_events import READ_THEN_LOCK_READS, SessionEvents
 from gateway.session_live_listing import masked_pending, shown_before_read
 from gateway.session_pending_controls import PendingControls
+from gateway.session_claim_publish import ClaimRefresh, publish_pending_off_loop
 from gateway.session_persistence import authority_persistence
 from gateway.session_producer_lifecycle import drop_producer_turn, mark_producer_admission
 from gateway.user_device_bridge import note_connection as note_device_connection
@@ -59,21 +59,6 @@ def admission_row(record):
     return row
 
 
-@dataclass(frozen=True)
-class _PendingProjection:
-    version: int
-    execution: tuple
-    settling: dict
-    steering: tuple[str, ...]
-    launch_source: str | None
-
-
-@dataclass
-class _ClaimRefresh:
-    published: bool = False
-    attachment: tuple[_PendingProjection, SubscriptionSnapshot] | None = None
-
-
 @dataclass
 class LiveSession:
     source: object
@@ -102,7 +87,7 @@ class LiveSession:
     # still see the claim as started, so no snapshot shows a terminal row without its completion.
     settling: dict = field(default_factory=dict)
     # The claim gate permits one deferred refresh. An attach or full publish can satisfy its read.
-    claim_refresh: _ClaimRefresh | None = None
+    claim_refresh: ClaimRefresh | None = None
     # admission_id -> (terminal-looking row, stored result) of a reply a full disk ended unsaved: its
     # claim is still started, but receipt and pending readers see the turn its viewers saw end
     # (``session_settlement_recovery._settle_when_space_returns``) until the settlement commits.
@@ -593,10 +578,6 @@ class SessionAuthority:
         from gateway.session_bot_mailbox import wake_bot_receipts
         wake_bot_receipts(self, ref.session_id)
 
-    async def _publish_pending_off_loop(self, ref, live, generation):
-        from gateway.session_claim_publish import publish_pending_off_loop
-        await publish_pending_off_loop(self, ref, live, generation)
-
     def _publish_session_info(self, ref):
         live = self.sessions[ref.session_id]
         events = live.event_stream
@@ -633,16 +614,6 @@ class SessionAuthority:
                 break
         else:
             self._schedule_pending_retry(live, ref)
-
-    def _session_info_payload(self, ref, handle, pending):
-        # Turns bump runtime_revision without session.updated. Prepared mutations need this CAS revision.
-        return {
-            'stored_session_id': ref.session_id, 'pending': [asdict(row) for row in pending], 'authority_epoch': self.epoch,
-            'desktop_protocol': CANONICAL_GATEWAY_PROTOCOL,
-            'running': handle.execution_state == 'running',
-            'execution_generation': handle.execution_generation,
-            'revision': handle.revision,
-        }
 
     def _schedule_pending_retry(self, live, ref, *, include_local_info=False):
         """All reads of ``_publish_pending`` or ``publish_local_session_info`` were overtaken by durable
@@ -1639,7 +1610,7 @@ class SessionAuthority:
         # The claim and execution stamp must order with Stop and session mutations. The viewer's
         # storage reads can wait outside both gates, after Stop can latch this exact generation.
         if row and row != 'held':  # 'held': the claim went back to the queue, nothing started to refresh
-            refresh = track_mutation(self, self._publish_pending_off_loop(ref, live, row['generation']))
+            refresh = track_mutation(self, publish_pending_off_loop(self, ref, live, row['generation']))
             await asyncio.shield(refresh)
         # Input scheduled while this claim's transaction ran may postdate its read: re-read
         # instead of letting the drain exit idle over a committed admission.
