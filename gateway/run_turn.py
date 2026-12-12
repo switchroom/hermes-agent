@@ -1,4 +1,3 @@
-# health: allow FILE_LINES -- Mirrors upstream's file shape (2096 lines); the fork's own additions here are a handful of lines, so Nous syncs stay conflict-free.
 """Agent-turn execution for GatewayRunner: _handle_message_with_agent, _run_agent*, proxy path,
 MCP reload. Bound onto ``GatewayRunner`` via the MRO; ``gateway.run`` internals are imported lazily (cycle).
 """
