@@ -1469,8 +1469,7 @@ def _apply_slice_if_requested(files: list[Path], slice_index: int | None, slice_
     return files, test_counts, sum(test_counts.values())
 
 
-def main() -> int:
-    _make_stdio_glyph_safe()
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1593,6 +1592,12 @@ def main() -> int:
     _add_pooled_arguments(parser)
     _add_run_shape_arguments(parser)
     parser.add_argument("paths_positional", nargs="*", metavar="PATH", help="Restrict discovery to these paths (directories or .py files); '--' forwards trailing flags to pytest.")
+    return parser
+
+
+def main() -> int:
+    _make_stdio_glyph_safe()
+    parser = _build_parser()
     OUR_FLAGS = {
         "-h", "--help", "-j", "--jobs", "--paths", "--include-integration",
         "--file-timeout", "--file-retries", "--slice", "--generate-slices", "--write-slice-weights", "--files",
