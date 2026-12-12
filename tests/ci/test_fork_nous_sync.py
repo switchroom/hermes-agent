@@ -1,0 +1,157 @@
+"""Fork-only: scripts/ci/fork_nous_sync.py and .github/workflows/fork-nous-sync.yml."""
+
+from __future__ import annotations
+
+import json
+import runpy
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SYNC = runpy.run_path(str(ROOT / "scripts/ci/fork_nous_sync.py"))
+WORKFLOW = ROOT / ".github/workflows/fork-nous-sync.yml"
+
+
+def g(cwd, *args):
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+        cwd=cwd, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+class TryMergeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name) / "repo"
+        self.repo.mkdir()
+        g(self.repo, "init", "-q", "-b", "main")
+        (self.repo / "a.txt").write_text("one\n")
+        (self.repo / ".github/workflows").mkdir(parents=True)
+        (self.repo / ".github/workflows/ci.yaml").write_text("name: CI\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "base")
+        g(self.repo, "branch", "up")
+        self.out = Path(self.tmp.name) / "out.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_merge(self):
+        cutoff = g(self.repo, "rev-parse", "up")
+        SYNC["try_merge"](str(self.repo), cutoff, str(self.out), "sync")
+        return json.loads(self.out.read_text())
+
+    def test_noop_when_upstream_is_ancestor(self):
+        self.assertEqual(self.run_merge()["status"], "noop")
+
+    def test_clean_merge_is_committed_with_cutoff_and_count(self):
+        g(self.repo, "checkout", "-q", "up")
+        (self.repo / "b.txt").write_text("up\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "up1")
+        g(self.repo, "checkout", "-q", "main")
+        (self.repo / "c.txt").write_text("fork\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "fork1")
+        res = self.run_merge()
+        self.assertEqual(res["status"], "ready")
+        self.assertEqual(res["commits"], 1)
+        self.assertEqual(res["cutoff"], g(self.repo, "rev-parse", "up"))
+        self.assertEqual(res["head"], g(self.repo, "rev-parse", "HEAD"))
+        parents = g(self.repo, "rev-list", "--parents", "-n1", "HEAD").split()
+        self.assertEqual(len(parents), 3, "merge commit, Nous stays an ancestor")
+
+    def test_conflict_aborts_and_lists_files(self):
+        g(self.repo, "checkout", "-q", "up")
+        (self.repo / "a.txt").write_text("upstream\n")
+        g(self.repo, "commit", "-qam", "up edit")
+        g(self.repo, "checkout", "-q", "main")
+        (self.repo / "a.txt").write_text("fork\n")
+        g(self.repo, "commit", "-qam", "fork edit")
+        before = g(self.repo, "rev-parse", "HEAD")
+        res = self.run_merge()
+        self.assertEqual(res["status"], "conflicts")
+        self.assertEqual(res["conflict_files"], ["a.txt"])
+        self.assertEqual(g(self.repo, "rev-parse", "HEAD"), before)
+        self.assertEqual(g(self.repo, "status", "--porcelain"), "")
+
+    def test_new_enabled_upstream_workflow_stops_the_sync(self):
+        g(self.repo, "checkout", "-q", "up")
+        (self.repo / ".github/workflows/brand-new.yml").write_text("name: x\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "new workflow")
+        g(self.repo, "checkout", "-q", "main")
+        (self.repo / "c.txt").write_text("fork\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "fork1")
+        res = self.run_merge()
+        self.assertEqual(res["status"], "new_workflow")
+        self.assertEqual(res["new_workflows"], ["brand-new.yml"])
+
+    def test_workflow_helper_ignores_disabled_and_existing(self):
+        found = SYNC["new_enabled_workflows"]({"ci.yaml"}, {"ci.yaml", "nix.yml", "x.yml"}, {"nix.yml"})
+        self.assertEqual(found, ["x.yml"])
+
+
+class RulesetTests(unittest.TestCase):
+    RS = {
+        "id": 1, "name": "n", "target": "branch", "enforcement": "active",
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "bypass_actors": [],
+        "rules": [
+            {"type": "deletion"},
+            {"type": "merge_queue", "parameters": {"merge_method": "SQUASH", "max_entries_to_merge": 1}},
+        ],
+    }
+
+    def test_flip_changes_only_the_merge_method_and_original_is_untouched(self):
+        body = SYNC["ruleset_with_method"](self.RS, "MERGE")
+        self.assertEqual(SYNC["queue_method"](body), "MERGE")
+        self.assertEqual(SYNC["queue_method"](self.RS), "SQUASH")
+        back = SYNC["ruleset_with_method"](body, "SQUASH")
+        self.assertEqual(back["rules"], self.RS["rules"])
+        self.assertNotIn("id", body)
+
+
+class CheckStateTests(unittest.TestCase):
+    def test_wait_ci_reports_green_red_and_timeout(self):
+        fn = SYNC["wait_ci"]
+        states = iter([None, None, "success"])
+        SYNC["check_state"].__globals__["check_state"] = lambda repo, sha: next(states)
+        self.assertEqual(fn("r", "s", 100, interval_s=1, sleep=lambda s: None), "success")
+        SYNC["check_state"].__globals__["check_state"] = lambda repo, sha: "red"
+        self.assertEqual(fn("r", "s", 100, interval_s=1, sleep=lambda s: None), "red")
+        ticks = iter(range(0, 1000, 60))
+        SYNC["check_state"].__globals__["check_state"] = lambda repo, sha: None
+        self.assertEqual(
+            fn("r", "s", 120, interval_s=1, sleep=lambda s: None, now=lambda: next(ticks)), "timeout")
+
+
+class WorkflowTests(unittest.TestCase):
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_fork_only_and_not_in_the_disabled_list(self):
+        disabled = SYNC["disabled_names"]()
+        self.assertNotIn("fork-nous-sync.yml", disabled)
+        self.assertEqual(self.text.count("github.repository == 'switchroom/hermes-agent'"), 2)
+
+    def test_scheduled_and_dispatchable_with_dry_run(self):
+        self.assertIn("schedule:", self.text)
+        self.assertIn("workflow_dispatch:", self.text)
+        self.assertIn("dry_run:", self.text)
+
+    def test_merge_job_holds_no_credentials(self):
+        merge = self.text.split("  plugins:")[0]
+        self.assertNotIn("secrets.", merge)
+
+    def test_merge_is_armed_as_a_merge_commit_on_the_exact_head(self):
+        script = (ROOT / "scripts/ci/fork_nous_sync.py").read_text(encoding="utf-8")
+        self.assertIn('"--auto", "--merge"', script)
+        self.assertIn('"--match-head-commit", head', script)
+        self.assertIn("finally:", script)
+
+
+if __name__ == "__main__":
+    unittest.main()
