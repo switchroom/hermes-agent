@@ -16,7 +16,6 @@ import threading
 from types import SimpleNamespace
 import uuid
 
-from gateway.session_owner_backfill import backfill_compression_created_sources, backfill_legacy_session_owners
 from gateway.session_contract import (
     CANONICAL_GATEWAY_PROTOCOL, SUBSCRIPTION_REQUIRED, AdmissionReceipt, PendingAdmission, SessionActor, SessionHandle,
     SessionRef, Submission, SubscriptionSnapshot,
@@ -25,6 +24,7 @@ from gateway.run_inbound_reaped import evict_reaped_agent_off_loop
 from gateway.session_events import READ_THEN_LOCK_READS, SessionEvents
 from gateway.session_live_listing import masked_pending, shown_before_read
 from gateway.session_pending_controls import PendingControls
+from gateway.session_claim_publish import ClaimRefresh, publish_pending_off_loop
 from gateway.session_persistence import authority_persistence
 from gateway.session_producer_lifecycle import drop_producer_turn, mark_producer_admission
 from gateway.user_device_bridge import note_connection as note_device_connection
@@ -59,21 +59,6 @@ def admission_row(record):
     return row
 
 
-@dataclass(frozen=True)
-class _PendingProjection:
-    version: int
-    execution: tuple
-    settling: dict
-    steering: tuple[str, ...]
-    launch_source: str | None
-
-
-@dataclass
-class _ClaimRefresh:
-    published: bool = False
-    attachment: tuple[_PendingProjection, SubscriptionSnapshot] | None = None
-
-
 @dataclass
 class LiveSession:
     source: object
@@ -102,7 +87,7 @@ class LiveSession:
     # still see the claim as started, so no snapshot shows a terminal row without its completion.
     settling: dict = field(default_factory=dict)
     # The claim gate permits one deferred refresh. An attach or full publish can satisfy its read.
-    claim_refresh: _ClaimRefresh | None = None
+    claim_refresh: ClaimRefresh | None = None
     # admission_id -> (terminal-looking row, stored result) of a reply a full disk ended unsaved: its
     # claim is still started, but receipt and pending readers see the turn its viewers saw end
     # (``session_settlement_recovery._settle_when_space_returns``) until the settlement commits.
@@ -593,10 +578,6 @@ class SessionAuthority:
         from gateway.session_bot_mailbox import wake_bot_receipts
         wake_bot_receipts(self, ref.session_id)
 
-    async def _publish_pending_off_loop(self, ref, live, generation):
-        from gateway.session_claim_publish import publish_pending_off_loop
-        await publish_pending_off_loop(self, ref, live, generation)
-
     def _publish_session_info(self, ref):
         live = self.sessions[ref.session_id]
         events = live.event_stream
@@ -633,16 +614,6 @@ class SessionAuthority:
                 break
         else:
             self._schedule_pending_retry(live, ref)
-
-    def _session_info_payload(self, ref, handle, pending):
-        # Turns bump runtime_revision without session.updated. Prepared mutations need this CAS revision.
-        return {
-            'stored_session_id': ref.session_id, 'pending': [asdict(row) for row in pending], 'authority_epoch': self.epoch,
-            'desktop_protocol': CANONICAL_GATEWAY_PROTOCOL,
-            'running': handle.execution_state == 'running',
-            'execution_generation': handle.execution_generation,
-            'revision': handle.revision,
-        }
 
     def _schedule_pending_retry(self, live, ref, *, include_local_info=False):
         """All reads of ``_publish_pending`` or ``publish_local_session_info`` were overtaken by durable
@@ -1639,7 +1610,7 @@ class SessionAuthority:
         # The claim and execution stamp must order with Stop and session mutations. The viewer's
         # storage reads can wait outside both gates, after Stop can latch this exact generation.
         if row and row != 'held':  # 'held': the claim went back to the queue, nothing started to refresh
-            refresh = track_mutation(self, self._publish_pending_off_loop(ref, live, row['generation']))
+            refresh = track_mutation(self, publish_pending_off_loop(self, ref, live, row['generation']))
             await asyncio.shield(refresh)
         # Input scheduled while this claim's transaction ran may postdate its read: re-read
         # instead of letting the drain exit idle over a committed admission.
@@ -1932,6 +1903,47 @@ class SessionAuthority:
         if released is not None and not (self.runner._draining or self.retiring):
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(released.wait(), _MARKER_RELEASE_WAIT_S)
+
+
+def backfill_legacy_session_owners(store):
+    """Stamp this store's own profile onto pre-ownership NULL rows (#94724).
+
+    The owner is the only writer while it holds the profile, so the offline REST backfill is
+    refused for as long as it runs; doing it here is what migrates an upgraded install. Idempotent
+    and never overwrites an owner, so every start runs it. A store outside the profile tree has
+    no derivable owner and keeps NULL. *store* is the profile's storage interface handle.
+    """
+    import logging
+    from persistence_assembly import store_location
+    stamp = store.sessions.store_owner()
+    if not stamp:
+        return 0
+    try:
+        stamped = store.sessions.backfill_session_owners(stamp=stamp)
+    except Exception:
+        logging.getLogger(__name__).warning('Legacy session owner backfill failed for %s', store_location(store.scope),
+                                            exc_info=True)
+        return 0
+    if stamped:
+        logging.getLogger(__name__).info('Stamped %d legacy session row(s) with owner profile %r', stamped, stamp)
+    return stamped
+
+
+def backfill_compression_created_sources(store):
+    """List conversations compressed before write-time stamping under their surface again: a chain
+    root without a created_source takes its nearest stamped continuation's. Idempotent and never
+    overwrites a known value, so every start runs it, like the owner backfill above."""
+    import logging
+    from persistence_assembly import store_location
+    try:
+        stamped = store.lineage.stamp_legacy_compression_chains()
+    except Exception:
+        logging.getLogger(__name__).warning('Compression created_source repair failed for %s',
+                                            store_location(store.scope), exc_info=True)
+        return 0
+    if stamped:
+        logging.getLogger(__name__).info('Stamped created_source on %d compressed session row(s)', stamped)
+    return stamped
 
 
 async def initialize_session_authority(runner, *, profile_id, instance_id, persistence=None, register=True):

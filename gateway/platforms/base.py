@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- Mirrors upstream's file shape; upstream's processing-lifecycle hooks live here again, and the fork's own additions are a few lines plus calls into fork-only modules.
 """Base platform adapter interface; every platform adapter inherits from BasePlatformAdapter."""
 
 import asyncio
@@ -444,7 +445,6 @@ from gateway.platforms.base_exec_approval import (
 from gateway.platforms.base_streaming_tts import (
     AudioFormat, StreamingTTSHandle, streaming_tts_should_skip_whole_file, streaming_tts_turn_key)
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome, TextBatchKey, shared_sender_suffix, text_batch_slot
-from gateway.platforms.base_processing import ProcessingLifecycleMixin
 from gateway.platforms.auto_tts_delivery import run_auto_tts, run_deferred_voice_reply, should_auto_tts_for_source
 from gateway.warning_notifications import diagnostic_wake_muted
 from hermes_cli.observability.shared_metrics_gateway import records_delivery, stop_reply_clock
@@ -1760,7 +1760,8 @@ def _lazy_attr(obj: Any, name: str, factory: Callable[[], Any]) -> Any:
 _strip_media_directives = _strip_media_tag_directives
 
 
-class BasePlatformAdapter(ProcessingLifecycleMixin, _SessionModelSettingsMixin, ABC):
+
+class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
     """Base class for platform adapters: connect/auth, receive, send, handle media."""
 
     # ``format_message`` renders ``` fences as real code blocks (tool-progress then sends a bare
@@ -3292,6 +3293,37 @@ class BasePlatformAdapter(ProcessingLifecycleMixin, _SessionModelSettingsMixin, 
         self._post_delivery_callbacks.pop(session_key, None)
         return callback if callable(callback) else None
 
+    # ── Processing lifecycle hooks (Discord 👀/✅/❌ reactions). Adapters exposing
+    # ``_add_reaction(chat_id, message_id, emoji)`` / ``_remove_reaction(chat_id, message_id)``
+    # can just set the emoji attributes; left ``None`` the hook is a no-op.
+    _ACK_EMOJI: Optional[str] = None
+    _OK_EMOJI: Optional[str] = None
+    _FAIL_EMOJI: Optional[str] = None
+
+    async def on_processing_start(self, event: MessageEvent) -> None:
+        """Hook called when background processing begins."""
+
+    async def on_processing_complete(self, event: MessageEvent, outcome: ProcessingOutcome) -> None:
+        """Hook called when background processing completes. Default: opt-in reaction ack — with
+        ``_OK_EMOJI``/``_FAIL_EMOJI`` set and ``_add_reaction``/``_remove_reaction`` present, swap
+        the in-progress reaction for the outcome one. Remove-then-add is deterministic whether the
+        platform replaces or stacks a sender's reactions. CANCELLED leaves it unreacted."""
+        if self._OK_EMOJI is None and self._FAIL_EMOJI is None:
+            return
+        add: Any = getattr(self, "_add_reaction", None)
+        remove: Any = getattr(self, "_remove_reaction", None)
+        enabled = getattr(self, "_reactions_enabled", None)
+        chat_id = getattr(event.source, "chat_id", None)
+        message_id = getattr(event, "message_id", None)
+        if (not callable(add) or not callable(remove) or (callable(enabled) and not enabled())
+                or not chat_id or not message_id):
+            return
+        await remove(chat_id, message_id)
+        emoji = {ProcessingOutcome.SUCCESS: self._OK_EMOJI,
+                 ProcessingOutcome.FAILURE: self._FAIL_EMOJI}.get(outcome)
+        if emoji:
+            await add(chat_id, message_id, emoji)
+
     async def _run_processing_hook(self, hook_name: str, *args: Any, **kwargs: Any) -> None:
         """Run a lifecycle hook without letting failures break message flow."""
         hook = getattr(self, hook_name, None)
@@ -3738,6 +3770,16 @@ class BasePlatformAdapter(ProcessingLifecycleMixin, _SessionModelSettingsMixin, 
             self._discard_text_debounce(session_key)
         if release_guard:
             self._release_session_guard(session_key)
+
+    async def _drain_pending_after_session_command(
+        self, session_key: str, command_guard: asyncio.Event) -> None:
+        """Tail of /stop, /new, /reset: release the command-scoped guard, then
+        spawn a fresh processing task for any follow-up queued meanwhile."""
+        await self._flush_text_debounce_now(session_key)
+        pending_event = self._pending_messages.pop(session_key, None)
+        self._release_session_guard(session_key, guard=command_guard)
+        if pending_event is not None:
+            self._start_session_processing(pending_event, session_key)
 
     async def _dispatch_active_session_command(self, event: MessageEvent, session_key: str, cmd: str) -> None:
         """/stop, /new, /reset on a busy session: cancel only on the runner's verdict (#136759)."""
