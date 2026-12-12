@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from contextlib import closing, contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -39,8 +40,7 @@ def _runtime(tmp_path, monkeypatch, failing):
                                            waiters={}, native_waiters=set(), admission_raw={},
                                            db=SimpleNamespace(_read_all=lambda *_a: []),
                                            persistence=SimpleNamespace(admissions=SimpleNamespace(
-                                               pending_targets=lambda **_kw: frozenset(),
-                                               list_unknown=lambda: ())),
+                                               pending_targets=lambda **_kw: frozenset())),
                                            logical_owner=lambda sid: sid,
                                            recover_native_sessions=no_native_sessions), name=name)
     recovered, parked = [], {}
@@ -148,7 +148,15 @@ def test_a_secondary_whose_retirement_times_out_keeps_its_lock_but_is_never_star
         def unreadable(*_a, **_k):
             raise sqlite3.OperationalError("disk I/O error")
 
+        @contextmanager
+        def no_admissions():
+            with closing(sqlite3.connect(":memory:")) as conn:
+                conn.execute("CREATE TABLE session_admissions (target_session_id, principal_id, status)")
+                yield conn
+
         for authority in all_authorities(runner):
+            authority.db._read_ctx = unreadable if authority is beta else no_admissions
+            authority.db._read_one = unreadable if authority is beta else (lambda *_a: None)
             authority.persistence = storage_handle(authority.profile_id)
         for read in ("_read_ctx", "_read_all"):  # the retained store's own reads fail the same way
             monkeypatch.setattr(raw_holder(beta.persistence), read, unreadable)
