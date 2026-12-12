@@ -96,7 +96,7 @@ class TestWindowsSpawnParity:
     def test_kill_process_windows_plain_path(self, registry):
         """kill_process on Windows works without any systemd unit cleanup."""
         session = registry.spawn_local("sleep 60")
-        time.sleep(1.0)  # health: allow HX013 -- upstream's Windows live test, kept verbatim
+        time.sleep(1.0)
         result = registry.kill_process(session.id)
         assert result.get("status") in {"killed", "already_exited"}
         assert session.systemd_unit == ""
