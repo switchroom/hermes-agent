@@ -1,4 +1,3 @@
-# health: allow FILE_LINES -- upstream's inline browser block (+56 lines) restored so Nous edits merge; the fork overlay moved out instead
 """Default configuration data for Hermes Agent: DEFAULT_CONFIG and OPTIONAL_ENV_VARS.
 
 Pure-data leaf module — must not import from hermes_cli.config. Comments are the user-facing
