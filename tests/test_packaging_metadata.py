@@ -54,7 +54,8 @@ def test_starlette_server_pins_and_lock_exclude_cve_2026_48710():
 
 
 CA_TRUST_PACKAGES = {"certifi"}
-APPROVED_SECURITY_EXEMPTION = {"brotlicffi": "1.2.1.0"}
+APPROVED_SECURITY_EXEMPTION: dict[str, str] = {}
+BROTLICFFI_PIN = "1.2.1.0"  # cleared the 3-day window (uploaded 2026-10-22); no exemption needed
 # Temporary quarantine exemptions for reviewed releases inside the 3-day window.
 # Each entry maps package -> (reviewed_version, fixed_utc_cutoff_rfc3339).
 # Pinning a fixed cutoff right after the reviewed upload-time (never `false`)
@@ -69,8 +70,7 @@ def test_every_dependency_is_held_to_one_three_day_release_age():
     """Keep the three-day quarantine except for individually reviewed necessities.
 
     The permanent exception is CA trust stores: a CA revocation must ship the day it is released.
-    brotlicffi 1.2.1.0 is separately approved to ship immediately for GHSA-9v8h-qqgm-4m35; the
-    exemption must not authorize any other pin. Temporary exemptions for reviewed releases are
+    brotlicffi 1.2.1.0 (GHSA-9v8h-qqgm-4m35 fix) has cleared the window, so it needs no exemption. Temporary exemptions for reviewed releases are
     pinned to an exact version and a fixed UTC cutoff right after that upload, so no subsequent
     release can bypass the 3-day window.
     """
@@ -90,7 +90,7 @@ def test_every_dependency_is_held_to_one_three_day_release_age():
             locked_versions = [row["version"] for row in lock["package"] if row["name"] == pkg]
             assert locked_versions == [approved_version], (pkg, locked_versions, approved_version)
     assert set(APPROVED_SECURITY_EXEMPTION) <= set(exempt) and CA_TRUST_PACKAGES <= set(exempt), exempt
-    assert exempt.get("brotlicffi") is False
+    assert "brotlicffi" not in exempt
     brotlicffi_requirements = [
         Requirement(dep)
         for dep in manifest["project"]["optional-dependencies"].get("messaging", [])
@@ -99,11 +99,11 @@ def test_every_dependency_is_held_to_one_three_day_release_age():
     assert len(brotlicffi_requirements) == 1
     pins = list(brotlicffi_requirements[0].specifier)
     assert len(pins) == 1 and pins[0].operator == "=="
-    assert pins[0].version == APPROVED_SECURITY_EXEMPTION["brotlicffi"]
+    assert pins[0].version == BROTLICFFI_PIN
     lock_versions = [
         row["version"] for row in lock["package"] if row["name"] == "brotlicffi"
     ]
-    assert lock_versions == [APPROVED_SECURITY_EXEMPTION["brotlicffi"]]
+    assert lock_versions == [BROTLICFFI_PIN]
     hermes = next(row for row in lock["package"] if row["name"] == manifest["project"]["name"])
     locked_requirement = [
         dep for dep in hermes["metadata"]["requires-dist"]

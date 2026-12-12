@@ -49,7 +49,7 @@ def run_step(tmp_path: Path, repo: Path, base: str, head: str, **env: str) -> tu
                 _HERMES_PR_HEAD_SHA=head, **env)
     for argv in (("scan_supply_chain.py", "patterns"), ("fork_install_hook_scan.py",)):
         done = subprocess.run([sys.executable, str(SCRIPTS / argv[0]), *argv[1:]], cwd=repo, env=full,
-                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120, check=False)
         assert done.returncode == 0, done.stderr
     found = dict(line.split("=", 1) for line in output.read_text().splitlines())["found"]
     report = temp / "supply-chain-findings.md"

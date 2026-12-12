@@ -40,7 +40,7 @@ def main() -> int:
         return 0
     report = Path(os.environ["RUNNER_TEMP"], REPORT_NAME)
     # scan_supply_chain.py wrote ``findings + "\n"`` when it found anything; keep that framing.
-    existing = report.read_text(encoding="utf-8", errors="surrogateescape")[:-1] if report.exists() else ""
+    existing = report.read_text(encoding="utf-8-sig", errors="surrogateescape")[:-1] if report.exists() else ""
     report.write_text(existing + hooks + "\n", encoding="utf-8", errors="surrogateescape")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
         fh.write("found=true\n")
