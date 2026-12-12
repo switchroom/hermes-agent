@@ -1,4 +1,3 @@
-# health: allow FILE_LINES -- Mirrors upstream's file shape; upstream's processing-lifecycle hooks live here again, and the fork's own additions are a few lines plus calls into fork-only modules.
 """Base platform adapter interface; every platform adapter inherits from BasePlatformAdapter."""
 
 import asyncio
