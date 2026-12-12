@@ -117,7 +117,7 @@ def test_catalog_lane_uses_shared_selection(repository, event, release, catalog)
     assert _mod.image_selected_jobs(selected).get("catalog-tests") is catalog
     import yaml
 
-    jobs = yaml.safe_load((_PATH.parents[2] / ".github/workflows/ci.yaml").read_text(encoding="utf-8-sig"))["jobs"]
+    jobs = yaml.safe_load((_PATH.parents[2] / ".github/workflows/fork-ci.yml").read_text(encoding="utf-8-sig"))["jobs"]
     assert jobs["catalog-tests"]["if"] == "${{ fromJSON(needs.detect.outputs.selected_jobs)['catalog-tests'] }}"
 
 
@@ -142,7 +142,7 @@ def test_catalog_gate_requires_explicit_applicable_result(catalog, image, result
 def test_selection_covers_each_orchestrator_prerequisite() -> None:
     yaml = pytest.importorskip("hermes_yaml")
     workflow = yaml.safe_load(
-        (_PATH.parents[2] / ".github/workflows/ci.yaml").read_text()
+        (_PATH.parents[2] / ".github/workflows/fork-ci.yml").read_text()
     )
     jobs = workflow["jobs"]
     expected = set(jobs) - {"all-checks-pass", "image-checks-pass"}
@@ -153,7 +153,7 @@ def test_selection_covers_each_orchestrator_prerequisite() -> None:
 def test_image_gate_keeps_runtime_failures_and_excludes_only_other_surfaces() -> None:
     import yaml
 
-    jobs = yaml.safe_load((_PATH.parents[2] / ".github/workflows/ci.yaml").read_text())["jobs"]
+    jobs = yaml.safe_load((_PATH.parents[2] / ".github/workflows/fork-ci.yml").read_text())["jobs"]
     selected = {name: True for name in jobs["all-checks-pass"]["needs"]}
     image = _mod.image_selected_jobs(selected)
     assert set(image) == set(jobs["image-checks-pass"]["needs"])
@@ -176,7 +176,7 @@ def test_image_gate_keeps_runtime_failures_and_excludes_only_other_surfaces() ->
 
 def test_upgrade_applicability_reaches_real_upgrade_suite() -> None:
     yaml = pytest.importorskip("hermes_yaml")
-    ci = yaml.safe_load((_PATH.parents[2] / ".github/workflows/ci.yaml").read_text())
+    ci = yaml.safe_load((_PATH.parents[2] / ".github/workflows/fork-ci.yml").read_text())
     tests = yaml.safe_load(
         (_PATH.parents[2] / ".github/workflows/tests.yml").read_text()
     )
@@ -272,7 +272,7 @@ def test_fork_osv_scanner_remains_dependency_scoped(lanes, expected) -> None:
 
 def test_both_gates_consume_consolidated_critical_findings() -> None:
     yaml = pytest.importorskip("hermes_yaml")
-    jobs = yaml.safe_load((_PATH.parents[2] / ".github/workflows/ci.yaml").read_text())["jobs"]
+    jobs = yaml.safe_load((_PATH.parents[2] / ".github/workflows/fork-ci.yml").read_text())["jobs"]
     for name in ("all-checks-pass", "image-checks-pass"):
         gate_steps = [step for step in jobs[name]["steps"]
                       if "CRITICAL_FINDINGS" in step.get("env", {})]
@@ -343,7 +343,7 @@ def test_disabled_upstream_workflows_are_not_fork_selected_calls() -> None:
         for line in (root / "scripts/ci/fork_disabled_workflows.txt").read_text().splitlines()
         if line.split("#", 1)[0].strip()
     }
-    jobs = yaml.safe_load((root / ".github/workflows/ci.yaml").read_text())["jobs"]
+    jobs = yaml.safe_load((root / ".github/workflows/fork-ci.yml").read_text())["jobs"]
     lanes = {key: "true" for key in ("python", "frontend", "uv_lock", "npm_lock", "scan", "deps", "docker_meta", "ci_review")}
     selected = _mod.selected_jobs(lanes, "switchroom/hermes-agent", "pull_request")
     called = set()
@@ -402,7 +402,7 @@ def test_ci_review_label_applies_only_to_cross_repo_fork_prs(repository, head, e
 def test_select_step_passes_the_pr_head_repository() -> None:
     import yaml
 
-    jobs = yaml.safe_load((_PATH.parents[2] / ".github/workflows/ci.yaml").read_text(encoding="utf-8-sig"))["jobs"]
+    jobs = yaml.safe_load((_PATH.parents[2] / ".github/workflows/fork-ci.yml").read_text(encoding="utf-8-sig"))["jobs"]
     step = next(s for s in jobs["detect"]["steps"] if s.get("id") == "select-jobs")
     assert step["env"]["HEAD_REPO"] == "${{ github.event.pull_request.head.repo.full_name }}"
 

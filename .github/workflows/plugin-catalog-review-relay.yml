@@ -19,8 +19,7 @@ permissions: {}
 jobs:
   relay:
     name: Relay to the trusted-tier gate
-    # The fork has no Blacksmith runners (the job would sit queued forever); upstream keeps its pool.
-    runs-on: ${{ github.repository == 'NousResearch/hermes-agent' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 2
     steps:
       - run: echo "relayed"

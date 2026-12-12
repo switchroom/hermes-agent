@@ -155,6 +155,47 @@ def test_missing_and_nonancestor_parent_fail_closed(tmp_path, capsys, monkeypatc
     assert "not an ancestor" in capsys.readouterr().err
 
 
+def _trimmed_fork(tmp_path: Path) -> tuple[Path, str, str, str]:
+    """root has a big file; Nous later touches an unrelated file; the fork trims the big one."""
+    repo, _ = _repo(tmp_path)
+    big = _LEGACY + "    if x == 99:\n        return 99\n"
+    root = _commit(repo, {"pkg/nous.py": big})
+    _git(repo, "checkout", "-q", "-b", "nous", root)
+    nous = _commit(repo, {"pkg/other_nous.py": "X = 1\n"})
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "reset", "-q", "--hard", root)
+    fork = _commit(repo, {"pkg/nous.py": "def legacy(x):\n    return x\n"})
+    return repo, root, nous, fork
+
+
+def test_byte_identical_upstream_restore_is_not_growth(tmp_path, capsys):
+    repo, root, _nous, fork = _trimmed_fork(tmp_path)
+    head = _commit(repo, {"pkg/nous.py": _git(repo, "show", f"{root}:pkg/nous.py")})
+    assert run(repo, fork, head) == 1  # without the upstream parent the restore is growth
+    capsys.readouterr()
+    assert run(repo, fork, head, inherited_bases=(root,)) == 0
+
+
+def test_inherited_upstream_flag_derives_merge_base_and_still_blocks_edits(tmp_path, capsys, monkeypatch):
+    repo, root, nous, fork = _trimmed_fork(tmp_path)
+    monkeypatch.setattr(health_cli.gitio, "repo_root", lambda _start: repo)
+    original = _git(repo, "show", f"{root}:pkg/nous.py")
+    restore = _commit(repo, {"pkg/nous.py": original})
+    assert health_main(["--base", fork, "--head", restore]) == 1
+    capsys.readouterr()
+    assert health_main(["--base", fork, "--head", restore, "--inherited-upstream", nous]) == 0
+    capsys.readouterr()
+    edited = _commit(repo, {"pkg/nous.py": original + "    if x == 100:\n        return 100\n"})
+    assert health_main(["--base", fork, "--head", edited, "--inherited-upstream", nous]) == 1
+    capsys.readouterr()
+    # An upstream tip with no common history is rejected, not trusted.
+    _git(repo, "checkout", "-q", "--orphan", "unrelated")
+    _git(repo, "rm", "-rqf", ".")
+    stranger = _commit(repo, {"z.py": "Z = 1\n"})
+    _git(repo, "checkout", "-q", "main")
+    assert health_main(["--base", fork, "--head", restore, "--inherited-upstream", stranger]) == 2
+
+
 _MOVES_X = {"hermes_agent/compat/moves.py": 'MOVES: dict[str, str] = {"x": "hermes_agent.x"}\n'}
 _SPAWN = 'import subprocess\n\n\ndef f():\n    return subprocess.run(["python", "hermes_agent/x/tool.py"])\n'
 

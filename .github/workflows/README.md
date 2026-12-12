@@ -1,6 +1,6 @@
 # GitHub Actions workflows
 
-This directory has 53 workflow files. Most of them are **reusable workflows**
+This directory has 47 workflow files. Most of them are **reusable workflows**
 (`on: workflow_call`). They never start on their own; an entry-point workflow
 calls them. This README covers what starts each workflow, which jobs it skips
 and why, how to run it by hand, and how a regular CI run differs from a
@@ -170,7 +170,7 @@ GET and the commit 404s.
 
 ## Regular CI: `ci.yaml`
 
-**Name:** `CI`. **Required check:** `All required checks pass`.
+**Name:** `CI`. **Required check:** `All required checks pass (v2)`.
 
 ### Triggers
 
@@ -178,7 +178,6 @@ GET and the commit 404s.
 |---|---|
 | `pull_request` (any branch, any path) | The classifier selects lanes from the PR diff. E2E lanes are forced **off**. |
 | `push` to `main` | Every lane is on (a push has no PR diff, so the classifier fails open). E2E lanes are forced **off**. PR-only jobs skip. |
-| `merge_group` (`checks_requested`) | The merge queue's temporary branch: main plus the queued PRs. No diff base, so the classifier fails open and every applicable lane runs; E2E lanes are forced **off**. PR-only jobs skip. Reports the same required check, so the queue merges only a tested result. |
 | `workflow_dispatch` | Every lane is on, **E2E included**. Inputs: `release` (strict gate), `strict_acceptance`. |
 | `workflow_call` from `stable-release.yml` or `canary-e2e.yml` | `release: true` and `commit: <claim or canary commit>`. Every lane is forced on, E2E included, with the strict gate. |
 
@@ -260,7 +259,7 @@ of every suite that reads it.
 | ↳ Prompt surface diff (advisory steps) | | PR and `python` | push, or no Python change |
 | ↳ Lint Docker scripts (steps) | | `docker_meta` | no Docker meta change |
 | ↳ Supply-chain scan / PyPI upper bounds (steps) | | PR and `scan` / `deps` | push, or neither lane |
-| All required checks pass | inline | `always()` | never |
+| All required checks pass (v2) | inline | `always()` | never |
 | ↳ CI timing report and execution budget check (advisory steps of the gate job) | | `always()`. Saves a baseline on `main`; makes a diff report on PRs and checks per-lane execution budgets (`scripts/ci/ci_budgets.json`) | never |
 
 Steps inside one job keep what told the old jobs apart: the lane gate is the step's
@@ -302,15 +301,9 @@ ones. OSV runs on a weekly schedule.
 - **Release mode:** every required job must be `success`. The PR-only checks are steps of `repo-guards`, which
   runs on every event, so they never reach the gate as a skip.
 
-Branch protection requires only this check. When a new job joins the
-required set, rename the check here and in the `main: pipeline gate` ruleset
-together, so old greens on open PRs stop counting.
-
-`main` merges through a GitHub merge queue (squash, one PR per merge). The
-ruleset does not require a branch to be up to date with `main`: the queue's
-`merge_group` run tests the PR on top of current `main` instead, so nobody
-runs update-branch. Enqueue a reviewed PR with
-`gh pr merge <n> --auto --match-head-commit <sha>`.
+Branch protection requires only this check. The `(v2)` suffix is deliberate.
+When a new job joins the required set, bump the version here and in the
+`protect-main` ruleset together, so old greens on open PRs stop counting.
 
 ### Release mode (`inputs.release == true`)
 

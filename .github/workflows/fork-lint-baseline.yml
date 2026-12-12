@@ -1,0 +1,76 @@
+name: Fork lint baseline
+
+# Fork-only. Saves the main lint baseline cache (ruff + ty JSON for the commit that just
+# landed on main) that every PR's ``Python lints`` job restores as its diff base.
+#
+# lint.yml writes the same cache at the end of a push-to-main lint run. A push whose exact
+# commit already passed the merge queue skips that run (scripts/ci/fork_push_reuse.py), so
+# without this workflow the next PR would miss the cache and scan the base from scratch.
+# This one runs beside the image build and gates nothing. A cache the lint run already
+# saved is detected and left alone.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # The newest main commit is the only useful baseline: a waiting run is replaced.
+  group: fork-lint-baseline
+  cancel-in-progress: false
+
+jobs:
+  baseline:
+    name: Save main lint baseline
+    if: github.repository == 'switchroom/hermes-agent' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-pm
+        id: setup
+        with:
+          cache-python: true
+          prune-python-cache: true
+
+      - name: Install pinned ruff + ty
+        id: tools
+        uses: ./.github/actions/retry
+        with:
+          command: python -m scripts.ci.python_packages "$(python -m scripts.code_health --print-pins)" "$(python scripts/ci/lint_baseline.py ty-pin)"
+
+      - name: Compute lint baseline key (main)
+        id: key
+        run: python scripts/ci/lint_baseline.py key --base-sha "$(git rev-parse HEAD)"
+
+      - name: Skip when the lint run already saved this baseline
+        id: existing
+        if: steps.key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lint-baseline
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+
+      - name: Generate lint baseline (main)
+        id: gen
+        if: steps.key.outputs.key != '' && steps.existing.outputs.cache-hit != 'true'
+        run: python scripts/ci/lint_baseline.py generate --out-dir "$RUNNER_TEMP/lint-baseline"
+
+      - name: Save lint baseline cache (main)
+        if: steps.gen.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lint-baseline
+          key: ${{ steps.key.outputs.key }}

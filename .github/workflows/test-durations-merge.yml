@@ -1,7 +1,7 @@
 name: Test durations merge
 
 # Fork-only. Folds every Python test slice's fresh per-file durations from a
-# completed CI run on main (a push that ran the suite) into ONE complete
+# completed CI run on main (the nightly full run, or a push that ran the suite) into ONE complete
 # duration cache.
 #
 # Why: each slice saves its own cache (test-durations-<run>-<slice>) holding
@@ -9,7 +9,7 @@ name: Test durations merge
 # restores just one of those, so only one slice's files were ever refreshed
 # and most entries went stale: the cache summed 22,115 file-seconds while
 # the same files measured ~30,000 (runs 41389593152, 41391363871). The
-# slices balance by these durations (ci.yaml detect -> tests.yml
+# slices balance by these durations (fork-ci.yml detect -> tests.yml
 # durations_key), so stale entries mean unbalanced slices.
 #
 # This only writes a cache entry; it gates nothing and runs off the CI
@@ -18,7 +18,7 @@ name: Test durations merge
 
 on:
   workflow_run:
-    workflows: ["CI"]
+    workflows: ["Fork CI"]
     types: [completed]
     branches: [main]
 
@@ -35,7 +35,7 @@ jobs:
     name: Merge slice durations into one cache
     if: >-
       github.repository == 'switchroom/hermes-agent' &&
-      github.event.workflow_run.event == 'push' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
@@ -98,5 +98,5 @@ jobs:
         with:
           path: test_durations.json
           # Same prefix as the per-slice caches and created after them, so it is
-          # the newest match for ci.yaml detect's restore-keys lookup.
+          # the newest match for fork-ci.yml detect's restore-keys lookup.
           key: test-durations-${{ github.event.workflow_run.id }}-merged

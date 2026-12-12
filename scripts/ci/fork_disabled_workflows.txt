@@ -1,11 +1,15 @@
-# Upstream product workflows. Disable these on switchroom/hermes-agent.
-# They are not called by the fork's selected CI jobs. A renamed upstream file
-# arrives enabled; re-run scripts/ci/disable_fork_upstream_workflows.py.
+# Upstream workflows that are disabled on switchroom/hermes-agent instead of edited.
+# They stay byte-identical to Nous so a sync never conflicts with them. Fork behaviour
+# lives in fork-only files: fork-ci.yml replaces ci.yaml, fork-label-rerun.yml replaces
+# label-rerun.yml. They are not called by the fork's selected CI jobs. A renamed upstream
+# file arrives enabled; re-run scripts/ci/disable_fork_upstream_workflows.py.
 archive-inputs.yml
 bootstrap-installer-build.yml
+canary-e2e.yml
 canary-release.yml
 catalog-core-imports.yml
 ci-review-comment.yml
+ci.yaml
 codeql-canaries.yml
 codeql.yml
 deploy-site.yml
@@ -16,6 +20,7 @@ desktop-release-publish.yml
 desktop-release-win32-bundle.yml
 docker-preview.yml
 docker.yml
+docs-search-monitor.yml
 install-e2e-macos-bundled.yml
 install-e2e-macos-run.yml
 install-e2e-red.yml
@@ -24,6 +29,7 @@ install-e2e-windows-bundled.yml
 install-e2e-windows-run.yml
 install-e2e.yml
 js-autofix.yml
+label-rerun.yml
 live-providers.yml
 nix.yml
 plugin-catalog-ci.yml
@@ -37,5 +43,6 @@ stable-release-publication.yml
 stable-release.yml
 termux-verify.yml
 windows-bundle-sdk.yml
+windows-desktop-attach-e2e.yml
 windows-install-update-e2e.yml
 windows-venv-e2e.yml
