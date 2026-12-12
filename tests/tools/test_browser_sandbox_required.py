@@ -46,14 +46,12 @@ def test_startup_sandbox_failure_guidance_respects_required_policy(tmp_path, mon
         assert 'No usable sandbox!' in error
 
 
-def test_browser_default_mapping_is_fresh_and_matches_config():
-    from hermes_cli.config_defaults_browser import default_browser_config
+def test_browser_default_overlay_is_merged_into_config():
+    from hermes_cli.config_defaults_browser import FORK_BROWSER_DEFAULTS
     from hermes_cli.config_defaults import DEFAULT_CONFIG
-    first = default_browser_config()
-    assert first == DEFAULT_CONFIG['browser']
-    assert first['sandbox_required'] is False
-    first['chromium_args'].append('--lang=de')
-    assert default_browser_config()['chromium_args'] == []
+    assert FORK_BROWSER_DEFAULTS == {'sandbox_required': False}
+    assert DEFAULT_CONFIG['browser']['sandbox_required'] is False
+    assert DEFAULT_CONFIG['browser']['chromium_args'] == []
 
 
 def test_required_policy_returns_actionable_error_without_spawn(tmp_path, monkeypatch):
