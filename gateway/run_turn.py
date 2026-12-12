@@ -1253,12 +1253,12 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         turn_ctx.process_baseline = _turn_process_baseline
         # task_id is session-scoped: gate the reap on this claim still being current so a replacement
         # turn's fresh process isn't killed by this turn's stale baseline.
-        worker = self._RunAgentWorker(
+        worker = self._RunAgentWorker(  # ty: ignore[missing-attribute]  # GatewayRunner mixin
             agent_timeout=_agent_timeout, agent_warning=_agent_warning, task_id=_turn_task_id,
             process_baseline=_turn_process_baseline, worker_done=threading.Event(),
             timeout_fired=threading.Event(), cleanup_lock=threading.Lock(),
             is_current=(
-                (lambda: self._is_session_run_current(session_key, run_generation))
+                (lambda: self._is_session_run_current(session_key, run_generation))  # ty: ignore[missing-attribute]  # GatewayRunner mixin
                 if run_generation is not None
                 else (lambda: True)
             ),
