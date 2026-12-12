@@ -7,12 +7,17 @@ file whole. The default-mode test below also covers upstream's quick-cleanup-on-
 
 import pytest
 
-from tests.plugins.test_disk_cleanup_plugin import (  # noqa: F401  (autouse fixture + helpers)
-    Path,
-    _isolate_env,
-    _load_plugin_init,
-    _run_tool,
-)
+from pathlib import Path
+
+from tests.plugins.test_disk_cleanup_plugin import _load_plugin_init, _run_tool
+
+
+@pytest.fixture(autouse=True)
+def _isolate_env(tmp_path, monkeypatch):
+    hermes_home = tmp_path / ".hermes"
+    hermes_home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+    yield hermes_home
 
 
 class TestSessionEndModeFork:
