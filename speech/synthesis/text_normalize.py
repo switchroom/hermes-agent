@@ -262,6 +262,7 @@ _HEX_RUN_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{7,64}(?![0-9a-fA-F])")
 _IDENTIFIER_TOKEN_RE = re.compile(r"[A-Za-z0-9_./~@-]+")
 # ISO-ish dates ("2026-09-28", "2026/06/02") and short numeric dates ("5/12", "05/12/2026").
 _DATE_TOKEN_RE = re.compile(r"\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|\d{1,2}/\d{1,2}(?:/(?:\d{2}|\d{4}))?")
+_PHONE_TOKEN_RE = re.compile(r"(?:1[-.])?\d{3}[-.]\d{3}[-.]\d{4}\.?")
 _FILE_EXT_SUFFIX_RE = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 # A path's last segment is spoken when it is plain words ("plan", "voice-sidecar");
 # anything carrying digits or more than four parts stays silence.
@@ -275,6 +276,11 @@ def _is_dense_identifier(token: str) -> bool:
     """True for a machine token a voice would spell out character by character."""
     if "@" in token or _DATE_TOKEN_RE.fullmatch(token):
         return False  # email addresses, dates ("2026-09-28", "2026/06/02")
+    if _PHONE_TOKEN_RE.fullmatch(token):
+        return False  # phone numbers ("941-555-8319", "1-800.555.3135"); the two
+        # hyphens ARE the format, not an identifier — TTS backends speak them.
+        # One trailing period (sentence-final) is tolerated, matching speech-text.ts;
+        # "…" trailing dots stay identifier-silenced so both twins agree.
     if token.startswith(("~/", "./", "../", "/")):
         return True  # filesystem paths
     if "/" in token and (_FILENAME_EXT_RE.search(token) or any(char.isdigit() for char in token)):

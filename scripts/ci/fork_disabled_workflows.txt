@@ -15,6 +15,7 @@ codeql.yml
 deploy-site.yml
 desktop-bundle-smoke.yml
 desktop-bundled-release.yml
+desktop-deps-warm.yml
 desktop-release-linux.yml
 desktop-release-publish.yml
 desktop-release-win32-bundle.yml
