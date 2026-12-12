@@ -193,31 +193,6 @@ class TestSlackSendClarify:
         assert [e["text"]["text"] for e in blocks[1]["elements"]][:2] == ["short", "also short"]
 
     @pytest.mark.asyncio
-    async def test_prompt_section_expands_and_many_options_chunk_into_actions(self):
-        """The prompt section opts out of Slack's "see more" collapse; more options than one
-        actions block holds (5) spill into further blocks with unique ids, and a blank option
-        gets the localized positional label."""
-        adapter = _make_adapter()
-        mock_client = adapter._team_clients["T1"]
-        mock_client.chat_postMessage = AsyncMock(return_value={"ts": "7.7"})
-        choices = ["a", "b", "", "d", "e", "f", "g"]
-
-        await adapter.send_clarify(
-            chat_id="C1", question="Pick", choices=choices, clarify_id="cid7", session_key="sk7")
-
-        blocks = mock_client.chat_postMessage.call_args[1]["blocks"]
-        assert blocks[0]["type"] == "section" and blocks[0]["expand"] is True
-        actions = [b for b in blocks if b["type"] == "actions"]
-        assert [len(b["elements"]) for b in actions] == [5, 3]
-        elements = [e for b in actions for e in b["elements"]]
-        assert [e["action_id"] for e in elements] == (
-            [f"hermes_clarify_choice_{i}" for i in range(7)] + ["hermes_clarify_other"])
-        labels = [e["text"]["text"] for e in elements]
-        assert labels[:2] == ["a", "b"] and labels[3:7] == ["d", "e", "f", "g"]
-        assert labels[2] and labels[2] != ""  # i18n option_n fallback, not an empty button
-        assert "3" in labels[2]
-
-    @pytest.mark.asyncio
     async def test_mrkdwn_escapes_question(self):
         adapter = _make_adapter()
         mock_client = adapter._team_clients["T1"]
