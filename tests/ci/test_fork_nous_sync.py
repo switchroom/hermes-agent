@@ -201,5 +201,44 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("finally:", script)
 
 
+class BuildResultTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.art = Path(self.tmp.name)
+
+    def build(self, merge="success", plugins="skipped", publish="skipped"):
+        return SYNC["build_result"](self.art, merge, plugins, publish, "https://run")
+
+    def test_conflicts_are_reported_with_files(self):
+        (self.art / "merge.json").write_text(json.dumps({
+            "status": "conflicts", "commits": 103, "cutoff": "abc",
+            "conflict_files": [".github/workflows/tests.yml"]}))
+        res = self.build()
+        self.assertEqual(res["status"], "conflicts")
+        self.assertEqual(res["commits"], 103)
+        self.assertEqual(res["conflict_files"], [".github/workflows/tests.yml"])
+
+    def test_missing_merge_artifact_fails_instead_of_defaulting(self):
+        with self.assertRaises(FileNotFoundError):
+            self.build(merge="success")
+
+    def test_failed_merge_job_without_artifact_is_error(self):
+        self.assertEqual(self.build(merge="failure")["status"], "error")
+
+    def test_ready_takes_the_publish_status(self):
+        (self.art / "merge.json").write_text(json.dumps({"status": "ready"}))
+        (self.art / "publish.json").write_text(json.dumps({"status": "merged", "pr": "9"}))
+        res = self.build(plugins="success", publish="success")
+        self.assertEqual((res["status"], res["pr"]), ("merged", "9"))
+
+    def test_report_downloads_flat_and_uses_the_helper(self):
+        report = WORKFLOW.read_text(encoding="utf-8").split("  report:")[1]
+        self.assertIn("merge-multiple: true", report)
+        self.assertIn("pattern: nous-sync-{merge,plugins,publish}", report)
+        self.assertIn("fork_nous_sync.py build-result", report)
+        self.assertNotIn("nous-sync-merge/merge.json", report)
+
+
 if __name__ == "__main__":
     unittest.main()

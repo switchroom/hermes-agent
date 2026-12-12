@@ -15,6 +15,7 @@ cron can read a single result artifact. Statuses:
   queue_busy      another PR is queued; the merge-method flip was not attempted
   needs_host_merge  green, but the token cannot edit the ruleset
   merge_timeout   armed but not merged in time; auto-merge disabled, ruleset restored
+  error           the merge job failed or produced no usable result
   merged          PR merged as a merge commit; ruleset restored
   dry_run         clean merge and checks passed; nothing opened or merged
 """
@@ -286,6 +287,50 @@ def arm(repo, pr, head, out, merge_timeout_s, busy_timeout_s, sleep=time.sleep):
                  original_method=original, **extra)
 
 
+def load_artifact_json(art, name, required):
+    """Read one JSON artifact file. A required file that is missing is an error, never {}."""
+    path = Path(art) / name
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    if required:
+        raise FileNotFoundError(f"required artifact file {name} not found under {art}")
+    return {}
+
+
+def build_result(art, merge_job, plugins_job, publish_job, run_url):
+    """Fold the job artifacts into the result.json the host cron reads.
+
+    The merge artifact is required whenever the merge job succeeded: a missing file means the
+    download layout is wrong, and the report must fail loudly instead of writing status=error.
+    """
+    merge = load_artifact_json(art, "merge.json", required=merge_job == "success")
+    plugins = load_artifact_json(art, "plugins.json", required=False)
+    publish = load_artifact_json(art, "publish.json", required=False)
+    status = merge.get("status") or "error"
+    if status == "ready":
+        if plugins_job != "success":
+            status = plugins.get("status") or "plugin_imports_red"
+        else:
+            status = publish.get("status") or "error"
+    return {"status": status, "run_url": run_url,
+            "cutoff": merge.get("cutoff"), "commits": merge.get("commits"),
+            "conflict_files": merge.get("conflict_files", []),
+            "new_workflows": merge.get("new_workflows", []),
+            "pr": publish.get("pr"), "plugins": plugins}
+
+
+def _cmd_build_result(args):
+    result = build_result(args.art, args.merge_job, args.plugins_job, args.publish_job, args.run_url)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    Path(args.summary).write_text(
+        "### Nous sync: " + result["status"] + "\n\n```json\n" + json.dumps(result, indent=2) + "\n```\n",
+        encoding="utf-8")
+    print(json.dumps(result, sort_keys=True))
+    return 0 if result["status"] in ("noop", "dry_run", "merged") else 1
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -315,6 +360,14 @@ def main(argv=None):
     a.add_argument("--out", required=True)
     a.add_argument("--merge-timeout-min", type=int, default=90)
     a.add_argument("--busy-timeout-min", type=int, default=30)
+    r = sub.add_parser("build-result")
+    r.add_argument("--art", required=True)
+    r.add_argument("--merge-job", required=True)
+    r.add_argument("--plugins-job", required=True)
+    r.add_argument("--publish-job", required=True)
+    r.add_argument("--run-url", required=True)
+    r.add_argument("--out", required=True)
+    r.add_argument("--summary", required=True)
     args = p.parse_args(argv)
     return _COMMANDS[args.cmd](args)
 
@@ -354,6 +407,7 @@ _COMMANDS = {
     "wait-ci": _cmd_wait_ci,
     "plugin-imports": _cmd_plugin_imports,
     "arm": _cmd_arm,
+    "build-result": _cmd_build_result,
 }
 
 
