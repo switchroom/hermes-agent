@@ -1793,8 +1793,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # early failure evidence from long-running workers.
         "worker_log_rotate_bytes": 2 * 1024 * 1024,
         "worker_log_backup_count": 1,
-        # Niceness (0-19) for spawned workers and their children (tests, builds); 0 = unchanged. POSIX only.
-        "worker_nice": 0,
         # Model for implementer runs of cards with no --model pin; "" = the profile's own model. The provider
         # is only read with a model. A card's own pin wins.
         "worker_model": "",
