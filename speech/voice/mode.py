@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import wave
+import weakref
 from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,9 @@ def _import_audio():
             pm.ensure_import("audio-io")
         except pm.InstallError as exc:
             raise ImportError(str(exc)) from exc
-    import sounddevice as sd
+    from tools.tts_tool import _import_sounddevice  # health: allow PLC0415 -- lazy: the audio extra is optional
+
+    sd = _import_sounddevice()  # a PortAudio init failure surfaces as OSError, like a missing library
     import numpy as np
     return sd, np
 
@@ -108,8 +111,8 @@ def _audio_unavailable_reason() -> str:
         _import_audio()
     except ImportError as exc:
         return _voice_capture_install_hint(exc)
-    except OSError:
-        return _portaudio_missing_message().splitlines()[0]
+    except OSError as exc:
+        return _portaudio_missing_message(exc).splitlines()[0]
     return ""
 
 
@@ -145,8 +148,13 @@ def _voice_capture_install_hint(error: BaseException | None = None) -> str:
     return str(error) if error else "audio-io extra unavailable"
 
 
-def _portaudio_missing_message() -> str:
-    """sounddevice imports but PortAudio's .so is missing — pip can't fix that."""
+def _portaudio_missing_message(exc: Optional[BaseException] = None) -> str:
+    """sounddevice imports but PortAudio's .so is missing — pip can't fix that. A PortAudio that IS
+    installed but could not start a backend gets its own message: installing it again fixes nothing."""
+    from tools.tts_tool import PortAudioInitError  # health: allow PLC0415 -- lazy, as _import_audio
+    if isinstance(exc, PortAudioInitError):
+        return (f"{exc}\nPortAudio is installed but no audio backend answered: check that a sound "
+                "server (PulseAudio/PipeWire) is running for this user, then retry /voice on.")
     hint = ("  Termux: pkg install portaudio" if _is_termux_environment()
             else "  Linux:  sudo apt-get install libportaudio2\n  macOS:  brew install portaudio")
     return f"PortAudio system library not found -- install it first:\n{hint}\nThen retry /voice on."
@@ -272,9 +280,9 @@ def _probe_audio_libraries(warnings: list[str], notices: list[str], *, has_forwa
     except ImportError as exc:
         return outcome("Termux:API microphone recording available (sounddevice not required)",
                        f"Audio libraries not installed ({_voice_capture_install_hint(exc)})", import_failed=True)
-    except OSError:
+    except OSError as exc:
         return outcome("Termux:API microphone recording available (PortAudio not required)",
-                       _portaudio_missing_message(), import_failed=True)
+                       _portaudio_missing_message(exc), import_failed=True)
     try:
         if sd.query_devices():
             return
@@ -834,7 +842,7 @@ class AudioRecorder(_RecorderBase):
         try:
             sd, _ = _import_audio()
         except OSError as e:
-            raise RuntimeError(_portaudio_missing_message()) from e
+            raise RuntimeError(_portaudio_missing_message(e)) from e
         except ImportError as e:
             raise RuntimeError(f"Voice mode requires sounddevice and numpy.\n{_voice_capture_install_hint(e)}") from e
         with self._lock:
@@ -982,6 +990,10 @@ _active_playback: Optional[subprocess.Popen] = None  # so stop_playback can inte
 _playback_lock = threading.Lock()
 
 
+# Players stop_playback() terminated: their non-zero exit is a cut, not a playback failure.
+_cut_playbacks: "weakref.WeakSet[subprocess.Popen]" = weakref.WeakSet()
+
+
 def _set_active_playback(proc) -> None:
     global _active_playback
     with _playback_lock:
@@ -996,6 +1008,7 @@ def stop_playback() -> None:
         _active_playback = None
     if proc and proc.poll() is None:
         with suppress(Exception):
+            _cut_playbacks.add(proc)  # a cut clip is done: never hand it to the next player
             proc.terminate()
             logger.info("Audio playback interrupted")
     with suppress(Exception):  # also stop sounddevice playback if active
@@ -1082,6 +1095,11 @@ def _wsl_powershell_player_cmd(file_path: str) -> Optional[list[str]]:
         return None  # WSL path resolution failed; fall through to ffplay/aplay
 
 
+def _aplay_supports_file(file_path: str) -> bool:
+    """Return whether bare ``aplay <file>`` can decode this container."""
+    return Path(file_path).suffix.lower() in {".au", ".voc", ".wav", ".wave"}
+
+
 def _system_player_candidates(file_path: str) -> list[list[str]]:
     """Ordered system-player commands for this platform."""
     system = platform.system()
@@ -1090,7 +1108,7 @@ def _system_player_candidates(file_path: str) -> list[list[str]]:
     if ps_cmd:
         players.append(ps_cmd)
     players.append(["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", file_path])
-    if system == "Linux":
+    if system == "Linux" and _aplay_supports_file(file_path):
         players.append(["aplay", "-q", file_path])
     return players
 
@@ -1107,7 +1125,9 @@ def _run_system_player(cmd: list[str]) -> bool:
         _set_active_playback(proc)
         proc.wait(timeout=300)
         rc = proc.returncode
-        if rc == 0:
+        # An interrupted player exits non-zero; falling through then replayed the cut clip in the
+        # next player (aplay on Linux: compressed speech as seconds of full-scale static, #141320).
+        if rc == 0 or proc in _cut_playbacks:
             return True
         # e.g. WSL ffplay/aplay with no audio device — fall through to the next player.
         logger.debug("System player %s exited with code %d, trying next", cmd[0], rc)

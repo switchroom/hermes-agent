@@ -10,7 +10,7 @@ from __future__ import annotations
 from pydantic import Field
 
 from .base import JsonValue, Params, Result, WireEnum
-from .common import OpenModel, PendingApproval, SessionParams
+from .common import OpenModel, PendingApproval, SessionParams, VoiceAside
 from .registry import method
 
 # ── prompt.submit ─────────────────────────────────────────────────────────────────────────────
@@ -36,6 +36,7 @@ class PromptSubmitParams(SessionParams):
     surface: str | None = None  # a ClientSurface value; unknown values clear the surface
     voice_context: str | None = None  # recent spoken transcript, model input only (voice-live)
     voice_turn: bool | None = None  # a spoken voice-conversation turn: runs on auxiliary.voice_chat
+    voice_aside: VoiceAside | None = None  # said aloud as an aside's follow-up (agent/voice_turn_route.py)
     # Desktop-generated large-paste preview (first ~1000 chars); TITLE input only, never the model turn.
     title_preview: str | None = None
     truncate_before_user_ordinal: int | None = None
@@ -408,12 +409,14 @@ method("voice.record", params=VoiceRecordParams, result=VoiceRecordResult,
 
 
 class VoiceTtsParams(Params):
-    text: str
+    """``text`` is spoken; ``stop`` cuts what this host is reading instead (read-aloud turned off)."""
+    text: str = ""
+    stop: bool = False
     profile: str | None = None
 
 
 class VoiceTtsResult(Result):
-    status: str  # "speaking"
+    status: str  # "speaking" | "stopped"
 
 
 method("voice.tts", params=VoiceTtsParams, result=VoiceTtsResult,
@@ -536,7 +539,7 @@ class WakeInputDevice(OpenModel):
 
 class WakeStatusResult(Result):
     """``enabled`` is config truth; ``listening`` is this caller's armed detector; ``audio_silent``
-    means armed but deaf (see ``hint``)."""
+    means armed but deaf (see ``hint``); ``engine_error`` is the armed engine's current failure."""
 
     listening: bool
     owned_by_caller: bool
@@ -549,6 +552,7 @@ class WakeStatusResult(Result):
     hint: str
     enabled: bool
     audio_silent: bool
+    engine_error: str = ""
     capture: str
     local_input_available: bool
     sample_rate: int
