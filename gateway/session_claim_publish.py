@@ -1,4 +1,4 @@
-"""The viewer refresh a committed claim publishes (``SessionAuthority._publish_pending_off_loop``).
+"""The viewer refresh a committed claim publishes (``publish_pending_off_loop``).
 
 Split out of ``session_authority`` so the facade stays under its file cap; ``self`` is the authority.
 """
@@ -7,15 +7,42 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from dataclasses import asdict, dataclass
 
+from gateway.session_contract import CANONICAL_GATEWAY_PROTOCOL, SubscriptionSnapshot
 from persistence.core.errors import STORE_FAILURES, CorruptStoreError, StoreReplaced
 
 _log = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class PendingProjection:
+    version: int
+    execution: tuple
+    settling: dict
+    steering: tuple[str, ...]
+    launch_source: str | None
+
+
+@dataclass
+class ClaimRefresh:
+    published: bool = False
+    attachment: tuple[PendingProjection, SubscriptionSnapshot] | None = None
+
+
+def session_info_payload(self, ref, handle, pending):
+    # Turns bump runtime_revision without session.updated. Prepared mutations need this CAS revision.
+    return {
+        'stored_session_id': ref.session_id, 'pending': [asdict(row) for row in pending], 'authority_epoch': self.epoch,
+        'desktop_protocol': CANONICAL_GATEWAY_PROTOCOL,
+        'running': handle.execution_state == 'running',
+        'execution_generation': handle.execution_generation,
+        'revision': handle.revision,
+    }
+
+
 async def publish_pending_off_loop(self, ref, live, generation):
     """Read without the stream lock: loop-side attaches and publishers also take that lock."""
-    from gateway.session_authority import _ClaimRefresh
     from gateway.session_runtime_workers import read_claim_projection
 
     stream = live.event_stream
@@ -24,7 +51,7 @@ async def publish_pending_off_loop(self, ref, live, generation):
                 or stream.execution.get('execution_generation') != generation):
             return
         execution = stream.execution
-        refresh = live.claim_refresh = _ClaimRefresh()
+        refresh = live.claim_refresh = ClaimRefresh()
 
     def current_refresh():
         return (not self.retiring and self.sessions.get(ref.session_id) is live
@@ -50,7 +77,7 @@ async def publish_pending_off_loop(self, ref, live, generation):
                     if refresh.attachment is None or refresh.attachment[0] != current:
                         continue
                     snapshot = refresh.attachment[1]
-                    payload = self._session_info_payload(ref, snapshot.handle, snapshot.pending)
+                    payload = session_info_payload(self, ref, snapshot.handle, snapshot.pending)
                 payload['revision'] = max(payload['revision'], stream.viewer_revision)
                 live.pending_published = ticket
                 stream.publish(ref.session_id, payload, event_type='session.info')
@@ -77,10 +104,9 @@ def mask_settling(rows, settling):
 
 
 def pending_projection(self, ref, live):
-    from gateway.session_authority import _PendingProjection
     from gateway.session_queued_controls import steering_admissions
     stream = live.event_stream
-    return _PendingProjection(stream.pending_version, tuple(stream.execution.items()), dict(live.settling),
+    return PendingProjection(stream.pending_version, tuple(stream.execution.items()), dict(live.settling),
                               steering_admissions(self, ref), self.launch_sources.get(ref.session_id))
 
 
@@ -95,4 +121,4 @@ def read_session_info(self, ref, view):
     handle = self._handle_from_rows(ref, snapshot, rows)
     launch_source = view.launch_source if view.launch_source is not None else snapshot.source
     receipts = (self._pending_receipt(row, launch_source=launch_source) for row in rows)
-    return self._session_info_payload(ref, handle, receipts)
+    return session_info_payload(self, ref, handle, receipts)
