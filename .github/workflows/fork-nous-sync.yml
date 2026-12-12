@@ -301,10 +301,20 @@ jobs:
       contents: read
       actions: read
     steps:
+      # The helper comes from the workflow's own revision, never from an artifact.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      # pattern + merge-multiple always lands the files flat in art/. Without a pattern,
+      # download-artifact v8 puts a single artifact straight into the path (no per-name
+      # directory), which made the old nested read return {} and report conflicts as error.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
+          pattern: nous-sync-{merge,plugins,publish}
           path: ${{ runner.temp }}/art
-          merge-multiple: false
+          merge-multiple: true
 
       - name: Write nous-sync-result
         env:
@@ -314,35 +324,9 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json, os, pathlib
-          art = pathlib.Path(os.environ["RUNNER_TEMP"]) / "art"
-          def load(path):
-              p = art / path
-              return json.loads(p.read_text()) if p.is_file() else {}
-          merge = load("nous-sync-merge/merge.json")
-          plugins = load("nous-sync-plugins/plugins.json")
-          publish = load("nous-sync-publish/publish.json")
-          status = merge.get("status") or "error"
-          if status == "ready":
-              if os.environ["PLUGINS_RESULT"] != "success":
-                  status = plugins.get("status") or "plugin_imports_red"
-              else:
-                  status = publish.get("status") or "error"
-          result = {"status": status, "run_url": os.environ["RUN_URL"],
-                    "cutoff": merge.get("cutoff"), "commits": merge.get("commits"),
-                    "conflict_files": merge.get("conflict_files", []),
-                    "new_workflows": merge.get("new_workflows", []),
-                    "pr": publish.get("pr"), "plugins": plugins}
-          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "result"
-          out.mkdir()
-          (out / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
-          summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
-          summary.write_text("### Nous sync: " + status + "\n\n```json\n" + json.dumps(result, indent=2) + "\n```\n")
-          ok = status in ("noop", "dry_run", "merged")
-          pathlib.Path(os.environ["RUNNER_TEMP"], "ok").write_text("1" if ok else "0")
-          PY
-          [ "$(cat "$RUNNER_TEMP/ok")" = 1 ]
+          python3 scripts/ci/fork_nous_sync.py build-result --art "$RUNNER_TEMP/art" \
+            --merge-job "$MERGE_RESULT" --plugins-job "$PLUGINS_RESULT" --publish-job "$PUBLISH_RESULT" \
+            --run-url "$RUN_URL" --out "$RUNNER_TEMP/result" --summary "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
