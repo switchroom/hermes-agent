@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import pytest
 
-from tests.tools.test_browser_vault_page_backend import SECRET
+from tests.tools import test_browser_vault_page_backend as _nous
+
+SECRET = _nous.SECRET
+page = _nous.page
 
 
 @pytest.mark.platforms("linux")

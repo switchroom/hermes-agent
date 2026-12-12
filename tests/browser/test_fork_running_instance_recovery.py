@@ -11,7 +11,11 @@ import subprocess
 import pytest
 
 from bots.desktop import runtime
-from tests.browser.test_bot_desktop_browser import _devtools_server, _fake_running_instance
+from tests.browser import test_bot_desktop_browser as _nous
+
+_devtools_server = _nous._devtools_server
+_fake_running_instance = _nous._fake_running_instance
+chromium_process = _nous.chromium_process
 
 
 @pytest.mark.platforms("linux")
