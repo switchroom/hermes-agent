@@ -11,8 +11,7 @@ import subprocess
 import pytest
 
 from bots.desktop import runtime
-from tests.browser.test_bot_desktop_browser import (  # noqa: F401  (fixture)
-    _devtools_server, _fake_running_instance, chromium_process)
+from tests.browser.test_bot_desktop_browser import _devtools_server, _fake_running_instance
 
 
 @pytest.mark.platforms("linux")

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.tools.test_browser_vault_page_backend import SECRET, page  # noqa: F401  (fixture)
+from tests.tools.test_browser_vault_page_backend import SECRET
 
 
 @pytest.mark.platforms("linux")
