@@ -329,6 +329,8 @@ class AuthorityConnection:
         handlers['complete.path'] = partial(complete_path, self)
         from gateway.session_prune import prune
         handlers['session.prune'] = partial(prune, self)
+        from gateway.session_prompt_history import handlers as prompt_history_handlers
+        handlers.update(prompt_history_handlers(self))
         from gateway.session_usage import account_usage, stats
         handlers['session.stats'] = partial(stats, self)
         from gateway.session_delivery_handle import delivery_handle
