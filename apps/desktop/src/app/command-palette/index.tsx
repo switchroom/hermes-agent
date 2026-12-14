@@ -708,6 +708,7 @@ function usePaletteInputs() {
   }
 }
 
+// health: allow FUNC_LINES -- byte-identical to Nous (304 lines upstream); a downstream split would conflict on every sync.
 function CommandPaletteBody({ onExited }: { onExited: () => void }) {
   useEnsurePaletteProjects()
   const { t, locale } = useI18n()

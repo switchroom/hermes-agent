@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- Nous growth took this upstream-owned module to 2005 lines; a downstream split would conflict on every sync.
 """Gateway-owned live sessions and canonical durable FIFO scheduling.
 
 Only the runtime bootstrap holding profile ownership may initialize this service.

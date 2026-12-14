@@ -353,6 +353,14 @@ def _remember_tool_call_args(tool_calls: list, tool_call_args: dict) -> None:
             tool_call_args[tc_id] = (fn["name"], args)
 
 
+def _display_role(m: dict):
+    """The role a history row shows as: a Kanban checkpoint notice is a display-only ``session_meta`` row (the model resume excludes it), shown as a system line."""
+    role = m.get("role")
+    if role == "session_meta" and m.get("display_kind") == "kanban_checkpoint":
+        return "system"
+    return role
+
+
 def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: bool = True) -> list[dict]:
     """``image_urls=False`` is the ``inline_images=false`` projection (#116511): image parts render ``[image]``
     so a remote client's history read stays kilobytes instead of re-transmitting every stored attachment."""
@@ -368,9 +376,7 @@ def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: 
         m = project_compaction_message_for_display(m)
         if m is None:
             continue
-        role = m.get("role")
-        if role == "session_meta" and m.get("display_kind") == "kanban_checkpoint":
-            role = "system"  # Display-only native notice; the model resume excludes session_meta.
+        role = _display_role(m)
         if role not in _HISTORY_ROLES:
             continue
         if role == "assistant" and m.get("tool_calls"):
