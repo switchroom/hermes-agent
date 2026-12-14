@@ -1283,7 +1283,7 @@ class SessionAuthority:
         self._schedule(ref)
         return self._receipt(row)
 
-    async def interrupt(self, actor, ref, generation):
+    async def interrupt(self, actor, ref, generation, *, hold_queue=False):
         self.authorize(actor, ref, 'session:control')
         handle = self._handle(ref)
         if handle.execution_generation != generation:
@@ -1313,6 +1313,9 @@ class SessionAuthority:
         wake_background_wait(self, ref, person_input=True)  # a Stop never sits out a plugin turn's grace
         if agent is not None:
             request_hard_interrupt(agent)
+        if hold_queue:  # The released turn can finish and claim its successor as soon as cleanup yields.
+            from gateway.session_queue_hold import hold
+            hold(self, ref, generation)
         # Best effort: the session's own background processes end with its Stop. Nothing is
         # persisted and a failed kill never gates the next claim, a discard or an auto-settle.
         from gateway.session_ancillary import stop_session_processes
