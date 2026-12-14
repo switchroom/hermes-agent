@@ -281,9 +281,6 @@ class _KanbanDispatcher:
         if not self._quarantine_lifted(slug, fingerprint):
             return None
         kwargs = {k: v for k, v in asdict(self.settings).items() if k != "interval"}
-        # Re-resolved every tick like the standalone daemon (config load is
-        # mtime-cached), so an edit to kanban.max_in_progress applies live.
-        kwargs["max_in_progress"] = _kbd().resolve_max_in_progress(_kbd().configured_max_in_progress())
         try:
             # No explicit init_db(): connect() runs the migration once per
             # process (see the matching note in the notifier collector).
