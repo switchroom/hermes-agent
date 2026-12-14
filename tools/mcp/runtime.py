@@ -696,34 +696,34 @@ def _signal_mcp_process(
     On Linux, an absent leader leaves a recyclable PGID, so signal only group
     members carrying this spawn's marker through pidfds. A mismatched live leader
     is never signalled. Other platforms retain the existing best-effort path."""
-    current_start = _leader_start_time(pid) if expected_start is not None or spawn_marker else None
-    if expected_start is not None and current_start is not None:
-        try:
-            from gateway.status import start_time_fingerprints_match  # health: allow PLC0415 -- avoid runtime<->gateway cycle
+    current = None
+    if expected_start is not None:
+        current = _leader_start_time(pid)
+        if current is not None:
+            try:
+                from gateway.status import start_time_fingerprints_match  # health: allow PLC0415 -- avoid runtime<->gateway cycle
 
-            if not start_time_fingerprints_match(expected_start, current_start):
-                logger.debug(
-                    "Skip signalling MCP pid %d (%s): start-time mismatch — PID was recycled; "
-                    "refusing to kill an unrelated process group.",
-                    pid,
-                    server_name,
-                )
-                return
-        except (TypeError, ValueError):
-            pass  # junk fingerprints: preserve existing best-effort signalling behavior.
-    if sys.platform.startswith("linux") and current_start is None and expected_start is not None and not spawn_marker:
-        from gateway.status import _pid_exists  # health: allow PLC0415 -- avoid runtime<->gateway cycle
-
-        if not _pid_exists(pid):
-            logger.debug("Skip MCP pid %d (%s): exited leader has no group ownership marker", pid, server_name)
+                if not start_time_fingerprints_match(expected_start, current):
+                    logger.debug(
+                        "Skip signalling MCP pid %d (%s): start-time mismatch — PID was recycled",
+                        pid,
+                        server_name,
+                    )
+                    return
+            except (TypeError, ValueError):
+                pass
+    if sys.platform.startswith("linux") and current is None:
+        # Without a verified leader, a recycled PGID cannot prove ownership.
+        if spawn_marker:
+            if pgid is not None and pgid != my_pgid:
+                _signal_marked_group(pgid, spawn_marker, sig)
             return
-    if sys.platform.startswith("linux") and spawn_marker and (current_start is None or expected_start is None):
-        # The leader is gone. Its PGID might now belong to a different group,
-        # including one whose new leader has also exited. Verify each descendant
-        # and use its pidfd instead of killpg on the recyclable group number.
-        if pgid is not None and pgid != my_pgid:
-            _signal_marked_group(pgid, spawn_marker, sig)
-        return
+        if expected_start is not None:
+            from gateway.status import _pid_exists  # health: allow PLC0415 -- avoid runtime<->gateway cycle
+
+            if not _pid_exists(pid):
+                logger.debug("Skip MCP pid %d (%s): exited leader has no group ownership marker", pid, server_name)
+                return
     killpg = getattr(os, "killpg", None)
     if pgid is not None and killpg is not None:
         if my_pgid is not None and pgid == my_pgid:
@@ -765,10 +765,12 @@ def _kill_windows_process_tree(pid: int, sig: int) -> None:
                 child.kill()
 
 
-def _group_alive(pgid: Optional[int], my_pgid: Optional[int]) -> bool:
+def _group_alive(pgid: Optional[int], my_pgid: Optional[int], spawn_marker: Optional[str] = None) -> bool:
     if pgid is None or pgid == my_pgid or not hasattr(os, "killpg"):
         return False
     try:
+        if sys.platform.startswith("linux"):
+            return bool(spawn_marker and _marked_group_pids(pgid, spawn_marker))
         os.killpg(pgid, 0)  # windows-footgun: ok — POSIX-only, guarded by hasattr
         return True
     except OSError:
@@ -791,22 +793,10 @@ def _kill_orphaned_mcp_children(include_active: bool = False, server_name: Optio
     from gateway.status import _pid_exists
 
     for pid, owner in pids.items():
-        # A reaped leader is absent from /proc even while its children survive.
-        # On Linux, require this spawn's marker; a bare group-liveness probe may
-        # find an unrelated group that recycled the old PGID.
-        pgid = pgids.get(pid)
-        group_alive = False
-        if pgid is not None and pgid != my_pgid and (pid in starts or markers.get(pid)) and hasattr(os, "killpg"):
-            try:
-                if sys.platform.startswith("linux") and markers.get(pid):
-                    group_alive = bool(_marked_group_pids(pgid, markers[pid]))
-                elif not sys.platform.startswith("linux"):
-                    os.killpg(pgid, 0)  # windows-footgun: ok — POSIX-only, guarded
-                    group_alive = True
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
-        if _pid_exists(pid) or group_alive:  # leader or descendants survived SIGTERM
-            _signal_mcp_process(pid, sigkill, owner, pgids.get(pid), my_pgid, starts.get(pid), markers.get(pid))
+        marker = markers.get(pid)
+        group_alive = (pid in starts or marker) and _group_alive(pgids.get(pid), my_pgid, marker)
+        if _pid_exists(pid) or group_alive:
+            _signal_mcp_process(pid, sigkill, owner, pgids.get(pid), my_pgid, starts.get(pid), marker)
             logger.warning("Force-killed MCP process %d (%s) after SIGTERM timeout", pid, owner)
     release_process_groups(pgids.values())
 
