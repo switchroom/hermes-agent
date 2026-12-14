@@ -32,9 +32,9 @@ from gateway.systemd_scope import (
     _IS_LINUX, _build_systemd_scope_argv, _is_supervised_gateway_process, _stop_systemd_unit,
     _systemd_run_user_scope_available, systemd_user_bus_env)
 
-from agent.completion_notices.awaiting import retained_for_delivery
 from agent.completion_notices.rendering import (
     format_process_notification, heartbeat_output_tail, is_child_process_notification, should_surface_notification)
+from terminal_backends.process_reader_guards import guard_pipe_retry, make_reader_thread, pty_chunks
 from terminal_backends.process_registry_checkpoint import ProcessCheckpointMixin
 from terminal_backends.process_registry_env_scope import ProcessEnvScopeMixin
 from terminal_backends.process_registry_output_log import ProcessOutputLogMixin, open_output_log, record_exit_command, worker_output_log
@@ -593,6 +593,22 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
             return "running"
         return "reused"
 
+    def _refresh_detached_session(self, session: Optional[ProcessSession]) -> Optional[ProcessSession]:
+        """Re-attach, close, or prune a recovered host-PID session.
+
+        A completion is not queued here: recovery has no waitable handle, so it
+        never collected an exit status.
+        """
+        if session is None or session.exited or not session.detached or session.pid_scope != "host" or session.output_log:
+            return session  # a log-backed adoption's reader collects the recorded exit itself
+        fate = self._detached_host_fate(session.pid, session.host_start_time)
+        if fate == "running":
+            return session
+        if fate == "gone":
+            return self._prune_uncollected_detached(session)
+        self._close_reused_detached(session)
+        return session
+
     def _close_reused_detached(self, session: ProcessSession) -> None:
         """Close an entry whose PID was recycled onto another process.
 
@@ -718,17 +734,8 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
 
     def _track_started(self, session: ProcessSession, reader_target, reader_name: str, extra_args=()) -> None:
         """Register before the reader can publish completion, even for an exited child."""
-        from contextvars import copy_context
-        from hermes_constants import set_hermes_home_override
-
-        # Reader completion must retain the producer's multiplex profile scope. A copied context
-        # with no home override still follows the mutable process HERMES_HOME, so pin the
-        # producer's home: a reader that outlives the turn writes its result and checkpoint there.
-        reader_context = copy_context()
-        if hosted_scope() is None:  # a hosted scope has no home to bind, and its setters refuse
-            reader_context.run(set_hermes_home_override, get_hermes_home().absolute())
-        reader = threading.Thread(target=reader_context.run, args=(reader_target, session, *extra_args),
-                                  daemon=True, name=reader_name)
+        # Reader completion must retain the producer's multiplex profile scope.
+        reader = make_reader_thread(reader_target, reader_name, session, *extra_args)
         session._reader_thread = reader
         with self._lock:
             self._prune_if_needed()
@@ -782,15 +789,12 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         if use_pty and log is None:
             try:
                 return self._spawn_local_pty(session, safe_command, env_vars)
-            except ImportError:
+            except ImportError as e:
+                guard_pipe_retry(session, self._reap_untracked, e)
                 session.pty_fallback = "the PTY library (ptyprocess/pywinpty) is not installed"
                 logger.warning("ptyprocess not installed, falling back to pipe mode")
             except Exception as e:
-                if session.pid is not None:
-                    # The PTY child launched, so the command may already have run: a pipe retry
-                    # would execute it twice. Reap the untracked child and report the failure.
-                    self._reap_untracked(session, session._pty)
-                    raise RuntimeError("PTY startup uncertain; original command was not retried") from e
+                guard_pipe_retry(session, self._reap_untracked, e)
                 session.pty_fallback = f"the PTY spawn failed ({e})"
                 logger.warning("PTY spawn failed (%s), falling back to pipe mode", e)
                 if session.systemd_unit:
@@ -980,6 +984,30 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                 session, decoder, _append_chunk, "Process",
                 session.process.wait, lambda: session.process.returncode)
 
+    def _finish_reader(self, session, decoder, append, label, wait, exit_code) -> None:
+        """Reader-thread teardown: flush the decoder (a truncated multibyte tail becomes
+        one U+FFFD instead of vanishing), reap the child (no zombies), record the exit.
+
+        A process may close stdout long before it exits.  The reader owns a dedicated
+        daemon thread, so it must keep waiting rather than publish a false completion
+        and discard the only ``Popen`` handle that can reap the child.
+        """
+        with suppress(Exception):
+            tail = decoder.decode(b"", final=True)
+            if tail:
+                append(tail)
+        try:
+            wait()
+        except Exception as e:
+            # A PTY child reaped by isalive() already has its exitstatus; only an
+            # unknown status must stay tracked for later reconciliation.
+            if exit_code() is None:
+                logger.warning("%s wait failed; leaving process tracked: %s", label, e)
+                return
+            logger.warning("%s wait failed; recording known exit status: %s", label, e)
+        self._finish_exited(session, exit_code())
+
+
     def _env_poller_loop(self, session: ProcessSession, env: Any, log_path: str, pid_path: str, exit_path: str):
         """Background thread: poll a sandbox log file for non-local backends.
 
@@ -1048,34 +1076,20 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
             self._ingest_output(session, text, unless_exited=True)
 
         try:
-            # Read to EOF, not while isalive(): a child that exits quickly is reaped while its
-            # last output is still buffered in the PTY, and that output must not be dropped.
-            while True:
-                try:
-                    chunk = pty.read(4096)
-                    if not chunk:
-                        if not pty.isalive():
-                            break
-                        continue
-                    if chunk:
-                        # ptyprocess returns bytes; pywinpty returns str
-                        if responder is not None and isinstance(chunk, bytes):
-                            chunk, replies = responder.process(chunk)
-                            if replies:
-                                try:
-                                    write_pty(pty, replies)  # canonical mode: replies pend in the line too
-                                except Exception:
-                                    logger.debug("PTY query response write failed", exc_info=True)
-                        text = chunk if isinstance(chunk, str) else decoder.decode(chunk)
-                        if text:
-                            ingest(text)
-                except EOFError:
-                    break
-                except Exception:
-                    logger.debug("PTY output read failed", exc_info=True)
-                    break
-        except Exception as e:
-            logger.debug("PTY stdout reader ended: %s", e)
+            for chunk in pty_chunks(pty):
+                # ptyprocess returns bytes; pywinpty returns str
+                if responder is not None and isinstance(chunk, bytes):
+                    chunk, replies = responder.process(chunk)
+                    if replies:
+                        try:
+                            write_pty(pty, replies)  # canonical mode: replies pend in the line too
+                        except Exception:
+                            logger.debug("PTY query response write failed", exc_info=True)
+                text = chunk if isinstance(chunk, str) else decoder.decode(chunk)
+                if text:
+                    ingest(text)
+        except Exception:
+            logger.debug("PTY output read failed", exc_info=True)
         if responder is not None:
             # A query prefix split across the final reads is plain output after all.
             tail = decoder.decode(responder.flush())
@@ -2039,6 +2053,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
 
     def _prune_if_needed(self):
         """Drop expired, then oldest-over-cap finished sessions (hold _lock); keep pending scope stops and unpublished notices."""
+        from agent.completion_notices.awaiting import retained_for_delivery
         now = time.time()
         prunable = {sid: s for sid, s in self._finished.items()
                     if not getattr(s, "_scope_stop_pending", False) and not retained_for_delivery(s)}

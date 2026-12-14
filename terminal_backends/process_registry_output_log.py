@@ -13,7 +13,7 @@ import logging
 import os
 from pathlib import Path
 import time
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from hermes_dir_acl import make_user_dir
 
 from hermes_constants import get_hermes_home
@@ -78,31 +78,11 @@ def recorded_exit_code(log) -> Optional[int]:
 
 
 class ProcessOutputLogMixin:
-    """The subclass supplies ``_ingest_output``, ``_clean_shell_noise``, ``_finish_exited``
-    and ``_detached_host_fate``. See ProcessRegistry."""
+    """The subclass supplies ``_ingest_output``, ``_clean_shell_noise``, ``_finish_reader``,
+    ``_finish_exited`` and ``_detached_host_fate``. See ProcessRegistry."""
 
-    def _finish_reader(self, session, decoder, append, label, wait, exit_code) -> None:
-        """Reader-thread teardown: flush the decoder (a truncated multibyte tail becomes
-        one U+FFFD instead of vanishing), reap the child (no zombies), record the exit.
-
-        A process may close stdout long before it exits.  The reader owns a dedicated
-        daemon thread, so it must keep waiting rather than publish a false completion
-        and discard the only ``Popen`` handle that can reap the child.
-        """
-        with suppress(Exception):
-            tail = decoder.decode(b"", final=True)
-            if tail:
-                append(tail)
-        try:
-            wait()
-        except Exception as e:
-            # A PTY child reaped by isalive() already has its exitstatus; only an
-            # unknown status must stay tracked for later reconciliation.
-            if exit_code() is None:
-                logger.warning("%s wait failed; leaving process tracked: %s", label, e, exc_info=True)
-                return
-            logger.warning("%s wait failed; recording known exit status: %s", label, e, exc_info=True)
-        self._finish_exited(session, exit_code())
+    if TYPE_CHECKING:
+        def _finish_reader(self, session, decoder, append, label, wait, exit_code) -> None: ...
 
     def _log_reader_loop(self, session) -> None:
         """Tail ``session.output_log`` until its process ends. The spawner decides the exit from

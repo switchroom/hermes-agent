@@ -94,7 +94,7 @@ def _owns_result(owner: str, parent: str | None) -> bool:
 
 def load_completed_results(prefix: str = "") -> dict:
     """Restore read-only snapshots; no process handles, watchers, or queue events."""
-    from terminal_backends.process_registry import ProcessSession  # health: allow PLC0415 -- process_registry imports this module
+    from terminal_backends.process_registry import ProcessSession
 
     from gateway.session_context import get_session_env
     from terminal_backends.hosted_scope import hosted_scope

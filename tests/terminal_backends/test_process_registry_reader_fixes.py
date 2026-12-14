@@ -82,13 +82,14 @@ def test_reader_writes_result_into_producer_home(tmp_path, monkeypatch, unscoped
 
 
 @pytest.mark.platforms("posix")
-def test_pty_start_failure_after_launch_is_not_retried(tmp_path, monkeypatch, unscoped):
+@pytest.mark.parametrize("error_type", [OSError, ImportError])
+def test_pty_start_failure_after_launch_is_not_retried(tmp_path, monkeypatch, unscoped, error_type):
     pytest.importorskip("ptyprocess")
     marker = tmp_path / "ran"
     registry = ProcessRegistry()
 
     def fail_after_launch(_session, _pty):
-        raise OSError("ownership setup failed")
+        raise error_type("ownership setup failed")
 
     monkeypatch.setattr(registry, "_own_pty_job", fail_after_launch)
     with pytest.raises(RuntimeError, match="not retried"):
@@ -99,16 +100,20 @@ def test_pty_start_failure_after_launch_is_not_retried(tmp_path, monkeypatch, un
 
 
 @pytest.mark.platforms("posix")
-def test_pty_start_failure_before_launch_falls_back_to_pipe(tmp_path, monkeypatch, unscoped):
+@pytest.mark.parametrize(("error_type", "reason"), [
+    (OSError, "the PTY spawn failed"),
+    (ImportError, "the PTY library"),
+])
+def test_pty_start_failure_before_launch_falls_back_to_pipe(tmp_path, monkeypatch, unscoped, error_type, reason):
     ptyprocess = pytest.importorskip("ptyprocess")
     marker = tmp_path / "ran"
 
     def no_child(*_args, **_kwargs):
-        raise OSError("no pty available")
+        raise error_type("no pty available")
 
     monkeypatch.setattr(ptyprocess.PtyProcess, "spawn", no_child)
     registry = ProcessRegistry()
     session = registry.spawn_local(f"echo once >> {marker}", cwd=str(tmp_path), use_pty=True)
     assert session._completion_event.wait(15)
-    assert session.pty_fallback.startswith("the PTY spawn failed")
+    assert session.pty_fallback.startswith(reason)
     assert session.exit_code == 0 and marker.read_text(encoding="utf-8").count("once") == 1
