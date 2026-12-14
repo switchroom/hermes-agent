@@ -3094,6 +3094,108 @@ def edit_task(
     return True
 
 
+def block_task(
+    conn: sqlite3.Connection, task_id: str, *, reason: Optional[str] = None,
+    kind: Optional[str] = None, expected_run_id: Optional[int] = None,
+    expected_event_id: Optional[int] = None,
+) -> bool:
+    """``running``/``ready`` -> ``blocked`` (or ``todo`` / ``triage``, see
+    :func:`_route_block`). ``kind='dependency'`` with no incomplete parent is
+    re-kinded to ``needs_input`` (sticky) so ``recompute_ready`` cannot
+    promote it into a context-free respawn. ``transient`` still counts
+    toward the loop breaker so a forever-flaky task escalates. True on any
+    transition.
+
+    An already-``blocked`` card that the failure breaker parked UNTYPED
+    (``block_kind IS NULL``, no live run) is classified in place when *kind*
+    is supplied: ``block_kind``/``block_recurrences`` are set and a ``blocked``
+    audit event is appended, while status, failure evidence and the terminal
+    runs stay exactly as the breaker left them. An operator Stop can also park
+    queued work or reaffirm a typed block against the latest task event.
+    A stale event cannot override run ownership or mutate the card.
+    """
+    from hermes_cli import kanban_db_controls as controls
+
+    if kind is not None and kind not in VALID_BLOCK_KINDS:
+        raise ValueError(f"block kind must be one of {sorted(VALID_BLOCK_KINDS)} or None")
+    with write_txn(conn):
+        if not controls._event_matches(conn, task_id, expected_event_id):
+            return False
+        cur_row = conn.execute(
+            "SELECT status, block_kind, block_recurrences, current_run_id FROM tasks WHERE id = ?", (task_id,),
+        ).fetchone()
+        if cur_row is None:
+            return False
+        # The breaker (``_record_task_failure``) parks cards ``blocked`` with no
+        # ``block_kind`` and no ``blocked`` event -- the policy is the
+        # supervisor's, not the kernel's -- but the transition guard below only
+        # matches running/ready, so that policy could never be attached later
+        # (#117363). Classify in place; never re-type or flap status. A caller
+        # asserting run ownership (``expected_run_id``) cannot own a parked
+        # card -- its run is over -- so it is refused like any stale worker.
+        if cur_row["status"] == "blocked":
+            if kind is None or expected_run_id is not None:
+                return False
+            if cur_row["block_kind"] is not None:
+                return controls.reaffirm_stop(conn, task_id, cur_row, reason, kind, expected_event_id)
+            classified = conn.execute(
+                "UPDATE tasks SET block_kind = ?, block_recurrences = 1 "
+                "WHERE id = ? AND status = 'blocked' AND block_kind IS NULL "
+                "AND current_run_id IS NULL",
+                (kind, task_id),
+            ).rowcount
+            if classified != 1:
+                return False
+            _append_event(conn, task_id, "blocked", {
+                "kind": kind, "reason": reason, "classified_in_place": True,
+            })
+            return True
+        if cur_row["status"] in ("todo", "scheduled", "review") and (kind != "needs_input" or expected_run_id is not None):
+            return False
+        source_status = _retry_status_for_run(conn, task_id) if cur_row["status"] == "running" else "ready"
+        if cur_row["status"] == "review":
+            source_status = "review"
+        requested_kind = kind
+        rekind_reason = None
+        # ``dependency`` only waits on incomplete parents. A worker filing that
+        # kind with none open would park in ``todo`` and ``recompute_ready``
+        # would promote+respawn it context-free on the next tick. Re-kind to
+        # ``needs_input`` so it is sticky until a human unblocks.
+        if kind == "dependency" and _parents_satisfied(conn, task_id):
+            kind = "needs_input"
+            rekind_reason = "no_open_parent"
+        new_status, event_kind, set_sql, params, payload = _route_block(
+            kind, reason, source_status, prev_kind=_row_get(cur_row, "block_kind"),
+            prev_recurrences=int(_row_get(cur_row, "block_recurrences") or 0),
+        )
+        if rekind_reason:
+            payload["requested_kind"] = requested_kind
+            payload["rekind_reason"] = rekind_reason
+        sql = f"""
+                UPDATE tasks
+                   SET status        = '{new_status}',
+                       claim_lock    = NULL,
+                       claim_expires = NULL,
+                       worker_pid    = NULL,
+                       {set_sql}
+                 WHERE id = ?
+                   AND status IN ('running', 'ready', 'todo', 'scheduled', 'review')
+                """
+        params = (*params, task_id)
+        if expected_run_id is not None:
+            sql += " AND current_run_id = ?"
+            params = (*params, int(expected_run_id))
+        if conn.execute(sql, params).rowcount != 1:
+            return False
+        run_id = _end_or_synthesize_run(
+            conn, task_id, outcome="blocked", status="blocked", summary=reason, synthesize=bool(reason),
+        )
+        _append_event(conn, task_id, event_kind, payload, run_id=run_id)
+        blocked_task = get_task(conn, task_id)
+    _fire_task_hook("kanban_task_blocked", blocked_task, task_id, run_id, reason=reason)
+    return True
+
+
 def _route_block(
     kind: Optional[str], reason: Optional[str], source_status: str, *,
     prev_kind: Optional[str], prev_recurrences: int,
@@ -3434,6 +3536,66 @@ def _landing_status_after_parents(conn: sqlite3.Connection, task_id: str) -> str
     """``ready`` if every parent is terminal else ``todo`` — the re-gate shared by
     unblock/reopen so neither can spawn a child whose upstream is unfinished."""
     return "ready" if _parents_satisfied(conn, task_id) else "todo"
+
+
+def unblock_task(
+    conn: sqlite3.Connection, task_id: str, *, expected_event_id: Optional[int] = None,
+) -> bool:
+    """``blocked``/``scheduled`` -> its resumable phase (parent re-gated; ``review``
+    when that is where it left off), closing any leaked run first.
+    Guarded retries must reuse the observed event so a newer Stop wins."""
+    from hermes_cli import kanban_db_controls as controls
+
+    now = int(time.time())
+    with write_txn(conn):
+        if not controls._event_matches(conn, task_id, expected_event_id):
+            return False
+        status = _task_status(conn, task_id)
+        if status == "ready":
+            from hermes_cli.kanban_db_guard_wait import lift_for_one_run
+            return lift_for_one_run(conn, task_id)
+        statuses = ("blocked", "scheduled")
+        if status == "triage" and controls._triaged_by_block_loop(conn, task_id):
+            statuses += ("triage",)
+        resume_status = (
+            _resume_status_from_events(conn, task_id)
+            if status in ("blocked", "triage")
+            else "ready"
+        )
+        _reclaim_dangling_run(
+            conn, task_id, statuses=statuses, now=now,
+            note="invariant recovery on unblock",
+        )
+        # Re-gate on parent completion before restoring the source phase.
+        landing_status = _landing_status_after_parents(conn, task_id)
+        new_status = (
+            "review"
+            if landing_status == "ready" and resume_status == "review"
+            else landing_status
+        )
+        # ``block_kind``/``block_recurrences`` deliberately survive the unblock:
+        # resetting them is the amnesia that let cron-unblock <-> re-block loop
+        # unbounded; only complete_task clears them. ``consecutive_failures``
+        # (the dispatcher's spawn/crash counter) IS reset — a deliberate unblock
+        # is a fresh start for the retry budget. An operator resolving a block
+        # loop in triage also starts a fresh recurrence count.
+        cur = conn.execute(
+            "UPDATE tasks SET status = ?, current_run_id = NULL, scheduled_until = NULL, "
+            "consecutive_failures = 0, last_failure_error = NULL, "
+            "block_recurrences = CASE WHEN status = 'triage' THEN 0 ELSE block_recurrences END "
+            f"WHERE id = ? AND status IN ({', '.join('?' for _ in statuses)})", (new_status, task_id, *statuses),
+        )
+        if cur.rowcount != 1:
+            return False
+        _append_event(
+            conn, task_id, "unblocked",
+            (
+                {"status": new_status, "resume_status": resume_status}
+                if new_status != "ready" or resume_status != "ready"
+                else None
+            ),
+        )
+        return True
 
 
 def reopen_review_task(conn: sqlite3.Connection, task_id: str) -> bool:
@@ -4038,9 +4200,4 @@ from hermes_cli.kanban_db_dispatch import (
     _worker_alive,
     _worker_survived_termination,
     _worker_terminal_timeout_env,
-)
-
-from hermes_cli.kanban_db_controls import (
-    block_task,
-    unblock_task,
 )
