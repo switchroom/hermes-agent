@@ -192,6 +192,18 @@ def test_required_checks_are_read_from_latest_actions_jobs(github):
         assert [r for r in github["requests"] if "/check-runs" in r]
 
 
+@pytest.mark.platforms("linux")
+def test_same_context_required_from_two_apps_stays_blocked_on_actions_alone(github):
+    """The latest Actions job satisfies only its own pin, even with two matching names."""
+    required = [{"context": "tests", "app": {"databaseId": app}} for app in (15368, 17)]
+    with connect() as conn:
+        ok, receipt = _complete_via_actions(conn, github, required, {
+            12: [_job(600, "tests")], 11: [_job(500, "tests", "failure")]})
+    assert not ok and receipt["classification"] == "unverifiable_app"
+    assert {(row["classification"], row.get("id"), row.get("required_app_id"))
+            for row in receipt["checks"]} == {("success", 600, None), ("unverifiable_app", None, 17)}
+
+
 def _run(run_id, conclusion="success", status="completed", event="pull_request", sha="a" * 40):
     return {"id": run_id, "name": "ci", "event": event, "status": status, "conclusion": conclusion,
             "run_attempt": 1, "head_sha": sha,
