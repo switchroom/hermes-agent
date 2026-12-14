@@ -49,8 +49,8 @@ class ReleaseHandoffWorkflowTests(unittest.TestCase):
         self.assertIn("group: release-handoff-fleet", text)
         self.assertNotIn("group: release-handoff-${{ github.event.workflow_run.head_sha }}", text)
 
-    def test_workflow_allows_the_twelve_minute_merge_wait(self) -> None:
-        self.assertIn("timeout-minutes: 15", job_text())
+    def test_workflow_allows_both_the_previous_pin_wait_and_the_merge_wait(self) -> None:
+        self.assertIn("timeout-minutes: 45", job_text())
 
     def test_artifact_is_downloaded_from_the_triggering_run_and_bound_to_its_head_sha(self) -> None:
         job = job_text()
@@ -144,6 +144,8 @@ class ReleaseHandoffWorkflowTests(unittest.TestCase):
             "release/pin-agent-",
             "release/agent-image-manifest.json",
             "auto-merge",
+            "25 minutes",
+            "12 minutes",
             "head_sha",
             "--dry-run",
         ):
