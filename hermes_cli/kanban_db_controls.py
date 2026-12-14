@@ -128,25 +128,6 @@ def _block_task(
     return True
 
 
-def _route_block(
-    kind: Optional[str], reason: Optional[str], source_status: str, *,
-    prev_kind: Optional[str], prev_recurrences: int,
-) -> tuple[str, str, str, tuple, dict]:
-    """Resolve the existing dependency lane and block-loop policy."""
-    from hermes_cli import kanban_db as kb
-
-    payload = {"reason": reason, "kind": kind, "source_status": source_status}
-    if kind == "dependency":
-        return "todo", "dependency_wait", "block_kind    = ?", (kind,), payload
-    recurrences = (prev_recurrences if prev_kind == kind else 0) + 1
-    set_sql = "block_kind    = ?,\n                       block_recurrences = ?"
-    payload = {"reason": reason, "kind": kind, "recurrences": recurrences, "source_status": source_status}
-    if recurrences >= kb.BLOCK_RECURRENCE_LIMIT:
-        payload["limit"] = kb.BLOCK_RECURRENCE_LIMIT
-        return "triage", "block_loop_detected", set_sql, (kind, recurrences), payload
-    return "blocked", "blocked", set_sql, (kind, recurrences), payload
-
-
 def _triaged_by_block_loop(conn: sqlite3.Connection, task_id: str) -> bool:
     """In ``triage`` because the block-loop breaker routed a worker block there.
 
