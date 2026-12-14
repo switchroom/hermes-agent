@@ -85,6 +85,10 @@ class WorkerOwnerUnavailable(WorkerPersistenceError):
     """Gateway discovery failed before a worker RPC request was sent."""
 
 
+class UnsentLeaseRenewal(WorkerOwnerUnavailable):
+    """Owner discovery failed before this turn renewal made any send attempt."""
+
+
 class WorkerReceiptTimeout(TimeoutError):
     """The owner did not answer a sent request within its receipt wait: its outcome is unknown.
 
@@ -400,8 +404,17 @@ class RuntimeSessionStore(RuntimeSessionCompressionMixin, RuntimeSessionLifecycl
             except Exception as exc:
                 self._record_failure(exc)
                 raise
+            previous: dict = self.journal
             self.journal = candidate
-            return self.retry_pending()[0]
+            try:
+                return self.retry_pending()[0]
+            except UnsentLeaseRenewal:
+                # Only this fresh, unsent renewal can give its sequence back. An older pending
+                # entry, a lost receipt or an explicit refusal must keep its journal and fence.
+                self._save(previous)
+                self.journal = previous
+                self.failure = None
+                raise
 
     def retry_pending(self):
         with self.lock:
@@ -445,6 +458,8 @@ class RuntimeSessionStore(RuntimeSessionCompressionMixin, RuntimeSessionLifecycl
             try:
                 return self.rpc('worker.persist', **self.scope, **entry)
             except Exception as exc:  # health: allow BLE001 -- re-raised unless it is the owner's silence
+                if slowest is None and entry['operation'] == 'turn.renew' and isinstance(exc, WorkerOwnerUnavailable):
+                    raise UnsentLeaseRenewal(str(exc)) from exc
                 if isinstance(exc, WorkerReceiptTimeout):
                     slowest = max(slowest or 0.0, time.monotonic() - attempt)
                 elif slowest is None or not self._owner_unreachable(exc):
