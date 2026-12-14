@@ -1398,7 +1398,7 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
         with self._completion_delivery_lock:
             self._mark_completions_delivered_locked(identities)
 
-    async def _flush_process_completion_batch(self, key: tuple) -> None:
+    async def _flush_process_completion_batch(self, key: tuple[str, ...]) -> None:
         """Deliver one short-window completion batch and resolve its waiters."""
         current_task = asyncio.current_task()
         entries: list[tuple[str, dict, asyncio.Future]] = []
@@ -1481,6 +1481,7 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
         for attr, default in (
             ("_completion_notification_batches", dict), ("_completion_notification_batch_tasks", dict),
             ("_completion_notification_batch_flush_tasks", set),
+            ("_completion_batch_preflights", dict), ("_completion_batch_preflight_ready", dict),
             ("_completion_notification_batch_window", lambda: 0.1),
             ("_completion_notification_batches_stopping", lambda: False), ("_background_tasks", set),
         ):
@@ -1492,19 +1493,18 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
         # in the same queue. Never settle one pin on another pin's acceptance.
         key = self._event_route_key(
             evt, (*self._COMPLETION_BATCH_KEY_FIELDS, "parent_session_id", "origin_session_id"))
-        async with _fork.completion_preflight(self, key):
-            if not await _fork.completion_event_surfaces(self, evt):
-                return None
-            if self._completion_notification_batches_stopping:
-                return False
-            future = asyncio.get_running_loop().create_future()
-            self._completion_notification_batches.setdefault(key, []).append((synth_text, evt, future))
-            if key not in self._completion_notification_batch_tasks:
-                task = asyncio.create_task(self._flush_process_completion_batch(key))
-                self._completion_notification_batch_tasks[key] = task
-                # Keep the flush alive under the gateway's normal lifecycle accounting.
-                self._retain_background_task(task)
-                self._track_task_in(self._completion_notification_batch_flush_tasks, task)
+        if not await _fork.completion_event_surfaces(self, evt, key):
+            return None
+        if self._completion_notification_batches_stopping:
+            return False
+        future = asyncio.get_running_loop().create_future()
+        self._completion_notification_batches.setdefault(key, []).append((synth_text, evt, future))
+        if key not in self._completion_notification_batch_tasks:
+            task = asyncio.create_task(self._flush_process_completion_batch(key))
+            self._completion_notification_batch_tasks[key] = task
+            # Keep the flush alive under the gateway's normal lifecycle accounting.
+            self._retain_background_task(task)
+            self._track_task_in(self._completion_notification_batch_flush_tasks, task)
         return await future
 
     def _enrich_async_delegation_routing(self, evt: dict) -> None:
@@ -1927,8 +1927,8 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
             if session.exited:
                 # Agent-notify: inject a synthetic message unless the agent already consumed the result via
                 # wait/log (poll() is read-only and deliberately does NOT mark consumed).
-                completion_evt = self._build_process_completion_event(watcher, session, session_id)
-                if agent_notify and not _fork.completion_consumed(self, completion_evt):
+                if agent_notify and not process_registry.is_completion_consumed(session_id):
+                    completion_evt = self._build_process_completion_event(watcher, session, session_id)
                     synth_text = format_process_notification(completion_evt)
                     if not synth_text:
                         break
@@ -1975,7 +1975,7 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
                     )
                 # Text-only notification; skip when already consumed via wait/log (the agent_notify branch
                 # FALLS THROUGH here, hence the re-check).
-                if _fork.completion_consumed(self, completion_evt):
+                if process_registry.is_completion_consumed(session_id):
                     logger.debug(
                         "Process watcher: completion for %s already consumed "
                         "via wait/log — skipping raw notification (#65379)", session_id,
