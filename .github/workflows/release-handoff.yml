@@ -26,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  # One Fleet main exists: serialize all source SHAs until each protected PR merges.
+  # Share one writer across revisions. The opener also checks for a prior PR after a job exits.
   group: release-handoff-fleet
   cancel-in-progress: false
 
@@ -46,7 +46,8 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.repository == 'switchroom/hermes-agent'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Allow 25 minutes for an earlier pin, 12 for this one, plus setup and API calls.
+    timeout-minutes: 45
     permissions:
       actions: read
       contents: read
@@ -55,7 +56,7 @@ jobs:
       # it writes. Pinned by commit; the step only resolves the directory.
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@dabe330cb5f45bef744a02f24cbfeecae3d899b0 # main, switchroom#561
+        uses: switchroom/switchroom/.github/actions/release-tools@6eb2f9769a6beb7e5d388365132e61ce35eff0f6 # main, switchroom#621
 
       # A "Fork Agent Image" run concludes success even when its detect job
       # decided the push could not change the image (docs-only) and publish
