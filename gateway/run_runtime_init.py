@@ -183,8 +183,6 @@ class GatewayRuntimeInitMixin:
         except (ImportError, ValueError):
             configured_runtime_profile = ""
         self._configured_runtime_profile_name = configured_runtime_profile or None
-        self._profile_service_stop = asyncio.Event()
-        self._profile_service_tasks = []
         # Failed-to-connect platforms for background reconnection: Platform -> {config, attempts, next_retry}
         self._failed_platforms: Dict[Platform, Dict[str, Any]] = {}
         # Strong refs to detached fatal-error handler tasks so the loop can't GC them mid-run.

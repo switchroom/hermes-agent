@@ -1747,7 +1747,6 @@ class GatewayStartupMixin:
         # A boot that could not start every configured platform is not a normal run: stamp ``degraded`` so
         # ``gateway status`` / /api/status / the health snapshot surface it, not only a log line.
         self._update_runtime_status(self._serving_state())
-        self._start_plugin_profile_services()
         await self._start_finish_wiring(connected_count)
         self._start_spawn_background_watchers()
         from hermes_cli.observability.shared_metrics_startup import record_process_ready
