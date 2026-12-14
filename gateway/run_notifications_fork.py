@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from typing import Any
 
@@ -58,29 +57,21 @@ async def filter_completion_batch(runner: Any, entries: list) -> tuple[list, lis
     return to_deliver, identities, admitted
 
 
-async def completion_event_surfaces(runner: Any, evt: dict) -> bool:
-    """Filter each event before it can contaminate (or suppress) a foreground batch.
+async def completion_event_surfaces(runner: Any, evt: dict, route_key: tuple) -> bool:
+    """Count the pending policy check so the batch waits for all producers on this route.
 
-    The shared queue may be drained outside the owning profile's runtime scope."""
+    A successful caller enqueues before its next await, so the woken flush sees its entry.
+    """
     from agent.completion_notices.rendering import should_surface_notification
     from gateway.run_profile_home import completion_event_scope_or_refuse
 
-    scope = await completion_event_scope_or_refuse(runner, evt, "process completion")
-    if scope is None:
-        return False
-    async with scope:
-        return bool(should_surface_notification(evt))
-
-
-@contextlib.asynccontextmanager
-async def completion_preflight(runner: Any, route_key: tuple):
-    """Count a started preflight on ``route_key`` so the flush waits for it."""
-    for attr in ("_completion_batch_preflights", "_completion_batch_preflight_ready"):
-        if not hasattr(runner, attr):
-            setattr(runner, attr, {})
     runner._completion_batch_preflights[route_key] = runner._completion_batch_preflights.get(route_key, 0) + 1
     try:
-        yield
+        scope = await completion_event_scope_or_refuse(runner, evt, "process completion")
+        if scope is None:
+            return False
+        async with scope:
+            return bool(should_surface_notification(evt))
     finally:
         remaining = runner._completion_batch_preflights[route_key] - 1
         if remaining:
