@@ -336,7 +336,6 @@ class PluginManager(PluginLoaderMixin, PluginDispatchMixin, PluginLedgerMixin):
         self._approval_transports: dict[str, Any] = {}
         self._slack_action_handlers: list[tuple] = []
         self._platform_handler_factories: dict[str, list[tuple]] = {}
-        self._profile_services: list[tuple[str, Any]] = []
         # Process-owned discovery listeners (``on_plugin_loaded``, ``on_plugins_reloaded``); never cleared by unload().
         self._plugin_loaded_listeners: list[Callable] = []
         self._plugins_reloaded_listeners: list[Callable] = []
