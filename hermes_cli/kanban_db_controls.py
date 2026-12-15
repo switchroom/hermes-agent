@@ -1,8 +1,7 @@
-"""Native block/resume transitions with optional task-event concurrency guards."""
+"""Task-event and operator guards for the native Kanban transitions."""
 from __future__ import annotations
 
 import sqlite3
-import time
 from typing import Optional
 
 
@@ -15,116 +14,17 @@ def _event_matches(conn: sqlite3.Connection, task_id: str, expected_event_id: Op
     return row[0] == expected_event_id
 
 
-def _block_parked(conn, task_id, row, reason, kind, expected_run_id, expected_event_id):
+def reaffirm_stop(conn, task_id, row, reason, kind, expected_event_id):
+    """Invalidate an older resume without touching the parked block or run."""
     from hermes_cli import kanban_db as kb
 
-    if expected_run_id is not None or row["current_run_id"] is not None:
+    if row["current_run_id"] is not None or expected_event_id is None or kind != "needs_input":
         return False
-    if kind is not None and row["block_kind"] is None:
-        conn.execute(
-            "UPDATE tasks SET block_kind = ?, block_recurrences = 1 WHERE id = ?",
-            (kind, task_id),
-        )
-        kb._append_event(conn, task_id, "blocked", {
-            "kind": kind, "reason": reason, "classified_in_place": True,
-        })
-        return True
-    if expected_event_id is not None and kind == "needs_input":
-        # A second current Stop must invalidate an already prepared resume,
-        # without retyping the original block or increasing its loop counter.
-        source_status = kb._resume_status_from_events(conn, task_id)
-        kb._append_event(conn, task_id, "blocked", {
-            "kind": row["block_kind"], "reason": reason, "reaffirmed": True,
-            "source_status": source_status,
-        })
-        return True
-    return False
-
-
-def block_task(
-    conn: sqlite3.Connection, task_id: str, *, reason: Optional[str] = None,
-    kind: Optional[str] = None, expected_run_id: Optional[int] = None,
-    expected_event_id: Optional[int] = None,
-) -> bool:
-    """Commit the guarded block (see ``_block_task``). A running card's managed turn sees its run
-    end through the worker's own run watch, which asks its owner for the native interrupt.
-    """
-    return _block_task(conn, task_id, reason=reason, kind=kind, expected_run_id=expected_run_id,
-                       expected_event_id=expected_event_id)
-
-
-def _block_task(
-    conn: sqlite3.Connection, task_id: str, *, reason, kind, expected_run_id, expected_event_id,
-) -> bool:
-    """Block active work; an explicit ``needs_input`` also stops queued work.
-
-    ``expected_event_id`` optionally compares the task's latest event under
-    the write transaction. A stale observation returns False without changing
-    task/run state. It never substitutes for ``expected_run_id`` ownership.
-
-    An untyped parked block can still be classified in place. A guarded
-    ``needs_input`` on an already typed, parked block records a fresh Stop
-    event without replacing its classification, counters, or run evidence.
-    """
-    from hermes_cli import kanban_db as kb
-
-    if kind is not None and kind not in kb.VALID_BLOCK_KINDS:
-        raise ValueError(f"block kind must be one of {sorted(kb.VALID_BLOCK_KINDS)} or None")
-    with kb.write_txn(conn):
-        if not _event_matches(conn, task_id, expected_event_id):
-            return False
-        cur_row = conn.execute(
-            "SELECT status, block_kind, block_recurrences, current_run_id FROM tasks WHERE id = ?",
-            (task_id,),
-        ).fetchone()
-        if cur_row is None:
-            return False
-        if cur_row["status"] == "blocked":
-            return _block_parked(conn, task_id, cur_row, reason, kind, expected_run_id, expected_event_id)
-        if cur_row["status"] in ("todo", "scheduled", "review"):
-            # Only an operator Stop can override a dependency/time/review wait;
-            # a worker cannot assert a run identity for an unclaimed card.
-            if kind != "needs_input" or expected_run_id is not None:
-                return False
-        source_status = (
-            kb._retry_status_for_run(conn, task_id)
-            if cur_row["status"] == "running"
-            else "review" if cur_row["status"] == "review" else "ready"
-        )
-        requested_kind = kind
-        rekind_reason = None
-        if kind == "dependency" and kb._parents_satisfied(conn, task_id):
-            kind = "needs_input"
-            rekind_reason = "no_open_parent"
-        new_status, event_kind, set_sql, params, payload = kb._route_block(
-            kind, reason, source_status, prev_kind=kb._row_get(cur_row, "block_kind"),
-            prev_recurrences=int(kb._row_get(cur_row, "block_recurrences") or 0),
-        )
-        if rekind_reason:
-            payload["requested_kind"] = requested_kind
-            payload["rekind_reason"] = rekind_reason
-        sql = f"""
-                UPDATE tasks
-                   SET status        = '{new_status}',
-                       claim_lock    = NULL,
-                       claim_expires = NULL,
-                       worker_pid    = NULL,
-                       {set_sql}
-                 WHERE id = ?
-                   AND status IN ('running', 'ready', 'todo', 'scheduled', 'review')
-                """
-        params = (*params, task_id)
-        if expected_run_id is not None:
-            sql += " AND current_run_id = ?"
-            params = (*params, int(expected_run_id))
-        if conn.execute(sql, params).rowcount != 1:
-            return False
-        run_id = kb._end_or_synthesize_run(
-            conn, task_id, outcome="blocked", status="blocked", summary=reason, synthesize=bool(reason),
-        )
-        kb._append_event(conn, task_id, event_kind, payload, run_id=run_id)
-        blocked_task = kb.get_task(conn, task_id)
-    kb._fire_task_hook("kanban_task_blocked", blocked_task, task_id, run_id, reason=reason)
+    source_status = kb._resume_status_from_events(conn, task_id)
+    kb._append_event(conn, task_id, "blocked", {
+        "kind": row["block_kind"], "reason": reason, "reaffirmed": True,
+        "source_status": source_status,
+    })
     return True
 
 
@@ -139,54 +39,3 @@ def _triaged_by_block_loop(conn: sqlite3.Connection, task_id: str) -> bool:
         "ORDER BY e.id DESC LIMIT 1) AS last_kind FROM tasks t WHERE t.id = ?", (task_id,),
     ).fetchone()
     return row is not None and row["status"] == "triage" and row["last_kind"] == "block_loop_detected"
-
-
-def unblock_task(
-    conn: sqlite3.Connection, task_id: str, *, expected_event_id: Optional[int] = None,
-) -> bool:
-    """Resume blocked/scheduled work, optionally only from its observed event.
-    A card the block-loop breaker sent to ``triage`` resumes the same way.
-
-    Callers preparing an activation retain their original event token across
-    retries. Reading a fresh token after a newer Stop is a new resume decision,
-    not a safe retry. The guard runs before any dangling-run recovery.
-    """
-    from hermes_cli import kanban_db as kb
-
-    now = int(time.time())
-    with kb.write_txn(conn):
-        if not _event_matches(conn, task_id, expected_event_id):
-            return False
-        if kb._task_status(conn, task_id) == "ready":
-            from hermes_cli.kanban_db_guard_wait import lift_for_one_run
-            return lift_for_one_run(conn, task_id)
-        statuses = ("blocked", "scheduled", "triage") if _triaged_by_block_loop(conn, task_id) else ("blocked", "scheduled")
-        resume_status = (
-            kb._resume_status_from_events(conn, task_id)
-            if kb._task_status(conn, task_id) in ("blocked", "triage")
-            else "ready"
-        )
-        kb._reclaim_dangling_run(
-            conn, task_id, statuses=statuses, now=now,
-            note="invariant recovery on unblock",
-        )
-        landing_status = kb._landing_status_after_parents(conn, task_id)
-        new_status = (
-            "review"
-            if landing_status == "ready" and resume_status == "review"
-            else landing_status
-        )
-        # Leaving block-loop triage restarts the loop count: the operator has
-        # answered the loop, so the next distinct block must not re-triage at once.
-        cur = conn.execute(
-            "UPDATE tasks SET status = ?, current_run_id = NULL, scheduled_until = NULL, "
-            "consecutive_failures = 0, last_failure_error = NULL, "
-            "block_recurrences = CASE WHEN status = 'triage' THEN 0 ELSE block_recurrences END "
-            f"WHERE id = ? AND status IN ({', '.join('?' for _ in statuses)})", (new_status, task_id, *statuses),
-        )
-        if cur.rowcount != 1:
-            return False
-        payload = ({"status": new_status, "resume_status": resume_status}
-                   if new_status != "ready" or resume_status != "ready" else None)
-        kb._append_event(conn, task_id, "unblocked", payload)
-        return True
