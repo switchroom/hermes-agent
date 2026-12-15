@@ -3,31 +3,9 @@ policy, and the refusal itself. Imports no gateway runner: the dispatcher reads 
 import logging
 
 from hermes_cli.auth_constants import OAUTH_BASE_URL_ENV_VARS as _RUNTIME_BASE_URL_ENV
+from hermes_cli.kanban_addons.worker import is_review_run, run_pin
 
 logger = logging.getLogger(__name__)
-
-
-def run_pin(task, config, review: bool) -> tuple[str | None, str | None]:
-    """``(model, provider)`` pinned for ONE run, or ``(None, None)`` for the profile's own model.
-
-    An implementer or fix round runs the card's ``--model``/``--provider`` pin, else
-    ``kanban.worker_model``/``worker_provider``. A review run never inherits the implementer's pin
-    (the builder must not check its own work): it runs ``kanban.review_model``/``review_provider``,
-    else the profile's own model. A provider never comes without a model."""
-    block = config.get('kanban')
-    block = block if isinstance(block, dict) else {}
-
-    def _text(key):
-        value = block.get(key)
-        return value.strip() if isinstance(value, str) else ''
-
-    if review:
-        model, provider = _text('review_model'), _text('review_provider')
-    elif task.model_override:
-        return task.model_override, task.provider_override or None
-    else:
-        model, provider = _text('worker_model'), _text('worker_provider')
-    return (model, provider or None) if model else (None, None)
 
 
 def task_model(task, config, review: bool = False) -> tuple[str, bool]:
@@ -127,16 +105,6 @@ def _self_hosted(base_url) -> bool:
 
 class ProfileConfigUnavailable(RuntimeError):
     """The assignee's config backend could not serve it: an infrastructure spawn failure, never "no model"."""
-
-
-def is_review_run(task, board: str | None) -> bool:
-    """Whether the card's current run was claimed from the review lane (the dispatcher's own marker)."""
-    if task.current_run_id is None:
-        return False
-    from hermes_cli import kanban_db as kb
-    from hermes_cli.kanban_db_connect import connect_closing
-    with connect_closing(board=board) as conn:
-        return kb._retry_status_for_run(conn, task.id, task.current_run_id) == 'review'
 
 
 def refuse_unresolved_model(task, workspace: str, board: str | None) -> None:

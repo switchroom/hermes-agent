@@ -1,10 +1,4 @@
-"""The embedded gateway dispatcher re-reads ``kanban.max_in_progress`` each tick.
-
-The standalone daemon (:func:`hermes_cli.kanban_db_dispatch.run_daemon`)
-already re-resolves the cap every tick, so an operator edit to config.yaml
-applies without a restart. The gateway-embedded dispatcher resolved it once at
-boot, so changing the cap on a live agent needed a gateway restart (HF-789).
-"""
+"""Check the cap actually sent to the board after each gateway refresh."""
 
 from __future__ import annotations
 
@@ -59,9 +53,18 @@ def test_config_edit_between_ticks_changes_the_cap(hermes_home, monkeypatch):
     assert settings.max_in_progress == 2
     dispatcher = _KanbanDispatcher(kb, settings)
 
+    dispatcher.refresh_caps(load_config)
     dispatcher.tick_once()
     _write_cap(hermes_home, 5, mtime_ns=1_700_000_100_000_000_000)
+    dispatcher.refresh_caps(load_config)
     dispatcher.tick_once()
 
-    assert seen == [2, 5]
+    # A partial edit must not replace the last good cap with a memory-derived one.
+    cfg = hermes_home / "config.yaml"
+    cfg.write_text("kanban:\n  max_in_progress: typo\n", encoding="utf-8")
+    os.utime(cfg, ns=(1_700_000_200_000_000_000,) * 2)
+    dispatcher.refresh_caps(load_config)
+    dispatcher.tick_once()
+
+    assert seen == [2, 5, 5]
 
