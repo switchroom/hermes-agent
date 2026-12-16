@@ -1786,21 +1786,7 @@ class SessionAuthority:
                 if self._drain_stopping(ref, live):
                     return None
                 if is_disk_full_error(exc):
-                    # A full disk does not clear on its own: wait 2 s, then double to 30 s, and
-                    # warn once per outage (subsequent attempts log at DEBUG).
-                    from gateway.session_settlement_recovery import _FULL_DISK_RETRY_MAX_S, _next_disk_full_wait
-                    disk_backoff = _next_disk_full_wait(disk_backoff)
-                    import logging
-                    if disk_full_warned:
-                        logging.getLogger(__name__).debug(
-                            'Session %s still waiting on a full disk; retrying in %.1fs',
-                            ref.session_id, disk_backoff)
-                    else:
-                        disk_full_warned = True
-                        logging.getLogger(__name__).warning(
-                            'Session %s cannot start a turn: the state volume is full; retrying in %.1fs '
-                            '(backing off to %.0fs)', ref.session_id, disk_backoff, _FULL_DISK_RETRY_MAX_S)
-                    await asyncio.sleep(disk_backoff)
+                    disk_backoff, disk_full_warned = await self._wait_out_full_disk(ref, disk_backoff, disk_full_warned)
                     continue
                 backoff = min(max(backoff * 2, _CLAIM_RETRY_MIN_S), _CLAIM_RETRY_MAX_S)
                 import logging
@@ -1821,6 +1807,24 @@ class SessionAuthority:
             if self._drain_stopping(ref, live):
                 return None
             await asyncio.sleep(_CLAIM_RETRY_MIN_S)
+
+    @staticmethod
+    async def _wait_out_full_disk(ref, disk_backoff, disk_full_warned):
+        """A full disk does not clear on its own: wait 2 s, then double to 30 s, and warn once per
+        outage (subsequent attempts log at DEBUG). Returns the next ``(disk_backoff, disk_full_warned)``."""
+        from gateway.session_settlement_recovery import _FULL_DISK_RETRY_MAX_S, _next_disk_full_wait
+        disk_backoff = _next_disk_full_wait(disk_backoff)
+        import logging
+        if disk_full_warned:
+            logging.getLogger(__name__).debug(
+                'Session %s still waiting on a full disk; retrying in %.1fs', ref.session_id, disk_backoff)
+        else:
+            disk_full_warned = True
+            logging.getLogger(__name__).warning(
+                'Session %s cannot start a turn: the state volume is full; retrying in %.1fs '
+                '(backing off to %.0fs)', ref.session_id, disk_backoff, _FULL_DISK_RETRY_MAX_S)
+        await asyncio.sleep(disk_backoff)
+        return disk_backoff, disk_full_warned
 
     async def _execute_claimed(self, ref, live, row):
         """Run the claimed admission: ``(response, outcome)``. The executing stamp clears the moment
