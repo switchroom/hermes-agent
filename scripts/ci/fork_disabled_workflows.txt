@@ -12,6 +12,7 @@ ci-review-comment.yml
 ci.yaml
 codeql-canaries.yml
 codeql.yml
+deploy-docs-vercel.yml
 deploy-site.yml
 desktop-bundle-smoke.yml
 desktop-bundled-release.yml
