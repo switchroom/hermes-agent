@@ -149,9 +149,9 @@ def _eviction(monkeypatch, repo, edits):
     monkeypatch.setattr(publication, "selection_snapshot", dict)
     eviction = plugin_eviction.PluginEviction.__new__(plugin_eviction.PluginEviction)
     eviction.configs = {}
-    eviction.changes = {path.parent: [] for path, _p, _n in edits}
-    table = {path.parent: (path, prev, new) for path, prev, new in edits}
-    eviction._render = lambda home: table[home]
+    eviction.edits = list(edits)
+    table = {path.parent: new for path, _p, new in edits}
+    eviction._render = lambda home, _previous: table[home]
     return eviction
 
 
@@ -166,13 +166,13 @@ def two_homes(prepared):
 
 
 def test_eviction_publish_removes_its_journal_when_every_config_is_unwritable(two_homes, monkeypatch):
-    from pm import plugin_eviction
+    from pm import publication
 
     a, b, repo = two_homes
     eviction = _eviction(monkeypatch, repo, [(a, a.read_bytes(), b"a: new\n"), (b, b.read_bytes(), b"b: new\n")])
     journal = _journal_path(repo)
     present = []
-    real = plugin_eviction.durable_write_bytes
+    real = publication.durable_write_bytes
 
     def write(path, data, *args, **kwargs):
         if path.name == "config.yaml":
@@ -180,7 +180,7 @@ def test_eviction_publish_removes_its_journal_when_every_config_is_unwritable(tw
             raise OSError(errno.EROFS, "Read-only file system")
         return real(path, data, *args, **kwargs)
 
-    monkeypatch.setattr(plugin_eviction, "durable_write_bytes", write)
+    monkeypatch.setattr(publication, "durable_write_bytes", write)
     with pytest.raises(OSError) as err:
         eviction.publish(repo)
     assert err.value.errno == errno.EROFS
@@ -191,18 +191,18 @@ def test_eviction_publish_removes_its_journal_when_every_config_is_unwritable(tw
 
 def test_eviction_partial_write_keeps_the_journal_and_recovery_restores_the_written_config(two_homes, monkeypatch):
     from hermes_cli import runtime_state
-    from pm import plugin_eviction
+    from pm import publication
 
     a, b, repo = two_homes
     eviction = _eviction(monkeypatch, repo, [(a, a.read_bytes(), b"a: new\n"), (b, b.read_bytes(), b"b: new\n")])
-    real = plugin_eviction.durable_write_bytes
+    real = publication.durable_write_bytes
 
     def write(path, data, *args, **kwargs):
         if path == b:
             raise OSError(errno.EROFS, "Read-only file system")
         return real(path, data, *args, **kwargs)
 
-    monkeypatch.setattr(plugin_eviction, "durable_write_bytes", write)
+    monkeypatch.setattr(publication, "durable_write_bytes", write)
     with pytest.raises(OSError):
         eviction.publish(repo)
     journal = _journal_path(repo)

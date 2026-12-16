@@ -241,10 +241,14 @@ def publish_configs(project: Path, configs: dict[Path, bytes | None], previews: 
             if not path.parent.exists():
                 mkdir_under_hermes_home(path.parent)
     with config_write_locks(path for path, _, _ in previews):
-        edits = _refresh_edits(previews, render)
+        # A selection a config already says would only re-sort and re-indent it: skip it, so a read-only
+        # (config-as-code) config.yaml is never journaled for a rewrite it refuses.
+        edits = [edit for edit in _refresh_edits(previews, render)
+                 if edit[1] is None or not _same_document(edit[1], edit[2])]
         # An unedited profile can change the shared environment while we wait.
         _check_selection(configs)
-        _write_configs(project, edits)
+        if edits:
+            _write_configs(project, edits)
 
 
 def _write_configs(project: Path, edits: list[ConfigEdit]) -> None:
@@ -262,7 +266,13 @@ def _write_configs(project: Path, edits: list[ConfigEdit]) -> None:
             if _durable_create_bytes(path, proposed):
                 continue
         elif read_bytes_or_none(path) == previous:
-            durable_write_bytes(path, proposed)
+            try:
+                durable_write_bytes(path, proposed)
+            except OSError:
+                # Nothing written yet (e.g. a read-only config.yaml): drop the journal rather than strand it.
+                if all(read_bytes_or_none(p) == before for p, before, _after in edits):  # config-reader: ok — pm publication: byte-level compare
+                    journal.unlink(missing_ok=True)
+                raise
             continue
         # Keep a recoverable journal if undo fails, but don't expose a partial eviction to
         # another writer between releasing the locks and the installer's recovery pass.
