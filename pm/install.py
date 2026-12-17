@@ -837,7 +837,24 @@ def venv_is_current(*, extras: list[str] | None = None, plugins: Members | Candi
         raise ValueError("invalid recorded dependency state")
     enabled = sorted(set(_carried(package, fact["extras"])) | set(extras or []))
     stamp = package.expected_stamp(enabled, **_member_inputs(plugins))
-    return _runtime_state_matches(fact, stamp, project_root=root)
+    if _runtime_state_matches(fact, stamp, project_root=root):
+        return True
+    return plugins is None and _baked_without_members(package, fact, enabled, root)
+
+
+def _baked_without_members(package, fact: dict, enabled: list[str], root: Path) -> bool:
+    """A venv stamped with no plugin members (an image build) stays current while the enabled
+    members need nothing it lacks. Any other stamp difference, or a member whose requirement is
+    not installed, still reports out of sync."""
+    from pm.environments import selected_venv, site_packages
+    from pm.member_satisfaction import members_satisfied
+    from pm.workspace import build_member_dirs
+
+    members = build_member_dirs(enabled)
+    if not members or not _runtime_state_matches(fact, package.expected_stamp(enabled, plugin_dirs=[]),
+                                                 project_root=root):
+        return False
+    return members_satisfied(members, site_packages(selected_venv(root)))
 
 
 def _feature_policy(extras: Optional[list[str]], *, repair: bool) -> tuple[list[str] | None, list[str] | None]:
