@@ -47,6 +47,11 @@ def test_an_unsatisfied_requirement_is_not_satisfied(tmp_path, versions):
     assert not members_satisfied([plugin], _site(tmp_path, **versions))
 
 
+def test_a_requirement_with_extras_is_not_satisfied_by_the_base_package(tmp_path):
+    plugin = _plugin(tmp_path, "socks", '["requests[socks]>=2,<3"]')
+    assert not members_satisfied([plugin], _site(tmp_path, requests="2.32.3"))
+
+
 def test_a_marker_that_excludes_this_interpreter_is_not_required(tmp_path):
     plugin = _plugin(tmp_path, "winonly", '["pywin32>=300; sys_platform == \'nowhere\'"]')
     assert members_satisfied([plugin], _site(tmp_path))

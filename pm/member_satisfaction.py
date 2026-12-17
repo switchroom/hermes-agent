@@ -29,6 +29,8 @@ def _requirement_satisfied(spec: str, installed: dict[str, str]) -> bool:
     requirement = Requirement(spec)
     if requirement.marker is not None and not requirement.marker.evaluate({"extra": ""}):
         return True  # does not apply to this interpreter
+    if requirement.extras:
+        return False  # a sync would add the extra's dependencies, which metadata here cannot vouch for
     version = installed.get(canonicalize_name(requirement.name))
     return version is not None and requirement.specifier.contains(version, prereleases=True)
 
