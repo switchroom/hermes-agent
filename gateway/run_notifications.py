@@ -1411,8 +1411,8 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
             entries_to_deliver = [item for item in entries if not _fork.completion_consumed(self, item[1])]
             if not entries_to_deliver:
                 return
+            from gateway.session_automation import completion_admission, producer_identity
             if getattr(self, 'session_authority', None) is not None:
-                from gateway.session_automation import completion_admission, producer_identity
                 first = entries_to_deliver[0][1]
                 scope = await completion_event_scope_or_refuse(self, first, "process completion batch")
                 if scope is None:
@@ -1431,8 +1431,9 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
             # A duplicate primary returns None from the dedupe seam; try the next identity so a fresh sibling is kept.
             for _text, candidate_evt, _future in entries_to_deliver:
                 candidate_evt = dict(candidate_evt, _display_text=display_text)
-                if identities:
-                    candidate_evt = dict(candidate_evt, _automation_identities=identities)
+                if getattr(self, 'session_authority', None) is not None:
+                    candidate_evt = dict(candidate_evt, _automation_identities=[
+                        producer_identity(self, evt) for _text, evt, _future in entries_to_deliver])
                 delivered = await self._deliver_completion_notification(synth_text, candidate_evt)
                 if delivered is not None:
                     break

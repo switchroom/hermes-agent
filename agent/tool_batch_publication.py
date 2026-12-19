@@ -209,7 +209,7 @@ class ConcurrentBatchLanding:
         # A note lands on an envelope in place: observe a copy, so ``result`` shows whether it added output.
         subject = result if isinstance(result, str) else copy.deepcopy(result)
         observed = self.agent._append_guardrail_observation(name, args, subject, failed=failed, tool_call_id=call_id,
-                                                              refused=refused)
+                                                              **({"refused": True} if refused else {}))
         if observed == result:
             return
         # Under a name of its own: the stored row's preview points at the first spill, which a refused or

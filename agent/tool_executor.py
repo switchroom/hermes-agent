@@ -1101,7 +1101,7 @@ def _commit_tool_result(
         if not blocked or refused:  # a policy refusal is observed here, in call order, not on a worker
             function_result = (guardrail or agent._append_guardrail_observation)(
                 function_name, function_args, function_result, failed=is_error, tool_call_id=tool_call_id,
-                refused=refused)
+                **({"refused": True} if refused else {}))
         if is_error:
             logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, error_preview(function_result))
         elif success_log_chars is not None:
