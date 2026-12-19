@@ -187,6 +187,7 @@ import {
   resolveTestWsUrl,
   sanitizeRemoteHeaderValue,
   savedProfileSsh,
+  sshScopeKey,
   tokenPreview
 } from './connection-config'
 import { applyConnectionConfigAtomically } from './connection-config-apply'
@@ -203,7 +204,6 @@ import {
   mergeConnectionInput,
   normalizeConnectionInput,
   parseBackendScopeKey,
-  profileMetadataFromApiProfiles,
   reconcileAppliedGlobalConnection,
   registryDialConnectionId,
   registrySourceOwnsPrimaryBackend,
@@ -225,7 +225,8 @@ import {
   upsertConnection
 } from './connection-registry'
 import type { RegistryConnection } from './connection-registry'
-import type { RosterProfileMetadata } from './connection-registry'
+import { profileMetadataFromApiProfiles } from './connection-registry-profile-metadata'
+import type { RosterProfileMetadata } from './connection-registry-profile-metadata'
 import { forgetRemovedGlobalRoute, registerGlobalRoute, removeSavedConnection } from './connection-registry-remove'
 import { buildRemoteBlock } from './connection-remote-block'
 import { liveWindowState, overlayWindowState } from './connection-window-state'
@@ -1328,10 +1329,10 @@ if (isPrimaryInstance) {
 }
 
 // ACTIVE_HERMES_ROOT — the canonical mutable Hermes install. Same path
-// install.ps1 / install.sh use, so a desktop-only user and a CLI-only user end
-// up with identical layouts and can share one install.
+// install.ps1 / install.sh use, so Desktop and the CLI share one install.
 const ACTIVE_HERMES_ROOT = path.join(HERMES_HOME, 'hermes-agent')
-setNoConsoleGitRoots([!IS_PACKAGED ? SOURCE_REPO_ROOT : null, ACTIVE_HERMES_ROOT])
+const WINDOWS_PAYLOAD = IS_WINDOWS ? bundledPayload(process.resourcesPath) : null
+setNoConsoleGitRoots([!IS_PACKAGED ? SOURCE_REPO_ROOT : null, ACTIVE_HERMES_ROOT], IS_PACKAGED ? WINDOWS_PAYLOAD : null)
 // VENV_ROOT — venv lives inside the repo, exactly like install.ps1 does it.
 const VENV_ROOT = path.join(ACTIVE_HERMES_ROOT, 'venv')
 // BOOTSTRAP_COMPLETE_MARKER — written by the first-launch bootstrap runner
@@ -3118,7 +3119,7 @@ function resolveGitBinary(): string | null {
   // version, so it can only be found by enumerating the dir). UGit's git.exe
   // is usually on PATH, but an Explorer-launched Electron inherits the
   // login-time environment block and can miss it (#61494).
-  const candidates = windowsGitCandidates(windowsGitEnv(process.env, bundledPayload(process.resourcesPath)?.toolsDir), {
+  const candidates = windowsGitCandidates(windowsGitEnv(process.env, WINDOWS_PAYLOAD?.toolsDir), {
     existsSync: fileExists,
     readdirSync: dir => fs.readdirSync(dir)
   })
@@ -8511,10 +8512,6 @@ const sshBootstrapCoordinator = createBootstrapCoordinator()
 
 const sshTeardowns = createSshTeardownTracker()
 
-function sshScopeKey(profile) {
-  return connectionScopeKey(profile) || ''
-}
-
 function sshOwnershipKey(profile) {
   return sshOwnershipId(desktopInstallationId, sshScopeKey(profile))
 }
@@ -13618,6 +13615,8 @@ ipcMain.handle('hermes:transfer-source', async (_event, profile) => backupSource
 ipcMain.handle('hermes:connection-config:get', async (_event, profile) =>
   sanitizeDesktopConnectionConfig(readDesktopConnectionConfig(), profile)
 )
+// Bot-relay identity of THIS installation (scoped hash, never the raw id); see host.relayOwnerId.
+ipcMain.handle('hermes:relay-owner-id', () => sshOwnershipId(desktopInstallationId, '\0bot_relay'))
 ipcMain.handle('hermes:plugin-profile-routes', async (_event, rawProfileNames, connectionId) => {
   const fallbackProfileNames = Array.isArray(rawProfileNames)
     ? rawProfileNames
