@@ -957,7 +957,7 @@ class Venv(StatePackage):
         from pm.environment import managed_environment  # noqa: TID251
         from pm.lock import Facts
         from pm.native_build import source_build_environment
-        from pm.workspace import CORE_LOCK_RECORD, build_member_dirs, core_lock_upgrades, lock_and_sync
+        from pm.workspace import CORE_LOCK_RECORD, build_member_dirs, core_lock_upgrades, lock_and_sync, member_sources
 
         project = self.project_root()
         generation = install_state_dir(project) / "environments" / uuid.uuid4().hex
@@ -970,8 +970,7 @@ class Venv(StatePackage):
             # An update does evict them, loudly: it must not fail on another profile's config.
             from pm.plugins_state import enabled_plugins_ordered
             enabled_plugins_ordered(skip_invalid_secondary=skip_invalid_secondary)
-        members = [] if repair else (build_member_dirs(extras, environment.python) if plugin_dirs is None
-                                     else plugin_dirs)
+        members = build_member_dirs(extras, environment.python) if plugin_dirs is None else plugin_dirs
         try:
             generation.mkdir(parents=True)
             mark_generation(generation, complete=False)
@@ -987,13 +986,13 @@ class Venv(StatePackage):
                 if (previous.parent != generations.resolve() or recorded != previous / "workspace" / "uv.lock"
                         or not recorded.is_file()):
                     raise InstallError(self.name, "recorded dependency lock is missing; refusing to drop plugins")
-                replay = recorded.parent
+                replay = None if members else recorded.parent
             seed = (Path(prior["resolved_lock"]) if members and prior.get("resolved_lock")
                     else project / "uv.lock")
             upgrade = (core_lock_upgrades(project / "uv.lock", seed, python=environment.python)
-                       if seed != project / "uv.lock" else [])
+                       if seed != project / "uv.lock" and not repair else [])
             lock_and_sync(members, extras, root=generation / "workspace",
-                          seed_lock=seed, frozen=repair or not members, replay=replay,
+                          seed_lock=seed, frozen=replay is not None or not members, replay=replay,
                           source=project, environment=environment, upgrade=upgrade)
             resolved_lock = generation / "workspace" / "uv.lock"
             if replay is None:
@@ -1009,7 +1008,8 @@ class Venv(StatePackage):
         except BaseException:
             shutil.rmtree(long_root(generation), ignore_errors=True)
             raise
-        return {"environment": candidate, "resolved_lock": resolved_lock}
+        return {"environment": candidate, "resolved_lock": resolved_lock,
+                "members": prior.get("members") if repair and plugin_dirs is not None else sorted(str(path) for path in member_sources(members))}
 
 
 @register

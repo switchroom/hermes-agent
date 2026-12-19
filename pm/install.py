@@ -926,8 +926,13 @@ def _target_selection(package, fact: dict, *, extras, inputs: dict, repair: bool
 
             # Nothing recorded yet: a tree still on its main-era venv restores that venv's extras.
             enabled = frozen if frozen is not None else pre_pm_baseline(package.project_root()) or ["all"]
+        # A graph recorded without its member set and stamped member-free may be one an earlier
+        # repair built from nothing (#166895): build the enabled members once so the stamp is true.
+        # A recorded member set (even an empty one) is replayed as it is, never re-discovered.
+        if fact and "members" not in fact and fact["stamp"] == package.expected_stamp(enabled, plugin_dirs=[]):
+            return enabled, package.expected_stamp(enabled), {"repair": True}
         stamp = fact.get("stamp") or package.expected_stamp(enabled, plugin_dirs=[])
-        return enabled, stamp, {"repair": True}
+        return enabled, stamp, {"repair": True, "plugin_dirs": []}
     # The first writable generation replaces, rather than layers on,
     # the payload. Retain its extras until a recorded selection owns them.
     enabled = sorted(set(_carried(package, fact.get("extras", shipped or []))) | set(extras or []))

@@ -323,6 +323,95 @@ def test_repair_restores_recorded_plugin_dependencies_without_config(tmp_path, m
     assert config.read_bytes() == config_before
 
 
+@pytest.fixture
+def member_free_install(tmp_path, monkeypatch, recovery_graph):
+    """An install like #166895's: a repaired, member-free fact while a workspace member is enabled."""
+    from pm import paths
+    from pm import workspace
+
+    engine = importlib.import_module("pm.install")
+    uv = shutil.which("uv")
+    assert uv, "recovery integration requires real uv"
+    core, plugin = recovery_graph
+    monkeypatch.setattr(paths, "repo_root", lambda: core)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("pm._uv._toolchain", lambda **kwargs: (Path(uv), Path(sys.executable)))
+    monkeypatch.setattr(engine, "lazy_installs_allowed", lambda: True)
+    env = {**runtime_environment(), "UV_PYTHON": sys.executable, "UV_OFFLINE": "1"}
+    env.pop("UV_NO_CONFIG", None)
+    subprocess.run([uv, "lock"], cwd=core, env=env, capture_output=True, check=True, timeout=60)
+    members: list[Path] = []
+    monkeypatch.setattr(workspace, "enabled_member_dirs", lambda *args, **kwargs: list(members))
+    engine.sync_venv([], explicit=True)
+    # What a release before the member record wrote: the same fact without the key.
+    data = json.loads(paths.runtime_facts_path().read_text(encoding="utf-8"))
+    data["packages"]["venv"].pop("members", None)
+    paths.runtime_facts_path().write_text(json.dumps(data), encoding="utf-8")
+    members.append(plugin)
+    return engine, core, plugin, members
+
+
+def _imports(core, tmp_path, names):
+    from pm.environments import selected_venv
+
+    python = selected_venv(core) / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return subprocess.run([str(python), "-I", "-c", f"import {names}"], cwd=tmp_path,
+                          capture_output=True, timeout=30, check=False).returncode == 0
+
+
+def test_repair_of_a_member_free_fact_builds_the_enabled_members_and_clears_the_warning(
+        tmp_path, member_free_install):
+    """#166895: the fact says member-free while a member is enabled; repair must make them agree."""
+    from pm import paths
+
+    engine, core, plugin, _ = member_free_install
+    assert not engine.venv_is_current()
+    assert not _imports(core, tmp_path, "plugin_dep")
+    lock_before = Path(Facts(paths.runtime_facts_path()).get("venv")["resolved_lock"]).read_text(encoding="utf-8")
+
+    engine.sync_venv(repair=True)
+
+    assert engine.venv_is_current()
+    assert _imports(core, tmp_path, "core_dep, plugin_dep")
+    fact = Facts(paths.runtime_facts_path()).get("venv")
+    assert fact["members"] == [str(plugin.resolve())]
+    # Core's recorded pin survives: the new graph is the recorded one plus the member.
+    assert "core-dep" in lock_before and 'version = "1.0"' in Path(fact["resolved_lock"]).read_text(encoding="utf-8")
+
+
+def test_repair_replays_a_recorded_member_set_without_discovering_again(tmp_path, member_free_install, monkeypatch):
+    """A member set recorded as empty is a choice, not a gap: repair keeps it and startup still warns."""
+    from pm import paths, workspace
+
+    engine, core, _, members = member_free_install
+    data = json.loads(paths.runtime_facts_path().read_text(encoding="utf-8"))
+    data["packages"]["venv"]["members"] = []
+    paths.runtime_facts_path().write_text(json.dumps(data), encoding="utf-8")
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a recorded member set is replayed, never re-discovered")
+    monkeypatch.setattr(workspace, "enabled_member_dirs", refuse)
+
+    engine.sync_venv(repair=True)
+
+    assert Facts(paths.runtime_facts_path()).get("venv")["members"] == []
+    assert not _imports(core, tmp_path, "plugin_dep")
+    monkeypatch.setattr(workspace, "enabled_member_dirs", lambda *args, **kwargs: list(members))
+    assert not engine.venv_is_current()  # the enabled member was never built: still reported
+
+
+def test_repair_does_not_hide_a_changed_core_lock(tmp_path, member_free_install):
+    """The member-free stamp must still match core's lock: a changed uv.lock is left for sync to report."""
+    engine, core, _, _ = member_free_install
+    lock = core / "uv.lock"
+    lock.write_text(lock.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+
+    engine.sync_venv(repair=True)
+
+    assert not _imports(core, tmp_path, "plugin_dep")
+    assert not engine.venv_is_current()
+
+
 def test_uncertain_profile_selection_skips_sync_but_not_admission_or_recorded_repair(tmp_path, monkeypatch, recovery_graph, caplog):
     from pm import paths
     from hermes_cli.plugins_admission import AdmissionRefused, admit_plugin_set_change

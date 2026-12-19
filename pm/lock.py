@@ -303,10 +303,15 @@ class Facts:
 
     def record_state(
         self, name: str, stamp: str, extras: list[str], *,
-        environment: Path | None = None, resolved_lock: Path | None = None,
+        environment: Path | None = None, resolved_lock: Path | None = None, members: list[str] | None = None,
     ) -> None:
-        """Commit a verified state package and its selected environment atomically."""
+        """Commit a verified state package and its selected environment atomically.
+
+        ``members`` is the plugin member set the generation was built with; a fact without it
+        predates the record and says nothing about which members its graph holds."""
         fact = {"stamp": stamp, "extras": extras}
+        if members is not None:
+            fact["members"] = members
         if environment is not None:
             fact["environment"] = str(environment.resolve())
         if resolved_lock is not None:
