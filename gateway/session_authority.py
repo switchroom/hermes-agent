@@ -1763,6 +1763,18 @@ class SessionAuthority:
         await asyncio.to_thread(release_admission_media, store, admission_id)
         return True
 
+    async def _refusal_clears(self, ref, live, exc, rechecked):
+        """``(retry the claim, rechecked)`` for a refusal the drain can clear in place."""
+        if exc.reason == 'queue_held':  # the store holds a row this view does not name: read it
+            await session_queue_hold.restore(self, ref, live)
+            return True, rechecked
+        if exc.reason == 'unknown_execution':
+            # An automation turn nobody is waiting on settles interrupted (GW-10); only a
+            # person's lost turn keeps the FIFO paused for them to resolve.
+            from gateway.session_unattended_unknown import unknown_refusal_cleared
+            return await unknown_refusal_cleared(self, ref, rechecked)
+        return False, rechecked
+
     async def _claim_with_retry(self, ref, live):
         """The drain's next ``(row, first)``, waiting out transient storage and a classic turn on the
         route; None when the drain must exit (paused, held by a Stop, or stopping with committed rows
@@ -1779,16 +1791,9 @@ class SessionAuthority:
                 try:
                     row, first = await self._claim_next(ref, live)
                 except AuthorityRefusal as exc:
-                    if exc.reason == 'queue_held':  # the store holds a row this view does not name: read it
-                        await session_queue_hold.restore(self, ref, live)
+                    retry, rechecked = await self._refusal_clears(ref, live, exc, rechecked)
+                    if retry:
                         continue
-                    if exc.reason == 'unknown_execution':
-                        # An automation turn nobody is waiting on settles interrupted (GW-10); only a
-                        # person's lost turn keeps the FIFO paused for them to resolve.
-                        from gateway.session_unattended_unknown import unknown_refusal_cleared
-                        cleared, rechecked = await unknown_refusal_cleared(self, ref, rechecked)
-                        if cleared:
-                            continue
                     if exc.reason in ('admission_conflict', 'stale_hosted_task'):
                         # Refuse only after the same head conflicts twice: never a successor a
                         # cancellation advanced to, or an older row behind a redirect. A stale hosted
