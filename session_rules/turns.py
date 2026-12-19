@@ -314,9 +314,18 @@ _CODEX_INCOMPLETE_NUDGE = (
 
 
 # Re-prompt after an acknowledgment-only Codex/Responses reply.
-_CODEX_ACK_CONTINUATION_NUDGE = (
+# Wording before the waiting-on-user fix; kept so persisted rows are still recognised as scaffolding.
+_LEGACY_CODEX_ACK_CONTINUATION_NUDGE = (
     "[System: Continue now. Execute the required tool calls and only send your final answer "
     "after completing the task.]"
+)
+# Says outright that it is automatic and not approval: models read the old wording as the user's "go" (#128987).
+_CODEX_ACK_CONTINUATION_NUDGE = (
+    "[System: Automatic continuation. This is NOT a message from the user and is NOT approval, "
+    "permission or an answer to anything you asked. If your previous message was already complete, "
+    "or it asked the user for input, approval or a decision, send it again unchanged and do not use "
+    "any tools. Otherwise carry out the action you announced with tool calls now, then give your "
+    "final answer.]"
 )
 
 # Re-prompt after a collapsed fragment ended a turn that had done real tool work. Asks
@@ -648,7 +657,7 @@ def _is_synthetic_compression_user_turn(message: Any) -> bool:
     return text in {
         COMPRESSION_CONTINUATION_USER_CONTENT, _LEGACY_COMPRESSION_CONTINUATION_USER_CONTENT,
         MAX_ITERATIONS_SUMMARY_REQUEST, _CODEX_INCOMPLETE_NUDGE, _CODEX_ACK_CONTINUATION_NUDGE,
-        _DEGENERATE_FINAL_NUDGE, _DROPPED_TOOLCALL_NUDGE_CONTENT, _EMPTY_TOOL_RESPONSE_NUDGE,
+        _LEGACY_CODEX_ACK_CONTINUATION_NUDGE, _DEGENERATE_FINAL_NUDGE, _DROPPED_TOOLCALL_NUDGE_CONTENT, _EMPTY_TOOL_RESPONSE_NUDGE,
         _LENGTH_CONTINUATION_NETWORK_STUB, _LEGACY_LENGTH_CONTINUATION_NETWORK_STUB,
         _LENGTH_CONTINUATION_OUTPUT_LIMIT,
     } or text.startswith((
