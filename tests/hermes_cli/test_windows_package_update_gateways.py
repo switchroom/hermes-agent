@@ -281,7 +281,7 @@ def test_cancel_leaves_a_gateway_that_went_back_to_its_own_planned_restart(tmp_p
 def _copy_runs_by_its_new_name(path) -> bool:
     """A copied multicall binary (uutils coreutils on newer runners) dispatches on its own name."""
     try:
-        return subprocess.run([str(path), "0"], stdin=subprocess.DEVNULL, capture_output=True,
+        return subprocess.run([str(path), "0"], check=False, stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=10).returncode == 0
     except OSError:
         return False
