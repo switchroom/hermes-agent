@@ -6,7 +6,8 @@ import json
 import sqlite3
 from typing import Any, Mapping, Sequence
 
-from persistence.authority.admissions import AdmissionRecord, AdmissionResult, PendingAdmissionsSnapshot
+from persistence.authority.admissions import (
+    AdmissionRecord, AdmissionResult, AdmissionWait, PendingAdmissionsSnapshot, wait_view)
 from persistence.authority.vocabulary import STEERING
 from persistence.core.canonical import canonical_json
 from persistence.core.errors import AuthorityRefusal, PermanentStoreError
@@ -88,6 +89,17 @@ class AdmissionReadsMixin:
     def get(self, *, admission_id: str) -> AdmissionRecord | None:
         row = rows.lookup(self._committed(), admission_id)
         return rows.record(row) if row is not None else None
+
+    def queue_hold(self, *, session_id: str) -> frozenset[str]:
+        return rows.held_requests(self._committed(), session_id)
+
+    def wait(self, *, admission_id: str) -> AdmissionWait | None:
+        authority = self._committed()
+        held = authority["meta"].get(rows._wait_key(admission_id))
+        row = authority["admissions"].get(rows._bound_id(admission_id))
+        if held is None or row is None:
+            return None
+        return wait_view(row["admission_id"], held, row["status"], row["owner_epoch"], row["generation"])
 
     def latest_admission(self, *, session_id: str, payload_marker: str) -> AdmissionRecord | None:
         selected = rows.session_rows(self._committed(), session_id)

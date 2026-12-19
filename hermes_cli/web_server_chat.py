@@ -273,7 +273,8 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
         _SESSION_TOKEN, _SESSION_TOKEN_IS_EXPLICIT, _explicit_session_token_session, app)
     from hermes_cli.web_server_boundary import _PLUGIN_WS_PROTOCOL
     from hermes_cli.browser_credential import generation_of
-    from hermes_cli.web_session_sockets import OWN_TICKET_SOCKETS, authenticate_plugin_ws, track
+    from hermes_cli.web_session_sockets import (
+        OWN_TICKET_SOCKETS, authenticate_plugin_ws, gate_admitted_plugin_ws, track)
     auth_required = bool(getattr(app.state, "auth_required", False))
     # Webapp sockets use scoped tickets; browser login access tokens cannot stand alone.
     webapp = getattr(app.state, "ui_surface", None) == "webapp"
@@ -291,6 +292,10 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
         ws._hermes_auth_identity = dict(plugin_principal)
         ws._hermes_ws_subprotocol = _PLUGIN_WS_PROTOCOL
         return None, "plugin-ticket"
+    gate_principal = gate_admitted_plugin_ws(ws)
+    if gate_principal is not None:
+        ws._hermes_auth_identity = dict(gate_principal)
+        return None, "plugin-gate"
     grant = redeem_audio_ws(ws)
     if grant is not None:
         ws._hermes_auth_identity = {"user_id": grant["subject"], "provider": "local"}

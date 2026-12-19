@@ -32,6 +32,7 @@ install-e2e-windows-run.yml
 install-e2e.yml
 js-autofix.yml
 label-rerun.yml
+language-packs-pin.yml
 live-providers.yml
 nix.yml
 plugin-catalog-ci.yml

@@ -66,8 +66,11 @@ async def test_a_refused_head_pauses_only_when_no_new_wake_arrived(tmp_path, mon
     def first_read_sees_a_lost_turn(*args, **kwargs):
         rows = real(*args, **kwargs)
         calls.append(rows)
-        if len(calls) == 1:  # the claim's read: a person's lost turn refuses the head
-            live.rescan = wake
+        # The claim's read: a person's lost turn refuses the head. Without a wake that turn is still
+        # ``unknown`` when the drain re-reads before pausing (it really is current), so every read
+        # keeps showing it; with a wake only the first read does and the drain claims the head.
+        if len(calls) == 1 or not wake:
+            live.rescan = wake if len(calls) == 1 else live.rescan
             return [dataclasses.replace(record, status='unknown') for record in rows]
         return rows
     monkeypatch.setattr(SQLiteAdmissionRepository, 'list', first_read_sees_a_lost_turn)

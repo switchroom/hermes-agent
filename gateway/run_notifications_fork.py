@@ -6,7 +6,7 @@ import asyncio
 import logging
 from typing import Any
 
-from gateway.session_automation import completion_admission, completion_consumed, producer_identity
+from gateway.session_automation import completion_consumed
 
 logger = logging.getLogger(__name__)
 
@@ -30,31 +30,18 @@ async def local_watch_session_missing(runner: Any, source: Any, evt: dict) -> bo
     return False
 
 
+def _preflight_state(runner: Any) -> tuple[dict, dict]:
+    """The route-keyed preflight counters; created lazily because a runner built without the
+    enqueue path (tests flushing a batch directly) never had them."""
+    return (runner.__dict__.setdefault("_completion_batch_preflights", {}),
+            runner.__dict__.setdefault("_completion_batch_preflight_ready", {}))
+
+
 async def await_completion_preflights(runner: Any, key: tuple) -> None:
     """Keep a route together until every started preflight has decided its profile policy."""
-    while runner._completion_batch_preflights.get(key, 0):
-        await runner._completion_batch_preflight_ready.setdefault(key, asyncio.Event()).wait()
-
-
-async def filter_completion_batch(runner: Any, entries: list) -> tuple[list, list, bool]:
-    """Resolve each producer's durable flags in its launch scope.
-
-    Returns ``(entries_to_deliver, native_identities, admitted)``."""
-    to_deliver: list = []
-    identities: list = []
-    native = getattr(runner, "session_authority", None) is not None
-    admitted = False
-    for item in entries:
-        async with runner._completion_event_scope(item[1]):
-            if completion_consumed(runner, item[1]):
-                continue
-            if native:
-                if completion_admission(runner, item[1]) is not None:
-                    admitted = True
-                    continue
-                identities.append(producer_identity(runner, item[1]))
-            to_deliver.append(item)
-    return to_deliver, identities, admitted
+    pending, ready = _preflight_state(runner)
+    while pending.get(key, 0):
+        await ready.setdefault(key, asyncio.Event()).wait()
 
 
 async def completion_event_surfaces(runner: Any, evt: dict, route_key: tuple) -> bool:
