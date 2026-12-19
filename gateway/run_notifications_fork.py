@@ -30,10 +30,18 @@ async def local_watch_session_missing(runner: Any, source: Any, evt: dict) -> bo
     return False
 
 
+def _preflight_state(runner: Any) -> tuple[dict, dict]:
+    """The route-keyed preflight counters; created lazily because a runner built without the
+    enqueue path (tests flushing a batch directly) never had them."""
+    return (runner.__dict__.setdefault("_completion_batch_preflights", {}),
+            runner.__dict__.setdefault("_completion_batch_preflight_ready", {}))
+
+
 async def await_completion_preflights(runner: Any, key: tuple) -> None:
     """Keep a route together until every started preflight has decided its profile policy."""
-    while runner._completion_batch_preflights.get(key, 0):
-        await runner._completion_batch_preflight_ready.setdefault(key, asyncio.Event()).wait()
+    pending, ready = _preflight_state(runner)
+    while pending.get(key, 0):
+        await ready.setdefault(key, asyncio.Event()).wait()
 
 
 async def completion_event_surfaces(runner: Any, evt: dict, route_key: tuple) -> bool:

@@ -178,7 +178,6 @@ async def claim_ready(authority, store, ref, live, prepared, batch):
     """Claim precisely the validated snapshot, or ask the pump to retry."""
     from gateway.session_authority import admission_row
     from gateway.session_runtime_workers import tracked_write
-    live.rescan = False  # a _schedule from here on may not be visible to this claim's read
     # The row these checks validated, never whichever is first when the write runs: a
     # cancellation commits from a worker thread and can advance the FIFO at any point.
     head = prepared['admission_id'] if prepared is not None else None

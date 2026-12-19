@@ -22,21 +22,23 @@ def isolated_sessions(monkeypatch):
 
 
 class TestPrivateSessionDaemonTeardown:
-    def test_janitor_stops_the_named_daemon_of_a_browser_it_closes(self, isolated_sessions, monkeypatch):
+    def test_janitor_stops_the_named_daemon_of_a_browser_it_closes(self, isolated_sessions, monkeypatch, tmp_path):
         """#121095: a named session's harness daemon detaches with no idle exit. When the janitor closes the
         session's own browser (private Chromium, a cloud browser) in an owner that stays up, its daemon stops
         too; a race loser released while the winner holds the key, and a live session, keep theirs."""
+        # A local browser's owning profile must be an absolute home (fork browser_session_fence).
+        home = str(tmp_path / "home1")
         daemons = {name: ("/rt", "1", "/tmp-x", "1", name) for name in ("priv", "cloud", "live")}
         reloaded: list = []
-        monkeypatch.setattr(bu_cli, "_driven_daemons", {d: "home1" for d in daemons.values()})
+        monkeypatch.setattr(bu_cli, "_driven_daemons", {d: home for d in daemons.values()})
         monkeypatch.setattr(bu_cli, "_reload_daemons", lambda ds: reloaded.extend(ds))
         monkeypatch.setattr(bs, "BROWSER_SESSION_INACTIVITY_TIMEOUT", 60)
         private = {"session_name": "p", "launcher_key": "bu-named-priv", "features": {"local": True},
-                   "home_key": "home1"}
-        cloud = {"session_name": "c", "features": {}, "home_key": "home1"}
+                   "home_key": home}
+        cloud = {"session_name": "c", "features": {}, "home_key": home}
         records = {"bu-named-priv": private, "bu-named-cloud": cloud,
                    "bu-named-live": {"session_name": "l", "launcher_key": "bu-named-live", "features": {"local": True},
-                                     "home_key": "home1"}}
+                                     "home_key": home}}
         isolated_sessions.update(records)
         bs._session_last_activity.update({"bu-named-priv": 1.0, "bu-named-cloud": 1.0, "bu-named-live": 9e12})
 

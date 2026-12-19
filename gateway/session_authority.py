@@ -1686,14 +1686,14 @@ class SessionAuthority:
                 return 'classic_busy', first
             self._require_admission_open()
             row = await claim_ready(self, store, ref, live, prepared, batch)
-            # The claim and execution stamp must order with Stop and session mutations. The viewer's
-            # storage reads can wait outside both gates, after Stop can latch this exact generation.
-            if isinstance(row, dict):  # Only a stamped admission row has a generation to refresh.
-                refresh = track_mutation(self, publish_pending_off_loop(self, ref, live, row['generation']))
-                await asyncio.shield(refresh)
-            # Input scheduled while this claim's transaction ran may postdate its read: re-read
-            # instead of letting the drain exit idle over a committed admission.
-            return (False if row is None and live.rescan else row), first
+        # The claim and execution stamp must order with Stop and session mutations. The viewer's
+        # storage reads can wait outside both gates, after Stop can latch this exact generation.
+        if isinstance(row, dict):  # Only a stamped admission row has a generation to refresh.
+            refresh = track_mutation(self, publish_pending_off_loop(self, ref, live, row['generation']))
+            await asyncio.shield(refresh)
+        # Input scheduled while this claim's transaction ran may postdate its read: re-read
+        # instead of letting the drain exit idle over a committed admission.
+        return (False if row is None and live.rescan else row), first
 
     async def _return_claim(self, store, claimed):
         """Undo a committed claim whose turn never started, retried every second for as long as the

@@ -470,7 +470,7 @@ def interrupt_managed(authority, actor, ref, generation):
 def _worker_control_frame(policy, worker, scope, frame):
     """The worker's ``ready`` frame, or a card's ``kanban_stop`` (its run ended: a block or reclaim),
     which gets the native managed interrupt only, no durable fence."""
-    if frame == {'type': 'ready', 'pid': scope['pid']}:
+    if frame == {'type': 'ready', 'pid': scope.get('pid')}:
         return True
     if frame == {'type': 'kanban_stop'} and getattr(policy, 'kanban_json', None) is not None:
         worker.control({'type': 'stop'})
@@ -1031,7 +1031,7 @@ def _resumed_policy(authority, ref):
     return None
 
 
-async def _pump(authority, ref, row, worker, process, scope, policy):
+async def _pump(authority, ref, row, worker, process, scope, policy=None):
     """Consume frames; expose the pending result only after execution.finish returns."""
     from gateway.run_turn_progress import publish_worker_tool_event
     accepted = usage = None
