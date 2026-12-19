@@ -1,6 +1,9 @@
 """The packaged desktop app's update pause for the gateways that run from its MSIX package."""
 
+import contextlib
 import json
+import os
+import signal
 import shutil
 import subprocess
 from pathlib import Path
@@ -275,9 +278,19 @@ def test_cancel_leaves_a_gateway_that_went_back_to_its_own_planned_restart(tmp_p
     assert not record.exists()
 
 
+def _copy_runs_by_its_new_name(path) -> bool:
+    """A copied multicall binary (uutils coreutils on newer runners) dispatches on its own name."""
+    try:
+        return subprocess.run([str(path), "0"], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=10).returncode == 0
+    except OSError:
+        return False
+
+
 @pytest.fixture
 def start(tmp_path, monkeypatch):
-    """Start a real process whose executable lies in this package's folder (a copy of ``sleep``)."""
+    """Start a real process whose executable lies in this package's folder (a copy of ``sleep``,
+    or of ``sh`` running a non-final ``sleep`` where ``sleep`` is a multicall binary)."""
     folder = tmp_path / "pf" / "WindowsApps" / OLD
     folder.mkdir(parents=True)
     monkeypatch.setenv("ProgramFiles", str(tmp_path / "pf"))
@@ -288,11 +301,20 @@ def start(tmp_path, monkeypatch):
     def _start(exe: str, seconds: float) -> subprocess.Popen:
         if not (folder / exe).exists():
             shutil.copy(shutil.which("sleep") or "/bin/sleep", folder / exe)
-        procs.append(subprocess.Popen([str(folder / exe), str(seconds)], stdin=subprocess.DEVNULL))
+            if not _copy_runs_by_its_new_name(folder / exe):
+                (folder / exe).unlink()
+                shutil.copy(shutil.which("sh") or "/bin/sh", folder / exe)
+        if _copy_runs_by_its_new_name(folder / exe):
+            argv = [str(folder / exe), str(seconds)]
+        else:  # the copy is a shell: it stays the process whose executable is in the folder
+            argv = [str(folder / exe), "-c", f"sleep {seconds}; :"]
+        procs.append(subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True))
         return procs[-1]
 
     yield _start
     for proc in procs:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)  # the shell's sleep child dies with its group
         proc.kill()
         proc.wait()
 

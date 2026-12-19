@@ -287,6 +287,9 @@ class ReadHolder(Protocol):
     def flush_for_read(self) -> bool: ...
 
 
+_WAL_HEADER_BYTES = 32  # a WAL file holding only its header has no committed frames
+
+
 class StoreHolder:
     """SQLite-backed store for one ``state.db``: many reader threads, one writer (WAL)."""
 
@@ -396,6 +399,14 @@ class StoreHolder:
             return False
         if not _stat_sqlite_sidecar_identity(self.db_path):
             return True
+        try:
+            # No committed frame means nothing was written this generation: the mode round trip
+            # below would only rewrite the main file's header counter, so leave the sidecars to
+            # the next opener rather than touch bytes nobody changed.
+            if os.path.getsize(os.fspath(self.db_path) + "-wal") <= _WAL_HEADER_BYTES:
+                return False
+        except OSError:
+            pass
         try:
             if _state_holders.in_process_state_db_holders(self.db_path, exclude=self):
                 return False
