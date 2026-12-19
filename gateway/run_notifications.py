@@ -31,24 +31,13 @@ from gateway.run_profile_home import completion_event_scope_or_refuse
 from gateway.run_shutdown import _delivery_target_key, _log_suppressed, _notice_target_key, _send_error, _send_failed
 from gateway.run_notifications_update import GatewayUpdateNotificationsMixin
 from gateway.run_notifications_ownership import GatewayNotificationOwnershipMixin, _local_completion_card
-from gateway.run_notifications_restart import GatewayRestartNoticeMixin
+from gateway.run_notifications_restart import GatewayRestartNoticeMixin, _served_notice_target_key
 from gateway import run_notifications_ledger as _ledger
 from gateway import run_notifications_fork as _fork
 from session_rules.automation import process_completion_identity
 
 # Log-record parity with the origin module.
 logger = logging.getLogger("gateway.run")
-
-
-def _served_notice_target_key(profile: Optional[str], platform_value: str, chat_id, thread_id) -> tuple:
-    """Notice-dedupe key for one SERVED profile's home channel.
-
-    A secondary uses the ``<profile>:<platform>`` key convention the runtime status already
-    stamps in ``gateway_state.json``; the launch profile keeps the bare platform value so a
-    marker written before this change still matches its delivered targets.
-    """
-    return _notice_target_key(
-        platform_value if profile is None else f"{profile}:{platform_value}", chat_id, thread_id)
 
 
 def _safe_delivery_transport(platform, config, adapters, *, profile: Optional[str] = None):

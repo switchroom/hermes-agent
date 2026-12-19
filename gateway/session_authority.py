@@ -1794,7 +1794,7 @@ class SessionAuthority:
                         # cancellation advanced to, or an older row behind a redirect. A stale hosted
                         # head names an attempt nothing can run (#150885): pausing behind it strands it.
                         first = session_queue_hold.next_queued(self._pending_rows(ref))
-                        head = first['admission_id'] if first else None
+                        head = (first or {}).get('admission_id')
                         if head is not None and head != conflicted:
                             conflicted = head
                             continue
