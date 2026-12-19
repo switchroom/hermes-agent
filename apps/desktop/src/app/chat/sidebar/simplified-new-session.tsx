@@ -13,6 +13,7 @@ import type { SessionInfo } from '@/hermes'
 import { useResizeObserver } from '@/hooks/use-resize-observer'
 import { useI18n } from '@/i18n'
 import { ChevronDown, Message as IconMessage } from '@/lib/icons'
+import { qualifiedAgentLabel } from '@/lib/machine-label'
 import { useStoresSelector } from '@/lib/use-session-slice'
 import { agentSidebarKey } from '@/store/agent-sidebar-preferences'
 import { $defaultProfileRoute } from '@/store/default-profile'
@@ -32,9 +33,9 @@ import { tileOwnerRoute } from '../session-tile-owner'
 
 import { useNewSessionCopy } from './simplified-new-session-copy'
 import {
-  newChatOpensNewTab,
   newSessionSplitTarget,
   rankNewSessionAgents,
+  sidebarNewChatOpensNewTab,
   startSimplifiedAgentSession
 } from './simplified-new-session-model'
 import { CONTEXT_SPLIT_KIT, SplitSubmenu } from './split-submenu'
@@ -160,7 +161,7 @@ export function SimplifiedNewSession({
   // used), else the most recently used one.
   const selected = agents.find(agent => agentKey(agent) === viewedAgent) ?? ranked[0]
 
-  const targetLabel = selected ? `${selected.label} · ${selected.gateway}` : c.newSessionIn
+  const targetLabel = selected ? qualifiedAgentLabel(selected.label, selected.gateway) : c.newSessionIn
 
   function changeOpen(next: boolean) {
     if (next && !open) {
@@ -181,10 +182,11 @@ export function SimplifiedNewSession({
   }
 
   /** Classic's workspace "+" rule for a click (HADESK-437, #166424): once main holds a chat the new
-   *  chat stacks as a tab instead of replacing it, and a ⌘/⌃-click always stacks. The keyboard
-   *  shortcut passes no click and keeps its own behaviour (⌘T is the new-tab chord). */
+   *  chat stacks as a tab instead of replacing it, and a ⌘/⌃-click always stacks. A Webapp tab's
+   *  plain click stays navigation (its URL names main). The keyboard shortcut passes no click and
+   *  keeps its own behaviour (⌘T is the new-tab chord). */
   function stackedAsTab(click: ClickModifiers | undefined, target: Parameters<NewSessionSplitHandler>[1]): boolean {
-    if (!click || !onSplit || !newChatOpensNewTab(click)) {
+    if (!click || !onSplit || !sidebarNewChatOpensNewTab(click)) {
       return false
     }
 
@@ -309,7 +311,7 @@ export function SimplifiedNewSession({
               <SelectLabel className="new-session-picker-label">{c.newSessionIn}</SelectLabel>
               {ranked.map(agent => (
                 <SelectItem
-                  aria-label={`${agent.label} · ${agent.gateway}`}
+                  aria-label={qualifiedAgentLabel(agent.label, agent.gateway)}
                   aria-labelledby={undefined}
                   className="new-session-option"
                   key={agent.id}
@@ -318,7 +320,7 @@ export function SimplifiedNewSession({
                 >
                   <AgentOrb connectionId={agent.connectionId} profile={agent.profile} size={22} />
                   <span className="new-session-option-name">{agent.label}</span>
-                  <span className="new-session-option-meta">{agent.gateway}</span>
+                  {agent.label === agent.gateway ? null : <span className="new-session-option-meta">{agent.gateway}</span>}
                 </SelectItem>
               ))}
               <SelectSeparator />
