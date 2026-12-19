@@ -744,7 +744,8 @@ def _run_after_agent_ready(
     _run_prompt_submit(
         rid, sid, session, text, display_kind=display_kind, display_metadata=display_metadata,
         image_paths=hosted_images, terminal_callback=hosted_terminal_callback, turn_author=turn_author,
-        approval_origin=approval_origin)
+        approval_origin=approval_origin,
+        goal_reply=None if display_kind or turn_author or hosted_terminal_callback else text)
 
 
 _TRUNCATION_PARAMS = (
@@ -1038,7 +1039,8 @@ def _submit_admitted_prompt(
         _reopen_before_isolated_submit(session, sid)
         isolated_response = _submit_prompt_to_compute_host(
             rid, sid, session, text, display_kind=display_kind, display_metadata=display_metadata,
-            chat_instruction_origin=approval_origin)
+            chat_instruction_origin=approval_origin,
+            **({"goal_reply": ""} if turn_author or internal_hosted_submit else {}))
         if not isolated_response.get("error"):
             # The truncation already happened inline above (memory + DB).
             isolated_response["result"].update(survivor_fields)
