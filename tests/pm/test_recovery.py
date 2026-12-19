@@ -478,3 +478,29 @@ def test_uncertain_profile_selection_skips_sync_but_not_admission_or_recorded_re
     assert result.stdout.strip() == "1.0"
     assert active_config.read_bytes() == before_config
     assert sibling_config.read_bytes() == damaged_config
+def test_repair_with_no_recorded_graph_builds_the_enabled_members_and_stamps_them(tmp_path, monkeypatch, recovery_graph):
+    """Nothing recorded means nothing to replay: repair builds what the startup check will expect."""
+    from pm import paths
+    from pm import workspace
+    from pm.environments import selected_venv
+
+    engine = importlib.import_module("pm.install")
+    uv = shutil.which("uv")
+    assert uv, "recovery integration requires real uv"
+    core, plugin = recovery_graph
+    monkeypatch.setattr(paths, "repo_root", lambda: core)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("pm._uv._toolchain", lambda **kwargs: (Path(uv), Path(sys.executable)))
+    monkeypatch.setattr(workspace, "enabled_member_dirs", lambda *args, **kwargs: [plugin])
+    env = {**runtime_environment(), "UV_PYTHON": sys.executable, "UV_OFFLINE": "1"}
+    env.pop("UV_NO_CONFIG", None)
+    subprocess.run([uv, "lock"], cwd=core, env=env, capture_output=True, check=True, timeout=60)
+
+    engine.sync_venv(repair=True)
+
+    assert engine.venv_is_current()
+    python = selected_venv(core) / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    subprocess.run([str(python), "-I", "-c", "import core_dep, plugin_dep"],
+                   cwd=tmp_path, capture_output=True, check=True, timeout=30)
+
+
