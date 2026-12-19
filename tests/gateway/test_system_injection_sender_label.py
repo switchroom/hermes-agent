@@ -68,6 +68,7 @@ async def test_queued_followup_keeps_scheduled_heartbeat_flag(heartbeat):
     runner._run_agent = AsyncMock(return_value={"final_response": "[SILENT]", "messages": []})
     runner._run_agent_deliver_first_response = AsyncMock()
     runner._is_goal_continuation_event = MagicMock(return_value=False)
+    runner._followup_superseded = MagicMock(return_value=False)  # this turn is still the session's current run
     runner._session_key_for_source = MagicMock(return_value="agent:main:slack:group:C1")
     runner._prepare_profile_scoped_inbound_message_text = AsyncMock(return_value=HEARTBEAT)
     runner._reply_anchor_for_event = MagicMock(return_value=None)
