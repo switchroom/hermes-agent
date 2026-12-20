@@ -125,7 +125,7 @@ jobs:
         if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.event_name == 'pull_request' }}
         env:
           CI_PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-        run: python scripts/check --only health --base HEAD^1
+        run: python scripts/fork_check --only health --base HEAD^1
 
       # ── Main baseline cache (push to main, python lane) ───────────────────────────────────
 
@@ -184,7 +184,7 @@ jobs:
         run: |
           R="$RUNNER_TEMP/lint-reports"
           set +e
-          python scripts/ci/lint_baseline.py diff \
+          python scripts/ci/fork_lint_baseline.py diff \
             --base-sha "${{ steps.base.outputs.sha }}" \
             --base-ref "${{ steps.base.outputs.ref }}" \
             --head-ref "$HEAD_REF" \

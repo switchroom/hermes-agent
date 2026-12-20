@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Fork-only entry point for ``scripts/check`` (same arguments, same checks).
+
+    python scripts/fork_check                # everything, against the merge-base with origin/main
+    python scripts/fork_check --only health  # just the code-health ratchet
+    python scripts/fork_check --only health --base HEAD^1   # what Fork CI runs on a pull request
+
+``scripts/check`` is Nous's file and stays byte-identical to Nous. This wrapper runs it with the
+two fork rules Fork CI enforces, by rewriting two of the jobs Nous builds:
+
+* ``health`` runs ``scripts.code_health.fork_cli`` (the fork allow-list, and with ``--base`` the
+  trusted Nous parent so content byte-identical to Nous is not counted as growth);
+* ``ty`` runs ``scripts/ci/fork_lint_baseline.py`` (type errors Nous main already carries are not
+  "new" here).
+
+Plain ``scripts/check`` still works and is only stricter: it judges the fork by Nous's rules alone,
+so it can report findings on Nous-owned lines that Fork CI accepts. Git hooks installed by
+``--install-hook`` run plain ``scripts/check``.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import subprocess
+import sys
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+_FORK_REPOSITORIES = ("switchroom/hermes-agent", "mekenthompson/hermes-agent")
+_UPSTREAM_URL = "https://github.com/NousResearch/hermes-agent.git"
+_UPSTREAM_REF = "refs/code-health/upstream-main"
+_HEALTH = "scripts.code_health"
+_TY = "scripts/ci/lint_baseline.py"
+
+
+def _load_upstream():
+    loader = SourceFileLoader("hermes_scripts_check", str(REPO / "scripts" / "check"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module  # dataclasses resolve the module by name
+    loader.exec_module(module)
+    return module
+
+
+upstream = _load_upstream()
+gitio = upstream.gitio
+
+
+def _upstream_ref() -> str | None:
+    """Nous's tip, so a change byte-identical to Nous is not counted as growth over the trimmed
+    fork. CI (on the fork) fetches it; a local run uses an `upstream` remote only when it already
+    points at Nous. No tip means the plain ratchet, which is the stricter verdict."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        if os.environ.get("GITHUB_REPOSITORY", "") not in _FORK_REPOSITORIES:
+            return None
+        proc = subprocess.run(["git", "fetch", "--quiet", "--no-tags", _UPSTREAM_URL,
+                               f"+refs/heads/main:{_UPSTREAM_REF}"], cwd=REPO,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=300,
+                              check=False)
+        return _UPSTREAM_REF if proc.returncode == 0 else None
+    url = gitio.git(REPO, "remote", "get-url", "upstream", check=False).strip().lower()
+    if url.removesuffix(".git") != _UPSTREAM_URL.removesuffix(".git").lower():
+        return None
+    return "refs/remotes/upstream/main" if gitio.commit_or_none(REPO, "refs/remotes/upstream/main") else None
+
+
+def _swap(argv: list[str], old: str, new: str) -> None:
+    if old not in argv:
+        raise RuntimeError(f"scripts/check no longer runs {old}; update scripts/fork_check")
+    argv[argv.index(old)] = new
+
+
+_nous_jobs = upstream._jobs
+
+
+def _jobs(names, base, head, *args, **kwargs):
+    """Nous's jobs, with the health and ty jobs pointed at the fork entry points."""
+    jobs = _nous_jobs(names, base, head, *args, **kwargs)
+    if "health" in jobs:
+        argv = jobs["health"].argv
+        _swap(argv, _HEALTH, f"{_HEALTH}.fork_cli")
+        if base and (ref := _upstream_ref()):
+            argv += ["--inherited-upstream", ref]
+    if "ty" in jobs:
+        _swap(jobs["ty"].argv, _TY, "scripts/ci/fork_lint_baseline.py")
+    return jobs
+
+
+def main(argv: list[str] | None = None) -> int:
+    vars(upstream).update(_jobs=_jobs)
+    return upstream.main(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -36,7 +36,7 @@ jobs:
     # tests/, website/, CI workflows — all in .dockerignore) neither builds
     # nor republishes it. Pushes are scoped to the pushed range and PRs to
     # the PR diff; a dispatch, a forced or first push, or an unreadable diff
-    # fail open (``docker=true``). See scripts/ci/classify_changes.py.
+    # fail open (``docker=true``). See scripts/ci/fork_classify_changes.py.
     name: Detect image inputs
     if: github.repository == 'switchroom/hermes-agent'
     runs-on: ubuntu-latest
@@ -85,7 +85,7 @@ jobs:
       # never a branch. The step only resolves the directory; no credentials.
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@6eb2f9769a6beb7e5d388365132e61ce35eff0f6 # main, switchroom#621
+        uses: switchroom/switchroom/.github/actions/release-tools@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
 
       # GITHUB_SHA is the runner's exact checkout identity, passed as quoted data.
       # .dockerignore drops only root-level __pycache__; bytecode this step
@@ -149,7 +149,7 @@ jobs:
       # image ID at the same time: ~60s + ~40s became max() not sum. Both are
       # gates; the step fails if either fails or the image ID changes.
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: switchroom/switchroom/.github/actions/agent-image-evidence@6eb2f9769a6beb7e5d388365132e61ce35eff0f6 # main, switchroom#621
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json
@@ -223,7 +223,7 @@ jobs:
       # never a branch. The step only resolves the directory; no credentials.
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@6eb2f9769a6beb7e5d388365132e61ce35eff0f6 # main, switchroom#621
+        uses: switchroom/switchroom/.github/actions/release-tools@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
 
       # GITHUB_SHA is the runner's exact checkout identity, passed as quoted data.
       # .dockerignore drops only root-level __pycache__; bytecode this step
@@ -286,7 +286,7 @@ jobs:
       # image ID at the same time: ~60s + ~40s became max() not sum. Both are
       # gates; the step fails if either fails or the image ID changes.
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: switchroom/switchroom/.github/actions/agent-image-evidence@6eb2f9769a6beb7e5d388365132e61ce35eff0f6 # main, switchroom#621
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json

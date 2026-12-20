@@ -1081,7 +1081,7 @@ def _prepend_shell_init(cmd_string: str, files: list[str]) -> str:
     return "\n".join(prelude) + "\n" + cmd_string
 
 
-def _append_dropped_path_entries(cmd_string: str, parent_path: str, *, prefer_parent: bool = False) -> str:
+def _append_dropped_path_entries(cmd_string: str, parent_path: str) -> str:
     """Prepend a line that re-appends *parent_path* dirs the login profile dropped.
 
     A login profile can reset PATH outright (Debian's ``/etc/profile``, so every
@@ -1091,9 +1091,8 @@ def _append_dropped_path_entries(cmd_string: str, parent_path: str, *, prefer_pa
     the login PATH in parent order, so a command that resolved before still resolves
     to the same binary (the user's nvm/pyenv keep precedence); only commands that had
     no match gain one. Present entries are never duplicated; missing absolute dirs are skipped.
-    Background commands (``ProcessRegistry.spawn_local``, ``bash -lic``, no snapshot) retain
-    that default. Login snapshots set prefer_parent to preserve the explicitly selected
-    session toolchain, deduplicating the combined PATH while retaining init-only tools."""
+    Background commands (``ProcessRegistry.spawn_local``, ``bash -lic``, no snapshot) use
+    this same prelude so the two paths cannot diverge."""
     if _IS_WINDOWS:
         return cmd_string  # native PATH stays ``;``-joined; bash sees a converted copy
     # Relative entries resolve against the shell's cwd, not ours, so only absolute ones are checked.
@@ -1101,14 +1100,6 @@ def _append_dropped_path_entries(cmd_string: str, parent_path: str, *, prefer_pa
                if d and (not os.path.isabs(d) or os.path.isdir(d))]
     if not entries:
         return cmd_string
-    if prefer_parent:
-        restore = (
-            f"__hermes_path={shlex.quote(':'.join(entries))}:\"$PATH\"; "
-            'PATH=""; while IFS= read -r -d : __hermes_p; do '
-            'case ":$PATH:" in *":$__hermes_p:"*) ;; *) PATH="${PATH:+$PATH:}$__hermes_p" ;; esac; '
-            'done <<< "${__hermes_path}:"; unset __hermes_p __hermes_path; export PATH'
-        )
-        return restore + "\n" + cmd_string
     restore = (f"for __hermes_p in {' '.join(shlex.quote(d) for d in entries)}; do "
                'case ":$PATH:" in *":$__hermes_p:"*) ;; *) PATH="${PATH:+$PATH:}$__hermes_p" ;; esac; '
                "done; unset __hermes_p; export PATH")
@@ -1666,13 +1657,13 @@ class LocalEnvironment(BaseEnvironment):
             generation = handoff.new_generation()
             secret_fd, secret_reader = handoff.start_reader(self._snapshot_write_path(login), generation)
             cmd_string = cmd_string.replace(token, str(secret_fd)).replace(_secret_gen_token(session_id), generation)
-        # Login init contributes its tools, but must not replace the selected
-        # session toolchain's precedence in the persisted snapshot.
+        # Login invocations (init_session's env snapshot) source the user's rc /
+        # custom init files so nvm/asdf/pyenv land on PATH in the snapshot; then the
+        # spawn env's dirs a resetting profile dropped are re-appended (#56634).
         if login:
-            cmd_string = _append_dropped_path_entries(cmd_string, run_env.get("PATH", ""), prefer_parent=True)
+            cmd_string = _append_dropped_path_entries(cmd_string, run_env.get("PATH", ""))
             cmd_string = _prepend_shell_init(cmd_string, _resolve_shell_init_files())
         command_file = None
-        secret_fds = tuple(fd for fd in (secret_fd, source_fd, restore_fd) if fd >= 0)
         try:
             # Git Bash can silently truncate -c at 8,186 Unicode code points.
             # Leave some headroom and count the complete script, including login init.
@@ -1693,15 +1684,17 @@ class LocalEnvironment(BaseEnvironment):
                 stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,
                 # detached-spawn: ok — owned via own_process_groups right below
                 start_new_session=True, cwd=spawn_cwd,
-                pass_fds=secret_fds, creationflags=windows_hide_flags() if _IS_WINDOWS else 0)
+                pass_fds=tuple(fd for fd in (secret_fd, source_fd, restore_fd) if fd >= 0),
+                creationflags=windows_hide_flags() if _IS_WINDOWS else 0)
         except BaseException:  # a ValueError/KeyboardInterrupt from Popen strands the file too
             if command_file is not None:
                 with contextlib.suppress(OSError):
                     os.unlink(command_file)
             raise
         finally:
-            for fd in secret_fds:
-                os.close(fd)  # the child holds its copy; the reader sees EOF once it is gone
+            for fd in (secret_fd, source_fd, restore_fd):
+                if fd >= 0:
+                    os.close(fd)  # the child holds its copy; the reader sees EOF once it is gone
         proc._hermes_command_file = command_file
         proc._hermes_secret_reader = secret_reader
         if not _IS_WINDOWS:

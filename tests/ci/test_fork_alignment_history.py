@@ -24,4 +24,4 @@ def test_alignment_health_checkout_keeps_history_and_identity_guards():
     workflow_steps.required(job, ctx)
     workflow_steps.required(ratchet, ctx)
     assert ratchet["env"]["CI_PR_HEAD_REPOSITORY"] == "${{ github.event.pull_request.head.repo.full_name }}"
-    assert ratchet["run"] == "python scripts/check --only health --base HEAD^1"
+    assert ratchet["run"] == "python scripts/fork_check --only health --base HEAD^1"

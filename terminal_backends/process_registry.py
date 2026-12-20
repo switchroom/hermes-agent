@@ -1957,7 +1957,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         """Move a RUNNING process from one owner to another under the registry lock. Ownership is the ``owner_task_id``
         field: completion notices are stamped from it at exit time and teardown kills by it, so flipping it here is the
         whole transfer. ``to_parent_session_id`` re-parents it too, so a chat that selects its processes by spawning
-        session (Desktop ``process.list``/Stop) still owns it after the child is gone. Returns the session, or None when
+        session (Desktop ``process.list``/``process.stop``) still owns it after the child is gone. Returns the session, or None when
         it is unknown, already exited, or not owned by ``from_owner`` (the caller must not report a transfer that did
         not happen)."""
         session = self.get(session_id)

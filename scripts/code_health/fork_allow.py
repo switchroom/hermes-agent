@@ -12,9 +12,9 @@ Nous code, and never annotate a Nous file, to satisfy the ratchet.
 
 Only the structural metrics can be allowed here. Pattern rules (swallowed exceptions, missing
 timeouts, ...) stay enforced on house code everywhere; a restored Nous line that trips one is already
-excused by the trusted upstream parent (``--inherited-upstream`` in ``cli.py``).
+excused by the trusted upstream parent (``--inherited-upstream`` in ``fork_cli.py``).
 
-The ty new-error gate (``scripts/ci/lint_baseline.py``) has the same problem and no trusted parent:
+The ty new-error gate (``scripts/ci/lint_baseline.py``, run through ``fork_lint_baseline.py``) has the same problem and no trusted parent:
 a type error Nous already carries on its own main reads as "new" here the moment its line arrives or
 moves back, and the gate's remedy is a ``# ty: ignore`` on Nous's line. ``TY_GRANDFATHERED`` names
 those diagnostics instead, by the gate's own identity (path, rule, message), and they are dropped
