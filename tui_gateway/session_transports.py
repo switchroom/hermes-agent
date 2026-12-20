@@ -89,18 +89,10 @@ def _warn_foreign_login(session: dict, transport) -> None:
                        session.get("session_key"), creator or "(none)", attaching)
 
 
-def _server_verified_transport_owner(transport) -> tuple[str, str] | None:
-    """Return a ticket subject only from the server-stamped WS upgrade claim."""
-    from tui_gateway.browser_handoff_identity import browser_handoff_identity
-    identity = browser_handoff_identity(getattr(transport, "auth_identity", None))
-    return (identity.provider, identity.subject) if identity is not None else None
-
-
 def _session_transport_stamps(transport) -> dict:
     """The transport-derived fields every live-session record carries, stamped from the creating
     (or resuming) socket. One builder so no record site can miss one."""
-    return {"transport_owner": _server_verified_transport_owner(transport),
-            "transport": transport or _stdio_transport,
+    return {"transport": transport or _stdio_transport,
             "auth_user_id": _transport_auth_user_id(transport)}
 
 

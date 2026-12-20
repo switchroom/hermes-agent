@@ -19,8 +19,8 @@ DISABLED = {
     if line.split("#", 1)[0].strip()
 }
 EXPECTED = {
-    ".github/workflows/tests.yml": "ubuntu-latest-96-core",
-    ".github/workflows/js-tests.yml": "ubuntu-latest-32-core",
+    ".github/workflows/fork-tests.yml": "ubuntu-latest-96-core",
+    ".github/workflows/fork-js-tests.yml": "ubuntu-latest-32-core",
 }
 
 
@@ -47,14 +47,42 @@ def _never_scheduled_on_fork() -> set[str]:
     return {workflow for workflow, flags in callers.items() if not any(flags)}
 
 
+def _local_calls(path: Path) -> set[str]:
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8-sig")).get("jobs") or {}
+    uses = (str(spec.get("uses", "")) for spec in jobs.values())
+    return {u.rsplit("/", 1)[1] for u in uses if u.startswith("./.github/workflows/")}
+
+
+def _unreachable_on_fork() -> set[str]:
+    """Upstream reusable-only workflows that no enabled workflow reaches.
+
+    The fork runs its own copies (scripts/ci/fork_ci_copies.json) and calls those, so the
+    upstream files stay byte-identical to Nous and can never start here.
+    """
+    files = {p.name: p for p in (ROOT / ".github/workflows").glob("*.y*ml")}
+    seen: set[str] = set()
+    pending = []
+    for name, path in files.items():
+        triggers = yaml.safe_load(path.read_text(encoding="utf-8-sig")).get(True) or {}
+        if name not in DISABLED and set(triggers) != {"workflow_call"}:
+            pending.append(name)
+    while pending:
+        name = pending.pop()
+        if name in seen or name not in files:
+            continue
+        seen.add(name)
+        pending.extend(_local_calls(files[name]))
+    return set(files) - seen - DISABLED
+
+
 def _active_workflow_files() -> list[Path]:
-    skip = DISABLED | _never_scheduled_on_fork()
+    skip = DISABLED | _never_scheduled_on_fork() | _unreachable_on_fork()
     return [p for p in (ROOT / ".github/workflows").glob("*.yml") if p.name not in skip]
 
 
 class ForkRunnerFallbackTests(unittest.TestCase):
     def test_matrix_covers_entire_suite_for_fork_and_upstream(self) -> None:
-        text = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8-sig")
+        text = (ROOT / ".github/workflows/fork-tests.yml").read_text(encoding="utf-8-sig")
         line = next(x for x in text.splitlines() if x.strip().startswith("matrix:"))
         choices = [json.loads(x) for x in re.findall(r"'(\{.*?\})'", line)]
         self.assertEqual(choices, [{"slice": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "slices": [16]}, {"slice": [1], "slices": [1]}])
@@ -69,7 +97,7 @@ class ForkRunnerFallbackTests(unittest.TestCase):
             self.assertEqual(len(selected), len(set(selected)))
 
     def test_js_matrix_shards_ui_project_for_fork_only(self) -> None:
-        text = (ROOT / ".github/workflows/js-tests.yml").read_text(encoding="utf-8-sig")
+        text = (ROOT / ".github/workflows/fork-js-tests.yml").read_text(encoding="utf-8-sig")
         line = next(x for x in text.splitlines() if x.strip().startswith("matrix:"))
         self.assertIn("github.repository == 'switchroom/hermes-agent'", line)
         fork, upstream = [json.loads(x) for x in re.findall(r"'(\{.*?\})'", line)]
@@ -105,7 +133,7 @@ class ForkRunnerFallbackTests(unittest.TestCase):
                 )
                 self.assertIn(expected, lines)
 
-        tests_lines = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8-sig").splitlines()
+        tests_lines = (ROOT / ".github/workflows/fork-tests.yml").read_text(encoding="utf-8-sig").splitlines()
         self.assertFalse(any("matrix." in line for line in tests_lines if line.startswith("    if:")))
         self.assertIn('scripts/run_tests.sh --slice ${{ matrix.slice }}/${{ matrix.slices }} "${slice_mode[@]}"', [line.strip() for line in tests_lines])
         expected_workers = (
@@ -167,6 +195,33 @@ class ForkRunnerFallbackTests(unittest.TestCase):
             "docs-site-checks.yml", "bootstrap-installer.yml",
         ):
             self.assertIn(name, never)
+
+    def test_fork_copies_replace_the_upstream_files_they_copy(self) -> None:
+        # Every fork copy exists and is what the fork runs; the upstream workflow it copies
+        # is unreachable here (or, for the scheduled OSV scan, simply not called by Fork CI).
+        copies = json.loads((ROOT / "scripts/ci/fork_ci_copies.json").read_text(encoding="utf-8"))["copies"]
+        unreachable = _unreachable_on_fork()
+        ci = ROOT / ".github/workflows/fork-ci.yml"
+        called = _local_calls(ci)
+        ci_text = ci.read_text(encoding="utf-8-sig")
+        for upstream, copy in copies.items():
+            with self.subTest(upstream=upstream):
+                self.assertTrue((ROOT / upstream).is_file())
+                self.assertTrue((ROOT / copy).is_file())
+                self.assertTrue(Path(copy).name.startswith("fork-") or "/fork-" in copy)
+                name = Path(upstream).name
+                if upstream.startswith(".github/workflows/"):
+                    self.assertNotIn(name, called)
+                    self.assertIn(Path(copy).name, called)
+                    if name != "osv-scanner.yml":  # keeps its weekly schedule; has no hosted-runner label
+                        self.assertIn(name, unreachable | DISABLED)
+                elif upstream.startswith(".github/actions/"):
+                    self.assertNotIn(f"uses: ./{Path(upstream).parent.as_posix()}\n", ci_text)
+                    self.assertIn(f"uses: ./{Path(copy).parent.as_posix()}\n", ci_text)
+        # The fork JS lane runs the fork script, never the upstream one.
+        js = (ROOT / ".github/workflows/fork-js-tests.yml").read_text(encoding="utf-8-sig")
+        self.assertIn("node .github/scripts/fork-run-workspace-checks.mjs", js)
+        self.assertNotIn("node .github/scripts/run-workspace-checks.mjs", js)
 
 
 if __name__ == "__main__":
