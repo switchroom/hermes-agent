@@ -12,7 +12,8 @@ with `python3 scripts/ci/disable_fork_upstream_workflows.py` (needs `gh` admin).
 | `workflows/fork-ci.yml` | The orchestrator (`Fork CI`). Replaces upstream `ci.yaml`. Required checks `All required checks pass` and `Image required checks pass` come from here. |
 | `workflows/fork-label-rerun.yml` | `ci-reviewed` label rerun. Replaces upstream `label-rerun.yml`. |
 | `workflows/fork-lint-baseline.yml` | Saves the main lint baseline cache on every main push (the lint lane may be skipped on a reused push). |
-| `workflows/fork-agent-image.yml` | Build, scan, gate, publish and attest the Agent image. |
+| `workflows/fork-agent-image.yml` | Build, scan, gate, publish and attest the Agent image. The merge queue builds and scans it; the push promotes that digest (`scripts/ci/fork_image_prebuild.py`). |
+| `workflows/fork-agent-image-cache.yml` | Refreshes main's Docker layer cache for the queue build; publishes nothing. |
 | `workflows/release-handoff.yml` | Opens the Fleet pin PR from the published manifest; a 10-minute catch-up re-runs a handoff that gave up. |
 | `workflows/review-labels.yml`, `installer-tests.yml`, `test-durations-merge.yml` | Fork review gate, installer tests, duration cache merge. |
 | `scripts/ci/ci_policy.py`, `fork_push_reuse.py`, ... | Selection policy and the merge-queue proof lookup. |
@@ -72,6 +73,13 @@ the PR's run and its queue entry for the trees to match. Replayed over 20 Decemb
 under most PRs, 2 of 13 queue runs would have reused. The four entries queued alone on 19 and 20
 December all had the PR's tree; three changed nothing under `.github/` (the fourth was a Nous sync,
 which always runs in full).
+
+The image is built in the merge queue, beside the queue's Fork CI (`queue-build` in
+`fork-agent-image.yml`). It pushes a candidate tag only after the queue CI proof of its exact
+commit; on the push, `promote` tags, attests and hands off that digest instead of building again.
+Before, the push build took 6 to 16 minutes after the merge (and queued behind the previous
+publish); promotion takes about a minute once the queue build has pushed. Without a green queue
+build the push builds as before.
 
 Release Handoff starts about 1 s after the image run completes. Its 13 minutes are the pin-PR wait for
 the Fleet merge (`open-agent-pin-pr.py`), which is not on the path to the Fleet image, so it is left alone.

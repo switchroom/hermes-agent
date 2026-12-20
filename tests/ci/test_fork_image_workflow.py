@@ -32,7 +32,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         import yaml
 
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        for name in ("preflight", "publish"):
+        for name in ("preflight", "publish", "queue-build"):
             steps = workflow["jobs"][name]["steps"]
             stamp = next(i for i, step in enumerate(steps)
                          if "scripts/write_install_stamp.py" in step.get("run", ""))
@@ -58,7 +58,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         import yaml
 
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        for name in ("preflight", "publish"):
+        for name in ("preflight", "publish", "queue-build"):
             step = next(step for step in workflow["jobs"][name]["steps"]
                         if "scripts/write_install_stamp.py" in step.get("run", ""))
             with tempfile.TemporaryDirectory() as td:
@@ -108,7 +108,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         import yaml
 
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-        for name in ("preflight", "publish"):
+        for name in ("preflight", "publish", "queue-build", "promote"):
             self.assertEqual(jobs[name]["runs-on"], "ubuntu-24.04", name)
 
     def test_workflow_publishes_main_pushes_and_explicit_main_dispatches(self) -> None:
@@ -121,8 +121,9 @@ class ForkImageWorkflowTests(unittest.TestCase):
         self.assertIn("default: false", text)
         self.assertIn("environment: agent-image-publish", text)
         workflow = yaml.safe_load(text)
-        self.assertEqual(sorted(workflow[True]), ["push", "workflow_dispatch"])
+        self.assertEqual(sorted(workflow[True]), ["merge_group", "push", "workflow_dispatch"])
         self.assertEqual(workflow[True]["push"], {"branches": ["main"]})
+        self.assertEqual(workflow[True]["merge_group"], {"types": ["checks_requested"]})
         preflight = " ".join(workflow["jobs"]["preflight"]["if"].split())
         publish = " ".join(workflow["jobs"]["publish"]["if"].split())
         self.assertEqual(
@@ -132,7 +133,9 @@ class ForkImageWorkflowTests(unittest.TestCase):
             "github.ref == 'refs/heads/main' && "
             "(github.event_name == 'push' || "
             "(github.event_name == 'workflow_dispatch' && "
-            "github.event.inputs.publish == 'true'))",
+            "github.event.inputs.publish == 'true')) && "
+            "needs.prebuilt.outputs.found != 'true' && "
+            "!cancelled()",
         )
         self.assertEqual(
             preflight,
@@ -142,7 +145,10 @@ class ForkImageWorkflowTests(unittest.TestCase):
             "github.event.inputs.publish != 'true'",
         )
         concurrency = workflow["concurrency"]
-        self.assertEqual(concurrency["group"], "fork-agent-image-${{ github.sha }}")
+        self.assertEqual(
+            concurrency["group"],
+            "fork-agent-image-${{ github.event_name == 'merge_group' && 'queue-' || '' }}${{ github.sha }}",
+        )
         self.assertIs(concurrency["cancel-in-progress"], False)
         # A running publish is never cancelled; GitHub replaces only the one
         # pending (superseded, pre-registry) publish job in the group.
@@ -205,7 +211,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         self.assertIn("ARG HERMES_IMAGE_IDENTITY=nousresearch/hermes-agent", dockerfile)
         self.assertIn("HERMES_IMAGE_IDENTITY=${{ env.IMAGE_REPOSITORY }}", text)
         self.assertIn('data["image"] == os.environ["EXPECTED_IMAGE_IDENTITY"]', text)
-        self.assertEqual(text.count('data["version"] == metadata.version("hermes-agent")'), 2)
+        self.assertEqual(text.count('data["version"] == metadata.version("hermes-agent")'), 3)
         self.assertIn("context: .", text)
         self.assertIn("file: Dockerfile", text)
         self.assertIn("platforms: linux/amd64", text)
@@ -213,7 +219,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         self.assertIn("push: false", text)
         self.assertIn("HERMES_GIT_SHA=${{ github.sha }}", text)
         self.assertIn("/etc/hermes/image-provenance.json", text)
-        self.assertEqual(text.count(f"uses: {EVIDENCE_ACTION}"), 2)
+        self.assertEqual(text.count(f"uses: {EVIDENCE_ACTION}"), 3)
 
     def test_node_source_pin_uses_sha_verified_pm_artifacts(self) -> None:
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
@@ -235,7 +241,8 @@ class ForkImageWorkflowTests(unittest.TestCase):
 
     def test_publish_promotes_the_scanned_candidate_without_rebuilding(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertEqual(text.count("docker/build-push-action@"), 2)
+        # preflight, publish and the merge-queue build; promote never builds.
+        self.assertEqual(text.count("docker/build-push-action@"), 3)
         self.assertNotIn("docker save", text)
         self.assertNotIn("docker load", text)
         self.assertNotIn("agent-image.tar.gz", text)
@@ -369,7 +376,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
 
     def test_publish_uses_bounded_package_sbom_and_preserves_full_evidence(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertEqual(text.count('python3 "$RELEASE_TOOLS/compact-spdx-sbom.py"'), 2)
+        self.assertEqual(text.count('python3 "$RELEASE_TOOLS/compact-spdx-sbom.py"'), 3)
         self.assertIn("--max-bytes 16777216", text)
         self.assertIn("sbom-path: agent-image.attestation.spdx.json", text)
         self.assertRegex(
@@ -386,7 +393,7 @@ class ImageEvidenceStepTests(unittest.TestCase):
         return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"][job]["steps"]
 
     def test_both_jobs_sbom_and_scan_the_built_image_before_any_consumer(self) -> None:
-        for job in ("preflight", "publish"):
+        for job in ("preflight", "publish", "queue-build"):
             with self.subTest(job=job):
                 steps = self._steps(job)
                 names = [step.get("name", "") for step in steps]

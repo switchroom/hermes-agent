@@ -4,7 +4,7 @@ This fork packages the complete Hermes Agent runtime from its existing root `Doc
 
 ## Boundaries
 
-- Pull requests never build or publish this image.
+- Pull requests never build or publish this image. Merge-queue entries build and scan it and push only a candidate tag after their queue CI proof; publication (the `sha-` tag, attestations and the Fleet manifest) happens only on `main` (see below).
 - Publication is automatic and intentional: every push to `main` that can change the image (detect decides; docs, tests, website and CI-only pushes skip) builds, scans, and publishes that exact selected commit after the image CI gate is green. No one dispatches it. `workflow_dispatch` on `main` with `publish: true` stays for replays, and a `publish: false` dispatch runs only the credential-free preflight. A dispatch, a forced checkout, or an unreadable diff fails open (`docker=true`).
 - One publish job runs at a time and is never cancelled. While it runs, GitHub keeps only the newest waiting publish, so a superseded main commit is dropped before it touches the registry. When a commit's `CI` run was cancelled because `main` moved past it, the gate ends that publish successfully without any registry access (`superseded=true`) and the newer commit publishes instead.
 - Publication is accepted only for an exact selected commit on `main`.
@@ -13,6 +13,16 @@ This fork packages the complete Hermes Agent runtime from its existing root `Doc
 - Publication additionally requires the image's own runtime checks and critical-vulnerability scan to pass; a green `CI` run alone does not publish.
 - The workflow publishes only `ghcr.io/switchroom/hermes-agent:sha-<commit>` and does not create `latest`.
 - This workflow does not deploy containers, update Fleet, mutate profile state, or migrate production.
+
+## Built in the merge queue, promoted on main
+
+The merge queue tests one commit per entry and then fast-forwards `main` to that very commit (method MERGE: the push SHA is the `merge_group` head SHA). So the image is built while the queue tests the commit, not after the merge:
+
+- **Queue (`queue-build`, `merge_group` only).** Builds, runtime-checks, SBOMs and scans the queue commit with the same steps as `publish`, in parallel with the queue's `Fork CI`. Before any registry access it waits for that exact commit's queue CI proof (`scripts/ci/fork_image_prebuild.py wait-for-queue-ci`: the newest queue `Fork CI` run completed `success` with both aggregate jobs and every lane green, the proof `fork_push_reuse.py` gives the push run). Only then does it push the image under a `candidate-<run-id>-<run-attempt>` tag, verify the remote config digest against the scanned image ID, and upload `agent-image-prebuild-<sha>` (`prebuild.json` with the digest and image ID, the SBOMs, the scan). It writes no `sha-` tag, no attestation and no manifest, has no OIDC or attestation permission and does not use the `agent-image-publish` environment. A failed, cancelled or ejected entry ends before the push, so nothing reaches the registry.
+- **Push (`prebuilt`, then `promote`).** `prebuilt` (read-only) finds the queue image run of the exact pushed SHA and waits up to 25 minutes while it is still pushing. `promote` runs only when that run concluded `success`, its queue build job succeeded, its artifact exists and the queue CI proof still holds. In the protected environment it checks `prebuild.json` against the commit and run, re-verifies the queue CI proof before logging in, re-verifies the remote config digest, tags the digest `sha-<commit>` without rebuilding, attests provenance and the package SBOM, and uploads the same `agent-image-manifest-<sha>` artifact. Release Handoff downloads it from this run as before.
+- **Fallback.** Any doubt (an admin push, a dispatch, a failed or missing queue build, an API error) leaves `promote` skipped and runs `publish`, which builds on the push behind the exact-SHA push CI gate exactly as before.
+
+Queue builds read main's Docker layer cache but never write it (a cache written from a `gh-readonly-queue` ref is visible to that ref alone). `fork-agent-image-cache.yml` refreshes main's cache on each image-affecting push, off the release path.
 
 ## Evidence and provenance
 
