@@ -37,6 +37,11 @@ INCIDENT_446 = [
         ["pyproject.toml"],
         ["locales/en.yaml"],
         ["plugins/memory/__init__.py"],
+        ["plugins/platforms/a2a/protocol.py"],  # imported by switchroom's origin scenarios
+        ["plugins/model-providers/openai/__init__.py"],  # loaded by the plugin loader
+        ["tests/gateway/fixtures/local_recovery_probe.py"],  # imported by the native journey proof
+        ["tests/waiting.py"],
+        ["scripts/releases/versioning.py"],  # imported by hermes_cli.release_channels
         ["docs/x.md", "gateway/platforms/base.py"],
         [".github/workflows/fork-linear-lanes.yml"],
         ["scripts/ci/fork_linear_lanes_scope.py"],
@@ -53,11 +58,10 @@ def test_a_change_to_core_the_linear_lanes_load_runs_them(paths: list[str]) -> N
         ["README.md"],
         ["apps/desktop/src/app/hooks/use-keybinds.ts"],
         ["web/src/main.tsx", "ui-tui/src/app.tsx", "website/docs/x.md"],
-        ["tests/gateway/test_run.py"],
+        ["tests/agent/test_turn_loop.py", "tests/hermes_cli/test_config.py"],
         ["skills/foo/SKILL.md", "optional-skills/bar/SKILL.md"],
-        ["plugins/platforms/telegram/adapter.py"],
         ["scripts/ci/fork_queue_reuse.py", ".github/workflows/fork-ci.yml"],
-        ["docs/switchroom-fork.md", "Dockerfile"],
+        ["docs/switchroom-fork.md", "Dockerfile", "LICENSE", "AGENTS.md", "README.zh-CN.md", "justfile"],
     ],
 )
 def test_a_change_the_lanes_never_load_skips_them(paths: list[str]) -> None:
@@ -71,6 +75,8 @@ def test_a_change_the_lanes_never_load_skips_them(paths: list[str]) -> None:
         ("pull_request", []),
         ("merge_group", None),  # queue base could not be fetched
         ("pull_request", ["brand_new_package/__init__.py"]),  # unknown top-level directory
+        ("pull_request", [".python-version"]),  # unknown root file
+        ("pull_request", ["hermes"]),
         ("workflow_dispatch", ["README.md"]),
         ("push", ["README.md"]),
     ],
@@ -102,9 +108,15 @@ def test_scope_reads_the_diff_between_two_commits(tmp_path: Path) -> None:
     assert scope.changed_paths(tmp_path, "not-a-sha", "HEAD") is None
 
 
+def _tree(files: dict[Path, str]) -> None:
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
 def test_derive_follows_imports_from_the_public_lanes_and_flags_drift(tmp_path: Path) -> None:
     agent, public = tmp_path / "agent", tmp_path / "switchroom"
-    files = {
+    _tree({
         agent / "gateway/__init__.py": "",
         agent / "gateway/session_authorities.py": "from . import session_settlement_recovery\n",
         agent / "gateway/session_settlement_recovery.py": "def f():\n    import newpkg.core\n",
@@ -113,13 +125,10 @@ def test_derive_follows_imports_from_the_public_lanes_and_flags_drift(tmp_path: 
         agent / "agent/__init__.py": "",
         agent / "agent/unreached.py": "",
         public / "plugins/linear/__init__.py": "from gateway.session_authorities import x\n",
+        public / "plugins/linear/tests/test_x.py": "import agent.unreached\n",  # plugin tests are not lanes
         public / "tests/test_linear_x.py": "",
-    }
-    for path, text in files.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-    reached = scope.closure(agent, scope.lane_seeds(public))
-    assert reached == {
+    })
+    assert scope.closure(agent, public) == {
         "gateway/__init__.py",
         "gateway/session_authorities.py",
         "gateway/session_settlement_recovery.py",
@@ -129,6 +138,37 @@ def test_derive_follows_imports_from_the_public_lanes_and_flags_drift(tmp_path: 
     # newpkg/ is imported by the lanes but not in scope: derive reports it and fails.
     assert scope.derive(agent, public) == 1
     (agent / "gateway/session_settlement_recovery.py").write_text("")
+    assert scope.derive(agent, public) == 0
+
+
+def test_derive_walks_namespace_packages_and_this_trees_sys_path_dirs(tmp_path: Path) -> None:
+    agent, public = tmp_path / "agent", tmp_path / "switchroom"
+    _tree({
+        # plugins/platforms has no __init__.py: a namespace package.
+        agent / "plugins/__init__.py": "",
+        agent / "plugins/platforms/a2a/__init__.py": "from . import protocol\n",
+        agent / "plugins/platforms/a2a/protocol.py": "",
+        agent / "tests/__init__.py": "",
+        agent / "tests/waiting.py": "",
+        agent / "tests/gateway/fixtures/local_recovery_probe.py": "import tests.waiting\n",
+        agent / "tests/agent/helper.py": "",
+        public / "tests/test_linear_origin_native.py": "from plugins.platforms.a2a import protocol\n",
+        public / "tests/test_linear_native_work_journey.py": (
+            "import sys\n"
+            "sys.path.insert(0, str(source / 'tests' / 'gateway' / 'fixtures'))\n"
+            "sys.path.insert(0, str(ROOT / 'tests'))\n"  # switchroom's own tests dir, not this tree's
+            "from local_recovery_probe import daemon\n"
+            "import helper\n"
+        ),
+    })
+    assert scope.closure(agent, public) == {
+        "plugins/__init__.py",
+        "plugins/platforms/a2a/__init__.py",
+        "plugins/platforms/a2a/protocol.py",
+        "tests/gateway/fixtures/local_recovery_probe.py",
+        "tests/__init__.py",
+        "tests/waiting.py",
+    }
     assert scope.derive(agent, public) == 0
 
 

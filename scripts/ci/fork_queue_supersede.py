@@ -15,8 +15,9 @@ step of this run's ``detect`` job does it through the API: it cancels every unfi
 started before this run (a lower run id), on a different commit. The queue holds one
 entry per PR, so such a run belongs to an entry that no longer exists.
 
-``fork-linear-lanes.yml`` runs the same step for its own runs (``WORKFLOW=fork-linear-lanes.yml``);
-each workflow only ever cancels its own runs.
+``fork-linear-lanes.yml`` runs the same step. The workflow comes from the runner's own
+``GITHUB_WORKFLOW_REF``, never from an input, so each workflow only ever cancels its own runs and a
+step copied into any other workflow cancels nothing.
 
 It never touches push, release, nightly, dispatch or pull_request runs, another PR's
 entries, this run, a newer run, or a run of the same commit. A cancelled run proves
@@ -37,6 +38,7 @@ from typing import Any, Callable, Mapping
 WORKFLOW_FILE = "fork-ci.yml"
 # The workflows that may run this step; each one cancels only its own runs.
 WORKFLOW_FILES = frozenset({WORKFLOW_FILE, "fork-linear-lanes.yml"})
+WORKFLOW_REF = re.compile(r"^[^/@]+/[^/@]+/\.github/workflows/(?P<file>[\w.-]+\.ya?ml)@.+$")
 QUEUE_REF = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/(?P<base>.+)/pr-(?P<pr>\d+)-[0-9a-f]{40}$")
 # Every status a not-yet-finished run can be listed under.
 ACTIVE_STATUSES = ("queued", "in_progress", "waiting", "pending", "requested")
@@ -52,6 +54,12 @@ def gh_api(path: str, method: str = "GET") -> Any:
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or f"gh api {method} {path} failed")
     return json.loads(result.stdout) if result.stdout.strip() else None
+
+
+def running_workflow(workflow_ref: str) -> str:
+    """The workflow file of ``owner/repo/.github/workflows/<file>@<ref>``; empty when it is not one."""
+    match = WORKFLOW_REF.match(workflow_ref or "")
+    return match["file"] if match else ""
 
 
 def queue_entry(ref: str) -> tuple[str, int] | None:
@@ -107,7 +115,7 @@ def main(
     repo = env.get("REPO", "")
     head_ref = env.get("HEAD_REF", "")
     head_sha = env.get("HEAD_SHA", "")
-    workflow = env.get("WORKFLOW") or WORKFLOW_FILE
+    workflow = running_workflow(env.get("GITHUB_WORKFLOW_REF", ""))
     if workflow not in WORKFLOW_FILES:
         log(f"::warning::supersede: {workflow!r} is not a workflow this step serves; nothing cancelled")
         return 0

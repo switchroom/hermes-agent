@@ -35,7 +35,10 @@ def _run(rid: int, **over: Any) -> dict[str, Any]:
 
 
 def _env(**over: str) -> dict[str, str]:
-    env = {"REPO": REPO, "RUN_ID": str(OWN_ID), "HEAD_REF": OWN_REF, "HEAD_SHA": OWN_SHA}
+    env = {
+        "REPO": REPO, "RUN_ID": str(OWN_ID), "HEAD_REF": OWN_REF, "HEAD_SHA": OWN_SHA,
+        "GITHUB_WORKFLOW_REF": f"{REPO}/.github/workflows/fork-ci.yml@{OWN_REF}",
+    }
     env.update(over)
     return env
 
@@ -168,15 +171,26 @@ def test_the_linear_lanes_workflow_cancels_only_its_own_stale_runs() -> None:
         cancelled.append(int(path.split("/runs/", 1)[1].split("/", 1)[0]))
         return None
 
-    assert sup.main(_env(WORKFLOW="fork-linear-lanes.yml"), api, lambda _line: None) == 0
+    env = _env(GITHUB_WORKFLOW_REF=f"{REPO}/.github/workflows/fork-linear-lanes.yml@{OWN_REF}")
+    assert sup.main(env, api, lambda _line: None) == 0
     assert cancelled == [401]
     assert listed and all(p.startswith(f"repos/{REPO}/actions/workflows/fork-linear-lanes.yml/runs?") for p in listed)
 
 
-def test_an_unserved_workflow_name_cancels_nothing() -> None:
+@pytest.mark.parametrize(
+    "workflow_ref",
+    [
+        f"{REPO}/.github/workflows/docker.yml@{OWN_REF}",  # the step copied into another workflow
+        "",  # not running on Actions
+        "fork-linear-lanes.yml",  # not a workflow ref
+    ],
+)
+def test_a_step_outside_the_served_workflows_cancels_nothing(workflow_ref: str) -> None:
     def boom(path: str, method: str) -> Any:
         raise AssertionError(f"no API call expected: {method} {path}")
 
     logs: list[str] = []
-    assert sup.main(_env(WORKFLOW="docker.yml"), boom, logs.append) == 0
+    # An explicit WORKFLOW input is ignored: only the runner's own workflow ref counts.
+    env = _env(GITHUB_WORKFLOW_REF=workflow_ref, WORKFLOW="fork-ci.yml")
+    assert sup.main(env, boom, logs.append) == 0
     assert logs and logs[0].startswith("::warning::")
