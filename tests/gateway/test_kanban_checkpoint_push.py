@@ -1,9 +1,8 @@
-"""Human checkpoints reach push chats (Telegram/Slack) through the real gateway sub-op path.
+"""Human checkpoints reach push chats (Telegram/Slack) through the real gateway cursor helpers.
 
-Regression: ``GatewayKanbanWatchersMixin._kanban_sub_op`` discarded the return value of
-``begin_checkpoint_ping``, so the notifier read ``None`` as "an earlier send is uncertain",
-left every checkpoint pending forever and never sent one to a push chat. Earlier tests used
-a ``Mock``/local ``sub_op`` that did return the value, hiding the defect.
+Regression: the notifier once read "is this send fresh?" through a helper that discarded the
+answer, so every checkpoint was left pending forever and none reached a push chat. Earlier tests
+used a ``Mock``/local ``sub_op`` that did return the value, hiding the defect.
 """
 import asyncio
 import json
@@ -51,17 +50,6 @@ def _deliver_once(runner, task_id, adapter):
                                  platform_cls=None, sub_fail_counts={})
     notice.adapter = adapter
     return events, asyncio.run(notice._send_pings())
-
-
-def test_real_sub_op_returns_begin_checkpoint_answer(board):
-    with kbc.connect_closing() as conn:
-        task_id = kb.create_task(conn, title="sub op")
-        kbn.add_notify_sub(conn, task_id=task_id, platform="telegram", chat_id="42")
-        sub = kbn.list_notify_subs(conn, task_id)[0]
-    runner = _Runner()
-    assert runner._kanban_sub_op(None, "begin_checkpoint_ping", sub, event_id=10) is True
-    # Same event again is an uncertain earlier send: refuse, never resend.
-    assert runner._kanban_sub_op(None, "begin_checkpoint_ping", sub, event_id=10) is False
 
 
 @pytest.mark.parametrize("mode", ["wake", "notify", "notify+wake"])
