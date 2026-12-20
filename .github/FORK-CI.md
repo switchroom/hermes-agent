@@ -16,6 +16,7 @@ with `python3 scripts/ci/disable_fork_upstream_workflows.py` (needs `gh` admin).
 | `workflows/release-handoff.yml` | Opens the Fleet pin PR from the published manifest. |
 | `workflows/review-labels.yml`, `installer-tests.yml`, `test-durations-merge.yml` | Fork review gate, installer tests, duration cache merge. |
 | `scripts/ci/ci_policy.py`, `fork_push_reuse.py`, ... | Selection policy and the merge-queue proof lookup. |
+| `scripts/ci/fork_queue_reuse.py` | Merge-queue runs skip the Python test lane when the identical tree already passed it. |
 | `scripts/ci/upstream_ancestry_guard.py` | `Nous upstream ancestry` job: a queue entry that would squash a Nous sync fails (commit graph only; the hard gate), and main, nightly and dispatch runs alert (never fail) when the latest sync's upstream commit is not an ancestor. Syncs must land as true merges: queue method MERGE. |
 
 ## Merge to image: before and after
@@ -57,6 +58,20 @@ run, partial run, API error) runs the full selection as before. The image workfl
 it still gates publication on the exact-SHA push run's `Image required checks pass` job through the
 pinned `verify-exact-main-ci.py`, so provenance stays bound to the main SHA. Nothing in the
 build, scan, attestation or publish steps changed.
+
+Queue runs skip one lane on the same kind of proof. A queue commit whose tree is byte-identical to a
+tree that already passed the Python tests does not run the sixteen shards again
+(`fork_queue_reuse.py`, about 9 minutes instead of 21 to 24, and about 230 runner-minutes less). The
+proof is the PR's own run when main has not moved since it ran, or an earlier queue run of the same
+tree. It must be a recent green same-repository run of `fork-ci.yml`; the commit it tested (the one
+GitHub loaded its reusable workflows from) must have exactly the queue commit's tree; every test shard
+and both aggregate jobs must be green; and a queue entry that changes `.github/` never reuses a PR
+run. Lint, JS, catalog, remote-backend, guard and ancestry jobs still run in the queue. The push that
+follows looks the same proof up again before it reuses the queue run. Main has to stand still between
+the PR's run and its queue entry for the trees to match. Replayed over 20 December, when main moved
+under most PRs, 2 of 13 queue runs would have reused. The four entries queued alone on 19 and 20
+December all had the PR's tree; three changed nothing under `.github/` (the fourth was a Nous sync,
+which always runs in full).
 
 Release Handoff starts about 1 s after the image run completes. Its 13 minutes are the pin-PR wait for
 the Fleet merge (`open-agent-pin-pr.py`), which is not on the path to the Fleet image, so it is left alone.
