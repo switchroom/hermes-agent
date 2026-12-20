@@ -509,7 +509,7 @@ def _declared_list(manifest: dict, key: str) -> list[str]:
 
 def _check_capabilities(
     report: ValidationReport, manifest: dict, plugin_dir: Path,
-    probe: Optional[tuple[list[str], dict[str, str]]] = None,
+    probe: Optional[tuple[Path, dict[str, str]]] = None,
 ) -> Optional[dict]:
     """Probe actual registrations and diff against declared capabilities.
 
