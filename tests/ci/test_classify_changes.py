@@ -694,7 +694,7 @@ def test_every_lane_reaches_the_composite_action():
     of them — ci.yaml, nix.yml and docker.yml each re-export a different subset.
     """
     lanes = set(classify(["run_agent.py"]))
-    action_outputs = set(_yaml(".github/actions/detect-changes/action.yml")["outputs"])
+    action_outputs = set(_yaml(".github/actions/fork-detect-changes/action.yml")["outputs"])
     assert lanes - action_outputs == set(), "lane(s) missing from the composite action's outputs"
 
 
@@ -762,14 +762,14 @@ def _iter_if_expressions(job: object):
 # (caller workflow, job, called workflow, lane input) for every real-update
 # suite: each runs on a PR exactly when its lane fires and then gates the merge.
 _REAL_UPDATE_LANES = (
-    ("fork-ci.yml", "tests", "tests.yml", "e2e_upgrade"),
+    ("fork-ci.yml", "tests", "fork-tests.yml", "e2e_upgrade"),
     ("fork-ci.yml", "tests-os", "tests-os.yml", "e2e_upgrade"),
     ("fork-ci.yml", "e2e-desktop-update", "e2e-desktop-update.yml", "e2e_desktop_update"),
     ("tests-os.yml", "install-update-e2e", "windows-install-update-e2e.yml", "e2e_upgrade"),
     # Not an update suite, but the same contract: the real SSH/Docker backend lane.
-    ("fork-ci.yml", "remote-backends", "remote-backends.yml", "remote_backends"),
+    ("fork-ci.yml", "remote-backends", "fork-remote-backends.yml", "remote_backends"),
     # Catalog-only PRs skip the suite, so their catalog tests must gate the merge.
-    ("fork-ci.yml", "catalog-tests", "catalog-tests.yml", "catalog"),
+    ("fork-ci.yml", "catalog-tests", "fork-catalog-tests.yml", "catalog"),
 )
 
 

@@ -112,7 +112,7 @@ def test_general_e2e_real_inventory_is_run_once_by_fork_shards():
     files = sorted(path for path in (ROOT / "tests/e2e").rglob("test_*.py")
                    if not path.is_relative_to(ROOT / "tests/e2e/core/upgrade"))
     assert files
-    for matrix in _matrix_choices(".github/workflows/tests.yml", "e2e"):
+    for matrix in _matrix_choices(".github/workflows/fork-tests.yml", "e2e"):
         selected = [path for index in matrix["slice"] for path in runner["_slice_files"](
             files, index, matrix["slices"][0], {}, ROOT)]
         assert sorted(selected) == files

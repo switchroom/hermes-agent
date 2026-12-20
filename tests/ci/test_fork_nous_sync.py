@@ -90,6 +90,39 @@ class TryMergeTests(unittest.TestCase):
         self.assertEqual(res["status"], "new_workflow")
         self.assertEqual(res["new_workflows"], ["brand-new.yml"])
 
+    def test_upstream_change_to_a_copied_ci_file_is_reported_not_blocked(self):
+        # The fork runs its own copy of some Nous CI files and never edits the Nous file, so the
+        # merge is clean; the sync names the copies to port instead of failing.
+        upstream, copy = next(iter(SYNC["fork_copies"]().items()))
+        g(self.repo, "checkout", "-q", "up")
+        (self.repo / upstream).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / upstream).write_text("name: changed upstream\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "upstream CI change")
+        g(self.repo, "checkout", "-q", "main")
+        (self.repo / "c.txt").write_text("fork\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "fork1")
+        res = self.run_merge()
+        self.assertEqual(res["status"], "ready")
+        self.assertEqual(res["fork_copies_to_review"], [copy])
+        body = SYNC["pr_body"](res, "https://run")
+        self.assertIn(f"`{copy}`", body)
+        self.assertIn("not a blocker", body)
+
+    def test_a_sync_that_leaves_the_copied_files_alone_reports_nothing(self):
+        g(self.repo, "checkout", "-q", "up")
+        (self.repo / "b.txt").write_text("up\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "up1")
+        g(self.repo, "checkout", "-q", "main")
+        (self.repo / "c.txt").write_text("fork\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "fork1")
+        res = self.run_merge()
+        self.assertEqual(res["fork_copies_to_review"], [])
+        self.assertNotIn("Follow-up", SYNC["pr_body"](res, "https://run"))
+
     def test_workflow_helper_ignores_disabled_and_existing(self):
         found = SYNC["new_enabled_workflows"]({"ci.yaml"}, {"ci.yaml", "nix.yml", "x.yml"}, {"nix.yml"})
         self.assertEqual(found, ["x.yml"])

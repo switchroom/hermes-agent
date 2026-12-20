@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_alignment_health_checkout_keeps_history_and_identity_guards():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/lint.yml").read_text())
+    workflow = yaml.safe_load((ROOT / ".github/workflows/fork-lint.yml").read_text())
     job = workflow["jobs"]["lint"]
     checkout = next(step for step in job["steps"] if step.get("name") == "Checkout code")
     # Consolidated lint needs full history for both the ratchet and its diff.

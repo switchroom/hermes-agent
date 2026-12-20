@@ -1,6 +1,6 @@
 # Switchroom and this fork
 
-`AGENTS.md` links here from its `## Switchroom fork` section. `AGENTS.md` is the only instruction file in each directory: `CLAUDE.md` and `AGENT.md` beside it are symlinks to it (guard: `scripts/ci/check_instruction_files.py`, run by `repo-guards.yml`). Edit `AGENTS.md` only. Its text above the Switchroom heading is Nous's and it has a size budget (`scripts/ci/check_agents_md_size.py`), so fork rules live in this page, not in `AGENTS.md`.
+`AGENTS.md` links here from its `## Switchroom fork` section. `AGENTS.md` is the only instruction file in each directory: `CLAUDE.md` and `AGENT.md` beside it are symlinks to it (guard: `scripts/ci/check_instruction_files.py`, run by `fork-repo-guards.yml`). Edit `AGENTS.md` only. Its text above the Switchroom heading is Nous's and it has a size budget (`scripts/ci/check_agents_md_size.py`), so fork rules live in this page, not in `AGENTS.md`.
 
 `switchroom/hermes-agent` is the Hermes Agent fork that [Switchroom](https://switchroom.ai) builds on. Hermes Agent itself is made by [Nous Research](https://github.com/NousResearch/hermes-agent), and almost everything in this repository is their work. This fork adds a small set of add-ons and packages the result as the agent image the Switchroom distribution uses. Switchroom is not affiliated with or endorsed by Nous Research.
 

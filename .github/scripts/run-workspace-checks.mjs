@@ -14,10 +14,7 @@
 // their lines, and a failure is then hard to read.
 //
 // This also runs on a laptop: `node .github/scripts/run-workspace-checks.mjs`.
-// `--concurrency N` sets the limit. WORKSPACE_CHECK_CONCURRENCY supplies the
-// CI-specific default without changing local or large-runner scheduling.
-// `--skip "<pkg> :: <script>"` (repeatable) drops a unit that runs elsewhere.
-// `--list` prints the units and exits.
+// `--concurrency N` sets the limit. `--list` prints the units and exits.
 // `--shard i/n` (or `--shard=i/n`) runs the i-th of n disjoint parts (see
 // UNIT_COSTS); together the n parts run every unit exactly once. Any other
 // argument is an error: an option this script ignored would run every unit in
@@ -62,12 +59,7 @@ function parseOptions(argv) {
   try {
     return parseArgs({
       args: argv,
-      options: {
-        concurrency: { type: 'string' },
-        list: { type: 'boolean' },
-        shard: { type: 'string' },
-        skip: { type: 'string', multiple: true },
-      },
+      options: { concurrency: { type: 'string' }, list: { type: 'boolean' }, shard: { type: 'string' } },
     }).values
   } catch (err) {
     console.error(`::error::${err.message}`)
@@ -185,7 +177,7 @@ const describe = (unit) => [labelOf(unit), ...unit.args].join(' ')
 async function main() {
   const options = parseOptions(process.argv.slice(2))
   const shard = options.shard === undefined ? undefined : parseShard(options.shard)
-  const requested = parseConcurrency(options.concurrency ?? (process.env.WORKSPACE_CHECK_CONCURRENCY || undefined))
+  const requested = parseConcurrency(options.concurrency)
   const discovered = discoverUnits()
 
   if (discovered.length === 0) {
@@ -195,23 +187,7 @@ async function main() {
     process.exit(1)
   }
 
-  // `--skip "<pkg> :: <script>"` (repeatable) removes a unit so it can run in
-  // a job of its own, e.g. a vitest project split with `--shard` across
-  // runners. An unknown label is an error: a renamed unit must not vanish
-  // from every job without anyone noticing.
-  const skipped = new Set(options.skip ?? [])
-  for (const label of skipped) {
-    if (!discovered.some((u) => labelOf(u) === label)) {
-      console.error(`::error::--skip names no known check unit: ${label}`)
-      process.exit(1)
-    }
-  }
-  const remaining = discovered.filter((u) => !skipped.has(labelOf(u)))
-  if (remaining.length === 0) {
-    console.error('::error::--skip removed every check unit — refusing to report green having run nothing.')
-    process.exit(1)
-  }
-  const units = shard ? shardUnits(remaining, shard) : remaining.map((unit) => ({ ...unit, args: [] }))
+  const units = shard ? shardUnits(discovered, shard) : discovered.map((unit) => ({ ...unit, args: [] }))
   if (units.length === 0) {
     console.error(`::error::Shard ${options.shard} has no checks — refusing to report green having run nothing.`)
     process.exit(1)
@@ -222,11 +198,10 @@ async function main() {
     return
   }
 
-  const concurrency = Math.min(units.length, requested ?? availableParallelism())
+  const concurrency = requested ?? Math.min(units.length, availableParallelism())
 
   console.log(`running ${units.length} checks, up to ${concurrency} at a time:`)
   for (const u of units) console.log(`  ${describe(u)}`)
-  for (const label of skipped) console.log(`  (skipped by --skip) ${label}`)
   console.log('')
 
   const queue = [...units]

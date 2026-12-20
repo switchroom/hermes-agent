@@ -3,7 +3,7 @@ name: Fork lint baseline
 # Fork-only. Saves the main lint baseline cache (ruff + ty JSON for the commit that just
 # landed on main) that every PR's ``Python lints`` job restores as its diff base.
 #
-# lint.yml writes the same cache at the end of a push-to-main lint run. A push whose exact
+# fork-lint.yml writes the same cache at the end of a push-to-main lint run. A push whose exact
 # commit already passed the merge queue skips that run (scripts/ci/fork_push_reuse.py), so
 # without this workflow the next PR would miss the cache and scan the base from scratch.
 # This one runs beside the image build and gates nothing. A cache the lint run already
