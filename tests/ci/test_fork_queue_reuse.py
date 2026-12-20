@@ -360,6 +360,16 @@ def test_malformed_answers_run_the_tests(payload: Any) -> None:
     assert reuse.find_tests_proof(REPO, QUEUE, lambda _p: payload, now=NOW, log=lambda _m: None) is None
 
 
+@pytest.mark.parametrize("answer", [[], "nope", None, {"id": PR_RUN}])
+def test_a_malformed_run_record_runs_the_tests(answer: Any) -> None:
+    gh = _pr_proof()
+
+    def api(path: str) -> Any:
+        return answer if path.endswith(f"/actions/runs/{PR_RUN}") else gh(path)
+
+    assert reuse.find_tests_proof(REPO, QUEUE, api, now=NOW, log=lambda _m: None) is None
+
+
 def test_main_writes_the_flag_the_proof_and_a_summary(tmp_path: Path) -> None:
     out, summary = tmp_path / "out", tmp_path / "summary"
     env = {"REPO": REPO, "SHA": QUEUE, "RUN_ID": str(OWN_RUN), "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary)}

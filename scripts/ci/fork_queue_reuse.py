@@ -50,7 +50,7 @@ _MAX_PAGES = 10
 _MAX_CANDIDATES = 3
 # The compare API lists at most this many files; a longer diff is treated as unknown.
 _COMPARE_FILE_CAP = 300
-LOOKUP_ERRORS = (OSError, RuntimeError, ValueError, TypeError, KeyError, subprocess.SubprocessError)
+LOOKUP_ERRORS = (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError)
 
 Api = Callable[[str], Any]
 Log = Callable[[str], None]
