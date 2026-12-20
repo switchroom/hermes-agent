@@ -6,6 +6,7 @@ pass (collect, then deliver) against a real board.
 """
 import asyncio
 import logging
+import sqlite3
 import time
 
 import pytest
@@ -183,3 +184,62 @@ def test_old_backlog_is_abandoned_in_one_line_and_nothing_is_sent(board, monkeyp
         kb.add_comment(conn, stuck[1][0], "worker", "fresh update", human_checkpoint=True, request_id="cp-new")
     _notifier_pass(monkeypatch, runner)
     assert chat.received == ["fresh update"]
+
+
+def _settle_fails(monkeypatch, times):
+    """The board refuses the first *times* writes that record a checkpoint as sent."""
+    real_settle, calls = sends.settle_checkpoint_send, []
+
+    def settle(conn, **kwargs):
+        calls.append(kwargs["task_id"])
+        if len(calls) <= times:
+            raise sqlite3.OperationalError("database is locked")
+        return real_settle(conn, **kwargs)
+
+    monkeypatch.setattr(sends, "settle_checkpoint_send", settle)
+    return calls
+
+
+def test_failed_record_of_a_sent_checkpoint_costs_one_duplicate_and_nothing_else(board, monkeypatch, caplog):
+    tasks = [_checkpoint(f"cp-{n}") for n in range(2)]
+    with kbc.connect_closing() as conn:
+        for task_id, _event_id in tasks:
+            kb.complete_task(conn, task_id, summary="cutover finished")
+    chat = Chat()
+    runner = _runner(chat)
+    refused = _settle_fails(monkeypatch, times=1)
+
+    with caplog.at_level(logging.WARNING, logger="gateway.run"):
+        _notifier_pass(monkeypatch, runner)
+
+    # The pass went on past the failed write: the other task's checkpoint and completion are out.
+    other = next(task_id for task_id, _ in tasks if task_id != refused[0])
+    assert chat.received.count(BODY) == 2
+    assert [other in text for text in chat.received if text != BODY] == [True]
+    assert len(_warnings(caplog, "checkpoint send uncertain")) == 1
+
+    for _ in range(3):
+        _notifier_pass(monkeypatch, runner)
+
+    # The unrecorded checkpoint went out once more, with the completion held back behind it.
+    assert chat.received.count(BODY) == 3
+    completions = [text for text in chat.received if text != BODY]
+    assert len(completions) == 2 and all(any(task_id in text for text in completions) for task_id, _ in tasks)
+    for task_id, event_id in tasks:
+        sub = _sub(task_id)
+        assert sub["checkpoint_pending_event_ids"] == [] and sub["last_ping_event_id"] > event_id
+
+
+def test_record_that_keeps_failing_stops_at_the_bound(board, monkeypatch, caplog):
+    task_id, _event_id = _checkpoint()
+    chat = Chat()
+    runner = _runner(chat)
+    _settle_fails(monkeypatch, times=10**6)
+
+    with caplog.at_level(logging.WARNING, logger="gateway.run"):
+        for _ in range(sends.MAX_SEND_ATTEMPTS + 3):
+            _notifier_pass(monkeypatch, runner)
+
+    assert chat.received == [BODY] * sends.MAX_SEND_ATTEMPTS
+    assert len(_warnings(caplog, "abandoned an uncertain checkpoint send")) == 1
+    assert _sub(task_id)["checkpoint_pending_event_ids"] == []

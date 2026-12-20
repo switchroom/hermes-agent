@@ -1,9 +1,9 @@
 """House: the notifier's delivery of human checkpoints, at least once and a bounded number of times.
 
-A checkpoint send that was begun and never settled (the transport raised, or the gateway stopped
-mid-send) used to be skipped for good with nothing saying so. Now it is sent again on the next
-notifier pass, a possible duplicate being better than a silent drop, up to
-``MAX_SEND_ATTEMPTS`` attempts and only while the checkpoint is younger than
+A checkpoint send that was begun and never settled (the transport raised, the settle could not be
+written, or the gateway stopped mid-send) used to be skipped for good with nothing saying so. Now
+it is sent again on the next notifier pass, a possible duplicate being better than a silent drop,
+up to ``MAX_SEND_ATTEMPTS`` attempts and only while the checkpoint is younger than
 ``RESEND_WINDOW_SECONDS``; anything past either bound is abandoned and logged at WARNING. The
 state and the bounds live in ``hermes_cli/kanban_db_checkpoint_sends.py``.
 
@@ -90,21 +90,26 @@ async def send_checkpoint(notice: Any, ev: Any, msg: str) -> bool:
             else "no attempts left")
     if not decision.attempt:
         return True
+    step = "the send"
     try:
         sent = await notice._send_event(ev, msg)
-    except Exception as exc:  # health: allow BLE001 -- any transport failure leaves the send uncertain
+        # False: the transport was never invoked (a local session with no attached viewer).
+        delivered = sent is not False
+        # Settled inside the guard: a write that fails here leaves the witness in place, so the send
+        # is uncertain like any other. Raising instead would end the whole notifier pass with every
+        # later claim of it still unsent and its cursor already moved.
+        step = "recording the send"
+        await _to_thread_process_service(partial(
+            _sub_op, notice.board_slug, sends.settle_checkpoint_send, notice.sub,
+            event_id=ev.id, delivered=delivered))
+    except Exception as exc:  # health: allow BLE001 -- a failed transport or a failed settle both leave the send uncertain
         logger.warning(
-            "kanban notifier: checkpoint send uncertain for %s on %s (event %d, attempt %d/%d); "
+            "kanban notifier: checkpoint send uncertain for %s on %s (event %d, attempt %d/%d, %s failed); "
             "the next pass sends it again while attempts remain: %s",
-            notice.task_id, notice.platform_str, ev.id, decision.attempt, sends.MAX_SEND_ATTEMPTS, exc)
+            notice.task_id, notice.platform_str, ev.id, decision.attempt, sends.MAX_SEND_ATTEMPTS, step, exc)
         notice.clear_failures()
         await notice.rewind()
         return False
-    # False: the transport was never invoked (a local session with no attached viewer).
-    delivered = sent is not False
-    await _to_thread_process_service(partial(
-        _sub_op, notice.board_slug, sends.settle_checkpoint_send, notice.sub,
-        event_id=ev.id, delivered=delivered))
     if not delivered:
         await notice.rewind()
         return False
