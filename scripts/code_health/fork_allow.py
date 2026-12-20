@@ -40,6 +40,7 @@ ALLOW: dict[tuple[str, str, str], str] = {
     ("gateway/session_authority.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("gateway/session_authority.py", "CC", "SessionAuthority._claim_with_retry"):
         "Nous's function plus the house readiness-wake re-check; Nous's own branches stay inline",
+    ("hermes_cli/config_defaults.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("hermes_cli/kanban_db.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("hermes_cli/kanban_db_dispatch.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
 }
@@ -82,6 +83,15 @@ def _probe_argument(function: str, expected_first: str, found_first: str) -> str
             f"found `tuple[{found_first}, dict[str, str]] | None`")
 
 
+def _undefined(name: str) -> str:
+    return f"Name `{name}` used when not defined"
+
+
+_UNRESOLVED = "unresolved-reference"
+# Nous's split TUI modules run in ``tui_gateway.server``'s namespace (``bind_module``), so ty cannot
+# see these names from the module that uses them.
+_TUI_SERVER_NAMES = ("_stdio_transport", "_transport_auth_user_id", "current_transport")
+
 # (path, ty rule, message) of type errors Nous main carries on its own lines.
 TY_GRANDFATHERED: frozenset[tuple[str, str, str]] = frozenset({
     ("gateway/platforms/api_server.py", "missing-union-attribute", _not_on_none("json_response")),
@@ -106,6 +116,11 @@ TY_GRANDFATHERED: frozenset[tuple[str, str, str]] = frozenset({
      _probe_argument("_check_capabilities", "Path", "list[str]")),
     ("persistence/sqlite/conversation/_store/timeline.py", "invalid-argument-type",
      "Argument expression after ** must be a mapping type: Found `dict[str, Any] | list[Any]`"),
+    ("plugins/context_engine/__init__.py", _UNRESOLVED, _undefined("ContextEngine")),
+    ("plugins/cron_providers/__init__.py", _UNRESOLVED, _undefined("CronScheduler")),
+    *((path, _UNRESOLVED, _undefined(name))
+      for path in ("tui_gateway/methods_session.py", "tui_gateway/session_registry.py")
+      for name in _TUI_SERVER_NAMES),
 })
 
 
