@@ -256,7 +256,6 @@ def finish_text_response(
         intent_ack_continuation_mode, looks_like_degenerate_final, promoted_reasoning_announces_action,
         tool_results_this_turn, trailing_continue_intent,
     )
-    from agent.fork_intent_ack import emit_interim_unless_ack, has_pending_async_work
 
     _ack_mode = intent_ack_continuation_mode(agent)
     # Said-continue-but-stopped guard: no tool calls but the short reply TAILS with an
@@ -274,7 +273,6 @@ def finish_text_response(
             trailing_continue_intent(_stall_text)
             or (bool(_promoted) and promoted_reasoning_announces_action(_stall_text))
         )
-        and not has_pending_async_work(agent, effective_task_id)
     )
     # Degenerate-final guard (#103483): the turn did real tool work and then stopped on a
     # fragment. Same scope knob and the SAME bounded counter as the ack continuation; the nudge
@@ -300,7 +298,6 @@ def finish_text_response(
             user_message=user_message, assistant_content=final_response, messages=messages,
             require_workspace=(_ack_mode == "codex_only"),
         )
-        and not has_pending_async_work(agent, effective_task_id)
     ):
         _continuation_kind = "ack"
     else:
@@ -325,7 +322,7 @@ def finish_text_response(
             # ``reasoning_content``, or the continuation replays an empty assistant turn.
             interim_msg["api_content"] = final_response
         append_message(messages, interim_msg)
-        emit_interim_unless_ack(agent, interim_msg, _continuation_kind)
+        agent._emit_interim_assistant_message(interim_msg)
         append_message(messages, {
             "role": "user",
             "content": (
