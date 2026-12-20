@@ -413,8 +413,8 @@ class GatewaySlashCommandsMixin(
         return output or t("gateway.kanban.no_output")
 
     async def _kanban_auto_subscribe(self, event: MessageEvent, task_id: str, requested_board) -> bool:
-        """Subscribe the event's chat to *task_id* notifications (wake). False when the profile disables
-        auto-subscription or the source has no platform/chat to route back to."""
+        """Subscribe the event's chat to *task_id* notifications (notify+wake). False when the
+        profile disables auto-subscription or the source has no platform/chat to route back to."""
         source = event.source
 
         def _field(name: str) -> Optional[str]:
@@ -458,9 +458,8 @@ class GatewaySlashCommandsMixin(
                     # the same session key only when the alt id survives the round-trip.
                     user_id_alt=_field("user_id_alt"),
                     notifier_profile=_field("profile") or getattr(self, "_kanban_notifier_profile", None) or self._active_profile_name(),
-                    # Subscribing from chat: wake the destination agent, whose reply is the one
-                    # completion message (a passive ping as well would duplicate it).
-                    delivery_mode="wake", delivery_metadata=delivery_metadata)
+                    # Subscribing from chat: deliver the passive message and wake the destination agent.
+                    delivery_mode="notify+wake", delivery_metadata=delivery_metadata)
                 return True
             finally:
                 conn.close()
