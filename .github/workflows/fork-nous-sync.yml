@@ -8,7 +8,8 @@ name: Fork Nous Sync
 #   3. Clean: check the merge adds no enabled-by-default upstream workflow, resolve every
 #      plugin import (switchroom + private plugins) against the merged tree, push a branch,
 #      open the PR, wait for the full required CI on its exact head, then arm auto-merge in
-#      the queue as a MERGE-method entry (ruleset flipped for the merge, restored after).
+#      the queue as a MERGE-method entry. The queue merges with MERGE; only a queue set to
+#      another method is flipped for the merge and restored after.
 #   4. The normal Fork Agent Image -> Release Handoff chain and the hourly auto-roller deliver it.
 #
 # Result: artifact `nous-sync-result` (result.json). status is one of noop, dry_run, merged
@@ -182,7 +183,10 @@ jobs:
     needs: [merge, plugins]
     if: needs.merge.outputs.status == 'ready' && needs.plugins.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    # Budget: setup ~5 + CI wait step 100 + arm step 190 = 295. The step timeouts sit above the
+    # script's own deadlines so the script always writes its result (and restores a flipped
+    # ruleset) before a step or the job is killed.
+    timeout-minutes: 320
     environment: trusted-automation
     permissions:
       contents: read
@@ -257,6 +261,7 @@ jobs:
       - name: Wait for the required check on the exact head
         id: ci
         if: inputs.dry_run != true
+        timeout-minutes: 100
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           HEAD_SHA: ${{ needs.merge.outputs.head }}
@@ -264,16 +269,20 @@ jobs:
           python3 scripts/ci/fork_nous_sync.py wait-ci --repo "$REPO" --sha "$HEAD_SHA" \
             --timeout-min 90 --out "$RUNNER_TEMP/ci.json"
 
-      - name: Arm the merge (MERGE method, ruleset restored after)
+      # Queue time: max_entries_to_build=2 and merge-group runs of 20-75 minutes, so the sync can
+      # wait for the run ahead of it and then its own (2 x 75). busy-timeout only applies when the
+      # queue must be flipped.
+      - name: Arm the merge (MERGE method)
         id: arm
         if: inputs.dry_run != true && steps.ci.outcome == 'success'
+        timeout-minutes: 190
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           HEAD_SHA: ${{ needs.merge.outputs.head }}
           PR: ${{ steps.pr.outputs.number }}
         run: |
           python3 scripts/ci/fork_nous_sync.py arm --repo "$REPO" --pr "$PR" --head "$HEAD_SHA" \
-            --out "$RUNNER_TEMP/arm.json"
+            --merge-timeout-min 150 --busy-timeout-min 30 --out "$RUNNER_TEMP/arm.json"
 
       - name: Final status
         id: final

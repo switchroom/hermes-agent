@@ -85,9 +85,11 @@ def apply_fork_classification(files: list[str], lanes: Mapping[str, bool]) -> di
     )
     ci_change = any(path.startswith("scripts/ci/") for path in files)
     if ci_change:
-        # A classifier/policy edit runs every lane except unrelated MCP catalog review.
+        # A classifier/policy edit runs every test lane. The review gates are not test lanes:
+        # ci_review stays keyed on its own files (fork_review_files), so a same-repo PR that
+        # touches only scripts/ci/ is not mistaken for one whose file list is unknown.
         for lane in result:
-            if lane not in {"mcp_catalog", "upgrade"}:
+            if lane not in {"mcp_catalog", "ci_review", "upgrade"}:
                 result[lane] = True
     result["docker"] = not files or any(_fork_image_input(path) for path in files)
     return result

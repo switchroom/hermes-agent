@@ -14,10 +14,17 @@ cron can read a single result artifact. Statuses:
   ci_timeout      the required check did not finish in time
   queue_busy      the queue is not MERGE and another PR is queued; the flip was not attempted
   needs_host_merge  green, but the token cannot edit the ruleset
-  merge_timeout   armed but not merged in time; auto-merge disabled, ruleset restored
+  merge_timeout   armed but not merged in time; auto-merge disabled (a flipped ruleset restored)
   error           the merge job failed or produced no usable result
-  merged          PR merged as a merge commit; ruleset restored
+  merged          PR merged as a merge commit (a flipped ruleset restored)
   dry_run         clean merge and checks passed; nothing opened or merged
+
+The fork queue merges with MERGE permanently, so the ruleset flip is a fallback for a
+queue someone set back to SQUASH or REBASE.
+
+A ready result lists ``needs_ci_reviewed``: merged files that keep the ``ci-reviewed``
+label for every PR, the sync's own included (.pth files and the MCP catalog). The sync
+never labels its own PR; when the list is non-empty a maintainer adds the label.
 """
 
 from __future__ import annotations
@@ -103,10 +110,24 @@ def try_merge(cwd, cutoff, out, message):
                             detail=(merged.stderr or merged.stdout)[-400:], **meta)
     head = git(cwd, "rev-parse", "HEAD")
     meta["fork_copies_to_review"] = fork_copies_to_review(cwd, base, head, fork_copies())
+    meta["needs_ci_reviewed"] = label_required_files(
+        git(cwd, "diff", "--name-only", base, head).splitlines())
     added = new_enabled_workflows(workflow_files(cwd, base), workflow_files(cwd, head), disabled_names())
     if added:
         return write_result(out, status="new_workflow", new_workflows=added, head=head, **meta)
     return write_result(out, status="ready", head=head, **meta)
+
+
+def label_required_files(files):
+    """Files that keep the ``ci-reviewed`` label even on a same-repo PR (ci_policy.selected_jobs).
+
+    The label is a deliberate human gate for these, so the sync reports them instead of
+    labelling its own PR. The rules come from fork_review_files so they cannot drift.
+    """
+    import runpy
+
+    is_mcp_catalog = runpy.run_path(str(HERE / "fork_review_files.py"))["is_mcp_catalog"]
+    return sorted({f for f in files if f.endswith(".pth") or is_mcp_catalog(f)})
 
 
 def plugin_imports(core, switchroom, private, out, require_private=False):
@@ -154,10 +175,19 @@ def pr_body(result, run_url, repo_url="https://github.com/NousResearch/hermes-ag
         f"`{result['cutoff'][:12]}` ({result['commits']} commits) into fork main "
         f"`{result['base'][:12]}`. Merge commit, Nous stays an ancestor.\n\n"
         f"Cutoff SHA frozen at run start: `{result['cutoff']}`.\n"
-        "Clean merge, no conflicts. Lands as a MERGE-method queue entry (temporary ruleset "
-        "flip, restored after).\n\n"
+        "Clean merge, no conflicts. Lands through the merge queue as a merge commit "
+        "(the queue merges with MERGE).\n\n"
         f"Run: {run_url}\n\nAuthor: Ken Thompson.\n"
-    ) + _copies_note(result.get("fork_copies_to_review") or [])
+    ) + _label_note(result.get("needs_ci_reviewed") or []) + _copies_note(
+        result.get("fork_copies_to_review") or [])
+
+
+def _label_note(files):
+    if not files:
+        return ""
+    return ("\n**Needs the `ci-reviewed` label** before CI can pass (.pth or MCP catalog changes "
+            "keep it for every PR): " + ", ".join(f"`{f}`" for f in files) + ". After labelling, "
+            "arm auto-merge with the MERGE method.\n")
 
 
 def _copies_note(copies):
@@ -251,7 +281,7 @@ def other_armed_prs(repo, own):
 
 
 def arm(repo, pr, head, out, merge_timeout_s, busy_timeout_s, sleep=time.sleep):
-    """Flip the queue to MERGE, arm auto-merge on the exact head, wait, always restore.
+    """Arm auto-merge (MERGE) on the exact head and wait; flip the queue first only if needed.
 
     Other armed or queued PRs only matter when the queue must be flipped: a flip would
     land them as merge commits too. A queue that already merges with MERGE takes the
@@ -346,7 +376,21 @@ def build_result(art, merge_job, plugins_job, publish_job, run_url):
             "conflict_files": merge.get("conflict_files", []),
             "new_workflows": merge.get("new_workflows", []),
             "fork_copies_to_review": merge.get("fork_copies_to_review", []),
+            "needs_ci_reviewed": merge.get("needs_ci_reviewed", []),
             "pr": publish.get("pr"), "plugins": plugins}
+
+
+def result_summary(result):
+    """Markdown for the run summary: the status, the label note when one applies, the JSON."""
+    head = "### Nous sync: " + result["status"] + "\n\n"
+    labels = result.get("needs_ci_reviewed") or []
+    if labels and result["status"] not in ("noop", "merged"):
+        pr = f"PR #{result['pr']}" if result.get("pr") else "the sync PR"
+        head += (f"**{pr} needs the `ci-reviewed` label** (.pth or MCP catalog changes keep it for "
+                 "every PR); a red or pending review-label gate is expected until a maintainer adds "
+                 "it, then arms auto-merge with MERGE. Files: "
+                 + ", ".join(f"`{f}`" for f in labels) + "\n\n")
+    return head + "```json\n" + json.dumps(result, indent=2) + "\n```\n"
 
 
 def _cmd_build_result(args):
@@ -354,9 +398,7 @@ def _cmd_build_result(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    Path(args.summary).write_text(
-        "### Nous sync: " + result["status"] + "\n\n```json\n" + json.dumps(result, indent=2) + "\n```\n",
-        encoding="utf-8")
+    Path(args.summary).write_text(result_summary(result), encoding="utf-8")
     print(json.dumps(result, sort_keys=True))
     return 0 if result["status"] in ("noop", "dry_run", "merged") else 1
 

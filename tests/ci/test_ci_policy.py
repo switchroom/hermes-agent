@@ -447,6 +447,33 @@ def test_unknown_file_list_keeps_the_label_for_same_repo_prs() -> None:
 
 
 @pytest.mark.parametrize(
+    ("files", "same_repo_label", "cross_repo_label"),
+    [
+        # A known file list with no CI-review file: no label, and every test lane still runs.
+        (["scripts/ci/fork_nous_sync.py", "agent/foo.py"], False, False),
+        # A workflow alongside it keeps the cross-repo label; same-repo stays exempt.
+        (["scripts/ci/fork_nous_sync.py", ".github/workflows/x.yml"], False, True),
+        # A .pth keeps the label for everyone.
+        (["scripts/ci/fork_nous_sync.py", "evil.pth"], True, True),
+    ],
+)
+def test_ci_script_edits_are_not_an_unknown_file_list(files, same_repo_label, cross_repo_label) -> None:
+    import importlib
+
+    classify = importlib.import_module("scripts.ci.classify_changes").classify
+    review_files = importlib.import_module("scripts.ci.fork_review_files").ci_review_files
+    lanes = {k: str(v).lower() for k, v in classify(files, fork=True).items()}
+    lanes["ci_review_files"] = json.dumps(review_files(files))
+    assert lanes["python"] == "true" and lanes["os_tests"] == "true"
+
+    def label(head: str) -> bool:
+        return _mod.selected_jobs(lanes, _mod.FORK, "pull_request", head_repository=head)["review-labels"]
+
+    assert label(_mod.FORK) is same_repo_label
+    assert label("someone/hermes-agent") is cross_repo_label
+
+
+@pytest.mark.parametrize(
     ("repository", "event", "expected"),
     [
         (_mod.FORK, "merge_group", True),

@@ -121,7 +121,28 @@ class TryMergeTests(unittest.TestCase):
         g(self.repo, "commit", "-qm", "fork1")
         res = self.run_merge()
         self.assertEqual(res["fork_copies_to_review"], [])
-        self.assertNotIn("Follow-up", SYNC["pr_body"](res, "https://run"))
+        self.assertEqual(res["needs_ci_reviewed"], [])
+        body = SYNC["pr_body"](res, "https://run")
+        self.assertNotIn("Follow-up", body)
+        self.assertNotIn("ci-reviewed", body)
+
+    def test_label_gated_upstream_files_are_named_but_ci_scripts_are_not(self):
+        # .pth and the MCP catalog keep ci-reviewed for every PR, the sync's own included; a
+        # scripts/ci change alone does not (ci_policy). The sync reports, never labels itself.
+        g(self.repo, "checkout", "-q", "up")
+        for path in ("optional-mcps/new.yaml", "pkg/evil.pth", "scripts/ci/helper.py"):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text("x\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "upstream")
+        g(self.repo, "checkout", "-q", "main")
+        res = self.run_merge()
+        self.assertEqual(res["status"], "ready")
+        self.assertEqual(res["needs_ci_reviewed"], ["optional-mcps/new.yaml", "pkg/evil.pth"])
+        body = SYNC["pr_body"](res, "https://run")
+        self.assertIn("Needs the `ci-reviewed` label", body)
+        self.assertIn("`pkg/evil.pth`", body)
+        self.assertNotIn("scripts/ci/helper.py", body)
 
     def test_workflow_helper_ignores_disabled_and_existing(self):
         found = SYNC["new_enabled_workflows"]({"ci.yaml"}, {"ci.yaml", "nix.yml", "x.yml"}, {"nix.yml"})
@@ -238,6 +259,28 @@ class WorkflowTests(unittest.TestCase):
         merge = self.text.split("  plugins:")[0]
         self.assertNotIn("secrets.", merge)
 
+    def test_publish_deadlines_fit_inside_their_step_and_job_timeouts(self):
+        # A step or job killed mid-arm skips the script's result write and ruleset restore, so
+        # every script deadline must end before its step, and every step before the job.
+        import re
+
+        import yaml
+
+        job = yaml.safe_load(self.text)["jobs"]["publish"]
+        steps = {s.get("id"): s for s in job["steps"]}
+
+        def minutes(step, flag):
+            return int(re.search(rf"{flag} (\d+)", steps[step]["run"]).group(1))
+
+        wait = minutes("ci", "--timeout-min")
+        arm = minutes("arm", "--merge-timeout-min") + minutes("arm", "--busy-timeout-min")
+        self.assertLess(wait, steps["ci"]["timeout-minutes"])
+        self.assertLess(arm, steps["arm"]["timeout-minutes"])
+        self.assertLess(steps["ci"]["timeout-minutes"] + steps["arm"]["timeout-minutes"],
+                        job["timeout-minutes"])
+        # The run ahead of the sync and its own (max_entries_to_build=2), up to 75 minutes each.
+        self.assertGreaterEqual(minutes("arm", "--merge-timeout-min"), 2 * 75)
+
     def test_merge_is_armed_as_a_merge_commit_on_the_exact_head(self):
         script = (ROOT / "scripts/ci/fork_nous_sync.py").read_text(encoding="utf-8")
         self.assertIn('"--auto", "--merge"', script)
@@ -275,6 +318,19 @@ class BuildResultTests(unittest.TestCase):
         (self.art / "publish.json").write_text(json.dumps({"status": "merged", "pr": "9"}))
         res = self.build(plugins="success", publish="success")
         self.assertEqual((res["status"], res["pr"]), ("merged", "9"))
+
+    def test_summary_says_the_label_is_needed_until_the_sync_merges(self):
+        (self.art / "merge.json").write_text(json.dumps(
+            {"status": "ready", "needs_ci_reviewed": ["optional-mcps/new.yaml"]}))
+        (self.art / "publish.json").write_text(json.dumps({"status": "ci_red", "pr": "9"}))
+        res = self.build(plugins="success", publish="success")
+        self.assertEqual(res["needs_ci_reviewed"], ["optional-mcps/new.yaml"])
+        summary = SYNC["result_summary"](res)
+        self.assertIn("PR #9 needs the `ci-reviewed` label", summary)
+        self.assertIn("`optional-mcps/new.yaml`", summary)
+        self.assertNotIn("needs the `ci-reviewed` label", SYNC["result_summary"](res | {"status": "merged"}))
+        self.assertNotIn("needs the `ci-reviewed` label",
+                         SYNC["result_summary"](res | {"needs_ci_reviewed": []}))
 
     def test_report_downloads_flat_and_uses_the_helper(self):
         report = WORKFLOW.read_text(encoding="utf-8").split("  report:")[1]
