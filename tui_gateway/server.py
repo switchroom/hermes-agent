@@ -932,7 +932,7 @@ def _set_session_context(session_key: str, cwd: str | None = None, *, ui_session
             profile = profile_name_for_home(sess.get("profile_home")) or profile
             session_id = getattr(sess.get("agent"), "session_id", None) or session_key
         return set_session_vars(
-            session_key=session_key, session_id=session_id, platform=source, source=source,
+            session_key=session_key, session_id=session_id, source=source,
             profile=profile, cwd=resolved, ui_session_id=ui_session_id, cron_session="")
     return []
 
