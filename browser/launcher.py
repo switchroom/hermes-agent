@@ -178,9 +178,6 @@ def _max_user_namespaces() -> str:
 def needs_chromium_sandbox_bypass() -> bool:
     """True when Chromium needs --no-sandbox to start reliably (root, Docker, AppArmor userns, or a host
     whose kernel refuses the sandbox's namespaces)."""
-    from hermes_cli.browser_runtime import chromium_sandbox_required
-    if chromium_sandbox_required():
-        return False
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         return True
     if running_in_docker():
@@ -306,8 +303,6 @@ def build_chromium_argv(executable: str, user_data_dir: str, *, packaged: bool, 
     argv += configured
     argv = _merge_disable_features(argv)
     argv.append("about:blank")
-    from hermes_cli.browser_runtime import validate_chromium_sandbox_args
-    validate_chromium_sandbox_args(argv)
     return argv
 
 
@@ -358,14 +353,6 @@ def _wait_for_devtools(proc: subprocess.Popen, user_data_dir: str, deadline: flo
         rc = proc.poll()
         if rc is not None:
             tail = _log_tail(user_data_dir)
-            from hermes_cli.browser_runtime import chromium_sandbox_required
-            if "sandbox" in tail.lower() and chromium_sandbox_required():
-                # Chromium's raw stderr can recommend bypassing the required sandbox.
-                return None, (
-                    f"Chromium exited with code {rc} during startup. Chromium's sandbox could not start; "
-                    "install or verify the reviewed container sandbox policy and keep "
-                    "browser.sandbox_required: true. Do not disable sandboxing."
-                )
             hint = (" Chromium's sandbox could not start; add --no-sandbox to browser.chromium_args."
                     if "sandbox" in tail.lower() else "")
             return None, f"Chromium exited with code {rc} during startup.{hint}" + (f"\n{tail}" if tail else "")
@@ -575,9 +562,6 @@ def _attach_running(key: str, user_data_dir: str, home_key: str) -> Optional[Lau
     if running is None:
         return None
     port, path, pid = running
-    from hermes_cli.browser_runtime import chromium_existing_sandbox_error
-    if error := chromium_existing_sandbox_error(pid):
-        raise ValueError(error)
     logger.info("browser: attaching to the Chromium already running on %s (pid %s)", user_data_dir, pid)
     browser = _make_browser(key, port, path, pid=pid, start_time=_start_time(pid), user_data_dir=user_data_dir,
                             owned=False, ephemeral=False, home_key=home_key)
@@ -610,9 +594,6 @@ def _bind_launch_record(records: Path, browser: LaunchedBrowser) -> None:
 def _attach_foreign(key: str, user_data_dir: str, home_key: str, pid: int) -> Optional[LaunchedBrowser]:
     """The Chromium another environment holds on ``user_data_dir``, leased, when its DevTools endpoint answers here
     (caller holds the profile's lock); None when it does not. Never adopted: its record is not ours to take."""
-    from hermes_cli.browser_runtime import chromium_existing_sandbox_error
-    if chromium_existing_sandbox_error(pid, foreign=True):
-        return None
     found = _read_devtools_file(user_data_dir)
     if found is None or not _devtools_endpoint_live(*found):
         return None
@@ -642,10 +623,7 @@ def _attach_local(key: str, user_data_dir: str, home_key: str,
     """Attach to this environment's live Chromium on ``user_data_dir``; ``(None, None)`` when none holds it (a
     launch may start one). A live holder whose endpoint does not answer (paused, hung) is waited for, then
     refused: a launch over it would only wipe its ``DevToolsActivePort`` and lose it for every later attach."""
-    try:
-        attached = _attach_running(key, user_data_dir, home_key)
-    except ValueError as exc:
-        return None, str(exc)
+    attached = _attach_running(key, user_data_dir, home_key)
     pid = _live_local_holder(user_data_dir) if attached is None else None
     if pid is None:
         return attached, None
@@ -658,10 +636,7 @@ def _attach_local(key: str, user_data_dir: str, home_key: str,
                           "Hermes will not start a second browser on it; try again once it responds, or stop it.")
         time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
         delay *= 2
-        try:
-            attached = _attach_running(key, user_data_dir, home_key)
-        except ValueError as exc:
-            return None, str(exc)
+        attached = _attach_running(key, user_data_dir, home_key)
     return attached, None
 
 
@@ -741,9 +716,7 @@ def launch_chromium(key: str, *, executable: Optional[str] = None, user_data_dir
     with _key_lock(key):  # one launch per key; other keys launch concurrently
         existing = get_browser(key)
         if existing is not None:
-            from hermes_cli.browser_runtime import chromium_existing_sandbox_error
-            error = chromium_existing_sandbox_error(existing.pid, foreign=existing.foreign)
-            return (None, error) if error else (existing, None)
+            return existing, None
         home_key = hermes_home_key()
         with _lock:
             _served_homes.add(home_key)
@@ -776,11 +749,8 @@ def _launch_owned(key: str, executable: str, udd: str, *, ephemeral: bool, packa
         _prepare_dir(udd, ephemeral)
     except OSError as exc:
         return None, f"Could not create the browser profile directory {udd}: {exc}"
-    try:
-        argv = build_chromium_argv(executable, udd, packaged=packaged, headed=_resolve_headed(headed, env),
-                                   sandbox_bypass=sandbox_bypass, extra_args=extra_args)
-    except ValueError as exc:
-        return None, str(exc)
+    argv = build_chromium_argv(executable, udd, packaged=packaged, headed=_resolve_headed(headed, env),
+                               sandbox_bypass=sandbox_bypass, extra_args=extra_args)
     try:
         proc = _spawn(argv, env, udd)
     except (OSError, subprocess.SubprocessError) as exc:

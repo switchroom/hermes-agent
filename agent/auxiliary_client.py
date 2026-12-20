@@ -1,4 +1,3 @@
-# health: allow FILE_LINES -- HF-792 loop-safety fix at the two existing chokepoints (_get_cached_client stale-entry branch, the transient same-provider retry); the logic reuses _prepare_same_provider_retry and adds no module
 """Shared auxiliary client router for side tasks (compression, search, vision, ...).
 
 Text auto chain: main provider+model → OpenRouter → Nous Portal → custom endpoint →

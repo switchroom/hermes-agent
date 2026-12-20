@@ -58,10 +58,10 @@ def check_api_turn(authority, ref, payload):
         raise AuthorityRefusal('runtime_draining')
     if 'api_turn_v1' in payload:
         data = payload['api_turn_v1']
-        # 'browser_control' and 'transfer_auth' are accepted and ignored: admissions persisted while
-        # the removed browser-extension control or API transfer proof existed may carry them and must still recover.
+        # 'browser_control' is accepted and ignored: admissions persisted while the removed
+        # browser-extension control existed may carry it and must still recover.
         if (set(data) - {'history', 'settings', 'turn_author', 'media', 'run_owner_scope', 'browser_control',
-                         'transfer_auth', 'relay_metadata', 'resume_unanswered', 'durable_approvals'}
+                         'relay_metadata', 'resume_unanswered', 'durable_approvals'}
                 or data.get('resume_unanswered', True) is not True
                 or data.get('durable_approvals', True) is not True
                 or not {'history', 'settings'} <= set(data)

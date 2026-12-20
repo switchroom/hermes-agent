@@ -464,38 +464,6 @@ class GatewayAgentCacheMixin:
                 # Never fails the boundary itself, but a surviving ON would come back after a restart.
                 logger.warning("Failed to clear persisted yolo for session boundary %s", session_key, exc_info=True)
 
-    def _restore_pending_one_turn_model_override(self, session_key: str, run_generation: int | None = None) -> None:
-        """Restore the per-session model override captured by ``/model --once`` or ``/moa``.
-
-        With ``run_generation`` (the turn finalizer) the restore happens only while that generation
-        is still current; a stop/reset/eviction has already settled the snapshot itself (see
-        ``_invalidate_session_run_generation``), so the displaced finalizer finds nothing to do.
-        Without it (the settlement paths) the restore is unconditional."""
-        if not session_key:
-            return
-        try:
-            _otr_state = self._peek_session_state(session_key)
-            if _otr_state is None or not _otr_state.conversation.one_turn_restore:
-                return
-            if run_generation is not None and not self._is_session_run_current(session_key, run_generation):
-                return
-            snapshot = _otr_state.conversation.one_turn_restore
-            _otr_state.conversation.one_turn_restore = None
-            self._restore_session_model_override(session_key, snapshot)
-            # The one-turn switch note was persisted with the temporary turn. Add a
-            # one-shot counterpart so the next model does not treat that historical
-            # note as its current identity. The restored model may come from config,
-            # so avoid guessing its display name here.
-            pending_notes = getattr(self, "_pending_model_notes", None)
-            if not isinstance(pending_notes, dict):
-                pending_notes = self._pending_model_notes = {}
-            pending_notes[session_key] = (
-                "[Note: the one-turn model override has ended. The temporary model "
-                "no longer applies; use the current model and provider in your instructions.]"
-            )
-        except Exception:
-            logger.debug("Failed to restore one-turn model override", exc_info=True)
-
     def _begin_session_run_generation(self, session_key: str) -> int:
         """Claim a fresh, monotonically increasing run generation token (NEVER reset): a late result
         from a worker /stop or /new invalidated is recognized and dropped."""

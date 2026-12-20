@@ -388,7 +388,7 @@ class MemoryManager:
         def _run() -> None:
             try:
                 result_box["value"] = provider.prefetch(query, session_id=session_id) or ""
-            except Exception as exc:  # pragma: no cover  # health: allow BLE001 -- stored here, re-raised by the caller after join
+            except Exception as exc:  # pragma: no cover - re-raised by caller
                 result_box["error"] = exc
             finally:
                 self._PREFETCH_GATE.leave(key, thread, ok="error" not in result_box)

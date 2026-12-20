@@ -458,7 +458,7 @@ def _run_single_child(
         )
     except BaseException:
         # Nothing below runs, so a continued child's durable claim is handed back here.
-        from agent.subagents.resumable import release_unstarted  # health: allow PLC0415 -- upstream main's own lazy import, unchanged
+        from agent.subagents.resumable import release_unstarted
         release_unstarted(child)
         raise
     run = _ChildRun(child, parent_agent, task_index, goal, _subagent_id, child_progress_cb, heartbeat=heartbeat)
