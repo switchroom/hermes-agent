@@ -631,7 +631,7 @@ def test_busy_image_prompts_keep_b_and_c_attachments_in_submission_order(monkeyp
             "drain-b",
             "sid",
             "B\n\nC",
-            {"image_paths": ["/tmp/b.png", "/tmp/c.png"], "queued_prompt_generation": 0, "approval_origin": None},
+            {"image_paths": ["/tmp/b.png", "/tmp/c.png"], "queued_prompt_generation": 0},
         ),
     ]
 
