@@ -53,7 +53,7 @@ jobs:
 
       - name: Classify changed files
         id: classify
-        uses: ./.github/actions/detect-changes
+        uses: ./.github/actions/fork-detect-changes
         with:
           github-token: ${{ github.token }}
 
