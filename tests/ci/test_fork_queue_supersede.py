@@ -152,3 +152,31 @@ def test_a_cancelled_stale_run_cannot_pass_the_required_gate() -> None:
         needs = {name: {"result": "success" if on else "skipped"} for name, on in selected.items()}
         needs[cancelled] = {"result": "cancelled"}
         assert ci_policy.evaluate_needs(needs, selected).failed == [cancelled]
+
+
+def test_the_linear_lanes_workflow_cancels_only_its_own_stale_runs() -> None:
+    lanes = ".github/workflows/fork-linear-lanes.yml"
+    runs = [_run(401, path=lanes), _run(402)]  # 402 is a Fork CI run of the same entry
+    listed: list[str] = []
+    cancelled: list[int] = []
+
+    def api(path: str, method: str) -> Any:
+        if method == "GET":
+            listed.append(path)
+            status = path.split("status=", 1)[1].split("&", 1)[0]
+            return {"workflow_runs": [r for r in runs if r["status"] == status]}
+        cancelled.append(int(path.split("/runs/", 1)[1].split("/", 1)[0]))
+        return None
+
+    assert sup.main(_env(WORKFLOW="fork-linear-lanes.yml"), api, lambda _line: None) == 0
+    assert cancelled == [401]
+    assert listed and all(p.startswith(f"repos/{REPO}/actions/workflows/fork-linear-lanes.yml/runs?") for p in listed)
+
+
+def test_an_unserved_workflow_name_cancels_nothing() -> None:
+    def boom(path: str, method: str) -> Any:
+        raise AssertionError(f"no API call expected: {method} {path}")
+
+    logs: list[str] = []
+    assert sup.main(_env(WORKFLOW="docker.yml"), boom, logs.append) == 0
+    assert logs and logs[0].startswith("::warning::")

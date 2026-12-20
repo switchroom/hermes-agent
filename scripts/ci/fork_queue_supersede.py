@@ -15,6 +15,9 @@ step of this run's ``detect`` job does it through the API: it cancels every unfi
 started before this run (a lower run id), on a different commit. The queue holds one
 entry per PR, so such a run belongs to an entry that no longer exists.
 
+``fork-linear-lanes.yml`` runs the same step for its own runs (``WORKFLOW=fork-linear-lanes.yml``);
+each workflow only ever cancels its own runs.
+
 It never touches push, release, nightly, dispatch or pull_request runs, another PR's
 entries, this run, a newer run, or a run of the same commit. A cancelled run proves
 nothing: its gate fails on the cancelled jobs, and the push-reuse proof
@@ -32,7 +35,8 @@ import sys
 from typing import Any, Callable, Mapping
 
 WORKFLOW_FILE = "fork-ci.yml"
-WORKFLOW_PATH = ".github/workflows/fork-ci.yml"
+# The workflows that may run this step; each one cancels only its own runs.
+WORKFLOW_FILES = frozenset({WORKFLOW_FILE, "fork-linear-lanes.yml"})
 QUEUE_REF = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/(?P<base>.+)/pr-(?P<pr>\d+)-[0-9a-f]{40}$")
 # Every status a not-yet-finished run can be listed under.
 ACTIVE_STATUSES = ("queued", "in_progress", "waiting", "pending", "requested")
@@ -56,7 +60,9 @@ def queue_entry(ref: str) -> tuple[str, int] | None:
     return (match["base"], int(match["pr"])) if match else None
 
 
-def superseded(runs: list[Mapping[str, Any]], *, run_id: int, head_ref: str, head_sha: str) -> list[Mapping[str, Any]]:
+def superseded(
+    runs: list[Mapping[str, Any]], *, run_id: int, head_ref: str, head_sha: str, workflow: str = WORKFLOW_FILE,
+) -> list[Mapping[str, Any]]:
     """The unfinished older queue runs of this run's PR and base, on another commit."""
     entry = queue_entry(head_ref)
     if entry is None:
@@ -68,7 +74,7 @@ def superseded(runs: list[Mapping[str, Any]], *, run_id: int, head_ref: str, hea
             isinstance(rid, int)
             and rid < run_id
             and run.get("event") == "merge_group"
-            and run.get("path") == WORKFLOW_PATH
+            and run.get("path") == f".github/workflows/{workflow}"
             and run.get("status") in ACTIVE_STATUSES
             and run.get("head_sha") != head_sha
             and queue_entry(str(run.get("head_branch") or "")) == entry
@@ -77,11 +83,11 @@ def superseded(runs: list[Mapping[str, Any]], *, run_id: int, head_ref: str, hea
     return [found[rid] for rid in sorted(found)]
 
 
-def active_queue_runs(api: Api, repo: str) -> list[Mapping[str, Any]]:
+def active_queue_runs(api: Api, repo: str, workflow: str = WORKFLOW_FILE) -> list[Mapping[str, Any]]:
     runs: list[Mapping[str, Any]] = []
     for status in ACTIVE_STATUSES:
         payload = api(
-            f"repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs"
+            f"repos/{repo}/actions/workflows/{workflow}/runs"
             f"?event=merge_group&status={status}&per_page=100",
             "GET",
         )
@@ -101,6 +107,10 @@ def main(
     repo = env.get("REPO", "")
     head_ref = env.get("HEAD_REF", "")
     head_sha = env.get("HEAD_SHA", "")
+    workflow = env.get("WORKFLOW") or WORKFLOW_FILE
+    if workflow not in WORKFLOW_FILES:
+        log(f"::warning::supersede: {workflow!r} is not a workflow this step serves; nothing cancelled")
+        return 0
     try:
         run_id = int(env.get("RUN_ID", ""))
     except ValueError:
@@ -110,7 +120,9 @@ def main(
         log(f"supersede: {head_ref!r} is not a merge-queue branch; nothing to do")
         return 0
     try:
-        stale = superseded(active_queue_runs(api, repo), run_id=run_id, head_ref=head_ref, head_sha=head_sha)
+        stale = superseded(
+            active_queue_runs(api, repo, workflow), run_id=run_id, head_ref=head_ref, head_sha=head_sha, workflow=workflow,
+        )
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
         log(f"::warning::supersede: could not list queue runs: {exc}")
         return 0
