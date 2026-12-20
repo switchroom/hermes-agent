@@ -178,7 +178,7 @@ def test_upgrade_applicability_reaches_real_upgrade_suite() -> None:
     yaml = pytest.importorskip("hermes_yaml")
     ci = yaml.safe_load((_PATH.parents[2] / ".github/workflows/fork-ci.yml").read_text())
     tests = yaml.safe_load(
-        (_PATH.parents[2] / ".github/workflows/tests.yml").read_text()
+        (_PATH.parents[2] / ".github/workflows/fork-tests.yml").read_text()
     )
     assert (
         ci["jobs"]["tests"]["with"]["upgrade"]

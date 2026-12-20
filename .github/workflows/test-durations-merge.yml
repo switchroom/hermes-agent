@@ -9,7 +9,7 @@ name: Test durations merge
 # restores just one of those, so only one slice's files were ever refreshed
 # and most entries went stale: the cache summed 22,115 file-seconds while
 # the same files measured ~30,000 (runs 41389593152, 41391363871). The
-# slices balance by these durations (fork-ci.yml detect -> tests.yml
+# slices balance by these durations (fork-ci.yml detect -> fork-tests.yml
 # durations_key), so stale entries mean unbalanced slices.
 #
 # This only writes a cache entry; it gates nothing and runs off the CI

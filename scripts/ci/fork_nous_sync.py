@@ -34,6 +34,7 @@ REPO_DEFAULT = "switchroom/hermes-agent"
 CHECK_NAME = "All required checks pass"
 HERE = Path(__file__).resolve().parent
 DISABLED_LIST = HERE / "fork_disabled_workflows.txt"
+COPIES_LIST = HERE / "fork_ci_copies.json"
 WORKFLOW_DIR = ".github/workflows"
 
 
@@ -71,6 +72,18 @@ def new_enabled_workflows(base_files, merged_files, disabled):
     return sorted(merged_files - base_files - disabled)
 
 
+def fork_copies(path=COPIES_LIST):
+    """{upstream CI file: the fork-only copy the fork runs instead of it}."""
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))["copies"]
+
+
+def fork_copies_to_review(cwd, base, head, copies):
+    """Fork copies whose upstream file this merge changed. Alert only: the upstream file merges
+    clean because the fork never edits it, so its change reaches the fork only when ported."""
+    changed = set(git(cwd, "diff", "--name-only", base, head, "--", *copies).splitlines())
+    return sorted(copy for upstream, copy in copies.items() if upstream in changed)
+
+
 def try_merge(cwd, cutoff, out, message):
     base = git(cwd, "rev-parse", "HEAD")
     cutoff = git(cwd, "rev-parse", "--verify", cutoff + "^{commit}")
@@ -89,6 +102,7 @@ def try_merge(cwd, cutoff, out, message):
         return write_result(out, status=status, conflict_files=files,
                             detail=(merged.stderr or merged.stdout)[-400:], **meta)
     head = git(cwd, "rev-parse", "HEAD")
+    meta["fork_copies_to_review"] = fork_copies_to_review(cwd, base, head, fork_copies())
     added = new_enabled_workflows(workflow_files(cwd, base), workflow_files(cwd, head), disabled_names())
     if added:
         return write_result(out, status="new_workflow", new_workflows=added, head=head, **meta)
@@ -143,7 +157,14 @@ def pr_body(result, run_url, repo_url="https://github.com/NousResearch/hermes-ag
         "Clean merge, no conflicts. Lands as a MERGE-method queue entry (temporary ruleset "
         "flip, restored after).\n\n"
         f"Run: {run_url}\n\nAuthor: Ken Thompson.\n"
-    )
+    ) + _copies_note(result.get("fork_copies_to_review") or [])
+
+
+def _copies_note(copies):
+    if not copies:
+        return ""
+    return ("\nFollow-up, not a blocker: Nous changed CI files the fork runs its own copy of. "
+            "Port what applies to: " + ", ".join(f"`{c}`" for c in copies) + ".\n")
 
 
 def gh_json(args, check=True):
@@ -316,6 +337,7 @@ def build_result(art, merge_job, plugins_job, publish_job, run_url):
             "cutoff": merge.get("cutoff"), "commits": merge.get("commits"),
             "conflict_files": merge.get("conflict_files", []),
             "new_workflows": merge.get("new_workflows", []),
+            "fork_copies_to_review": merge.get("fork_copies_to_review", []),
             "pr": publish.get("pr"), "plugins": plugins}
 
 
