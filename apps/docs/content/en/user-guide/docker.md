@@ -835,6 +835,8 @@ docker compose up -d
 Set `HERMES_SKIP_CONFIG_MIGRATION=1` only if you need to inspect or migrate the
 persisted config manually before letting the new image rewrite it.
 
+A container started directly as the `hermes` user (non-root) still migrates its config, but skips the volume ownership walk, the dependency refresh and the default-plugin preflight; set `HERMES_BOOT_DEPENDENCY_REFRESH=1` or `HERMES_BOOT_DEFAULT_PLUGINS=1` to run those two steps there.
+
 ## Skills and credential files
 
 When using Docker as the execution environment (not the methods above, but when the agent runs commands inside a Docker sandbox — see [Configuration → Docker Backend](./configuration.mdx#docker-backend)), Hermes reuses a single long-lived container for all tool calls and automatically bind-mounts the skills directory (`~/.hermes/skills/`) and any credential files declared by skills into that container as read-only volumes. Skill scripts, templates, and references are available inside the sandbox without manual configuration, and because the container persists for the life of the Hermes process, any dependencies you install or files you write stay around for the next tool call.
