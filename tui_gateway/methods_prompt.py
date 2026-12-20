@@ -957,7 +957,7 @@ def _(rid, params: dict) -> dict:
 def _submit_admitted_prompt(
     rid, params, sid, session, text, raw_text, display_kind, display_metadata,
     raw_author, turn_author, hosted_task, hosted_terminal_callback, internal_hosted_submit, hosted_images):
-    """``prompt.submit`` after the slot and attachment checks: busy handling, history cut and dispatch."""
+    """``prompt.submit`` after the slot check: busy handling, history cut and dispatch."""
     # Rewritten every submit: a session alternates app window / HUD / live voice; a stale value misinforms.
     session["client_surface"] = params.get("surface") if params.get("surface") in _CLIENT_SURFACES else ""
     # Live-voice delegations carry the recent spoken transcript for the MODEL INPUT only (the persisted
