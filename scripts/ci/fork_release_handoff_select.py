@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Fork-only: choose the published Agent image a Release Handoff run pins.
+
+``.github/workflows/release-handoff.yml`` runs this in its ``select`` job and hands the
+result to its ``pin-fleet`` job as step outputs (``found``, ``run-id``, ``sha``,
+``run-url``).
+
+``workflow_run`` (a "Fork Agent Image" run on main completed): the image is the
+triggering run's. ``found=true`` only when that run uploaded
+``agent-image-manifest-<head_sha>``, which the publish job does only after the
+exact-SHA CI gate, the push, the digest checks and both attestations passed. A run
+whose publish was skipped (docs-only push, superseded commit, ``publish=false``) ends
+with a notice and pins nothing. This is what the workflow did before.
+
+``schedule`` and ``workflow_dispatch`` (catch-up): a handoff gives up when an earlier
+pin is still open after its 25-minute wait, or on a GitHub outage, and nothing ran it
+again once the blocker cleared (20 Dec 2026: fixes merged to fork main sat unshipped
+for over an hour twice, until someone re-ran a handoff by hand). Catch-up finds the
+newest successful "Fork Agent Image" run on main that published a manifest and pins it
+when it is newer than the Agent that Fleet main pins. It does nothing (``found=false``,
+success) when:
+
+* another Release Handoff run is queued or running (it owns the pin step);
+* an Agent pin PR is open in the Fleet repository (its merge or close is awaited; the
+  next check retries, so catch-up never opens a second pin beside it);
+* Fleet main already pins that revision or a descendant of it.
+
+A pin that diverges from fork main, or any unreadable answer, fails the run, so a real
+stall stays red for the release-chain watchdog. Writes nothing; the token needs only
+``actions: read`` and ``contents: read`` here and public reads of the Fleet repository.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from typing import Any, Callable, Mapping
+
+IMAGE_WORKFLOW = "fork-agent-image.yml"
+HANDOFF_WORKFLOW = "release-handoff.yml"
+FLEET_REPO = "switchroom/switchroom"
+FLEET_MANIFEST = "release/agent-image-manifest.json"
+PIN_BRANCH_RE = re.compile(r"^release/pin-agent-[0-9a-f]{8}$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+RUN_ID_RE = re.compile(r"^[1-9][0-9]*$")
+# Fork Agent Image publishes on these events only (pull requests never publish).
+PUBLISHING_EVENTS = {"push", "workflow_dispatch"}
+# Newest successful image runs inspected for a manifest. Most main pushes publish, so the
+# newest published image is normally the first or second run.
+CANDIDATE_RUNS = 30
+READ_ATTEMPTS = 3
+
+Api = Callable[[str], Any]
+
+
+def gh_api(path: str) -> Any:
+    """GET one REST path through ``gh``; bounded retries for 5xx, rate limits and network errors."""
+    for attempt in range(READ_ATTEMPTS):
+        result = subprocess.run(
+            ["gh", "api", path], capture_output=True, text=True, encoding="utf-8", check=False, timeout=60
+        )
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+        err = result.stderr.strip()
+        transient = re.search(r"HTTP (5\d\d|429)|rate limit|timeout|timed out|connection", err, re.IGNORECASE)
+        if not transient or attempt == READ_ATTEMPTS - 1:
+            raise RuntimeError(err or f"gh api {path} failed")
+        time.sleep(2 ** (attempt + 1))
+    raise AssertionError("unreachable")
+
+
+def notice(message: str) -> None:
+    print(f"::notice title=Release Handoff::{message}", flush=True)
+
+
+def short(sha: str) -> str:
+    return sha[:8]
+
+
+def _list(payload: Any, key: str | None, what: str) -> list[dict[str, Any]]:
+    rows = payload.get(key) if key and isinstance(payload, Mapping) else payload
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError(f"{what} response is malformed")
+    return rows
+
+
+def has_manifest(api: Api, repo: str, run_id: int, sha: str) -> bool:
+    wanted = f"agent-image-manifest-{sha}"
+    rows = _list(api(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"), "artifacts", "artifacts")
+    return any(row.get("name") == wanted and row.get("expired") is False for row in rows)
+
+
+def other_handoff_active(api: Api, repo: str, own_run_id: str) -> int | None:
+    rows = _list(api(f"repos/{repo}/actions/workflows/{HANDOFF_WORKFLOW}/runs?per_page=50"),
+                 "workflow_runs", "handoff runs")
+    for row in rows:
+        if row.get("status") != "completed" and str(row.get("id")) != own_run_id:
+            return int(row["id"])
+    return None
+
+
+def open_pin(api: Api, fleet: str) -> int | None:
+    page = 1
+    while True:
+        rows = _list(api(f"repos/{fleet}/pulls?state=open&base=main&per_page=100&page={page}"), None, "pull requests")
+        for row in rows:
+            head = row.get("head") or {}
+            if PIN_BRANCH_RE.match(str(head.get("ref", ""))) and (head.get("repo") or {}).get("full_name") == fleet:
+                return int(row["number"])
+        if len(rows) < 100:
+            return None
+        page += 1
+
+
+def pinned_revision(api: Api, fleet: str) -> str:
+    payload = api(f"repos/{fleet}/contents/{FLEET_MANIFEST}?ref=main")
+    if not isinstance(payload, Mapping) or payload.get("encoding") != "base64":
+        raise ValueError(f"cannot read {FLEET_MANIFEST} on {fleet} main")
+    manifest = json.loads(base64.b64decode(str(payload.get("content", ""))))
+    revision = manifest.get("revision") if isinstance(manifest, dict) else None
+    if not isinstance(revision, str) or not SHA_RE.match(revision):
+        raise ValueError(f"{fleet} main pins no valid Agent revision: {revision!r}")
+    return revision
+
+
+def newest_published(api: Api, repo: str, pinned: str) -> dict[str, Any] | None:
+    """Newest successful main image run with a manifest, newer runs first; stop at the pinned revision."""
+    rows = _list(api(f"repos/{repo}/actions/workflows/{IMAGE_WORKFLOW}/runs"
+                     f"?branch=main&status=success&per_page={CANDIDATE_RUNS}"), "workflow_runs", "image runs")
+    for row in rows:
+        sha = str(row.get("head_sha", ""))
+        if (row.get("conclusion") != "success" or row.get("event") not in PUBLISHING_EVENTS
+                or row.get("head_branch") != "main"
+                or (row.get("head_repository") or {}).get("full_name") != repo
+                or not SHA_RE.match(sha) or not RUN_ID_RE.match(str(row.get("id", "")))):
+            continue
+        if sha == pinned:
+            return None  # everything listed after this is older than what Fleet already pins
+        if has_manifest(api, repo, int(row["id"]), sha):
+            return row
+    return None
+
+
+def select(env: Mapping[str, str], api: Api) -> dict[str, str]:
+    repo = env["GITHUB_REPOSITORY"]
+    nothing = {"found": "false"}
+    if env.get("EVENT_NAME") == "workflow_run":
+        run_id, sha, url = env.get("SOURCE_RUN_ID", ""), env.get("SOURCE_SHA", ""), env.get("SOURCE_RUN_URL", "")
+        if not RUN_ID_RE.match(run_id) or not SHA_RE.match(sha):
+            raise ValueError(f"workflow_run id {run_id!r} or head_sha {sha!r} is malformed")
+        if not has_manifest(api, repo, int(run_id), sha):
+            notice(f"Run {url} for {sha} uploaded no agent-image-manifest-{sha} (publish skipped); nothing to pin.")
+            return nothing
+        return {"found": "true", "run-id": run_id, "sha": sha, "run-url": url}
+
+    fleet = env.get("FLEET_REPO") or FLEET_REPO
+    busy = other_handoff_active(api, repo, env.get("GITHUB_RUN_ID", ""))
+    if busy is not None:
+        notice(f"Release Handoff run {busy} is queued or running; it pins. Nothing to catch up.")
+        return nothing
+    pin = open_pin(api, fleet)
+    if pin is not None:
+        notice(f"Agent pin #{pin} is open in {fleet}; the next catch-up check runs after it merges or closes.")
+        return nothing
+    pinned = pinned_revision(api, fleet)
+    run = newest_published(api, repo, pinned)
+    if run is None:
+        notice(f"{fleet} main pins Agent {short(pinned)}; no newer published Agent image. Nothing to catch up.")
+        return nothing
+    sha = str(run["head_sha"])
+    ancestry = api(f"repos/{repo}/compare/{pinned}...{sha}?per_page=1")
+    status = ancestry.get("status") if isinstance(ancestry, Mapping) else None
+    if status in ("identical", "behind"):
+        notice(f"{fleet} main pins Agent {short(pinned)}, which already contains {short(sha)}. Nothing to catch up.")
+        return nothing
+    if status != "ahead":
+        raise ValueError(f"Agent {short(sha)} does not descend from Fleet's pinned {short(pinned)} (compare: {status!r})")
+    notice(f"Catching up: Agent {short(sha)} ({run.get('html_url', '')}) is published and newer than "
+           f"the pinned {short(pinned)}; handing it off.")
+    return {"found": "true", "run-id": str(run["id"]), "sha": sha, "run-url": str(run.get("html_url", ""))}
+
+
+def main(env: Mapping[str, str] | None = None, api: Api = gh_api) -> int:
+    env = os.environ if env is None else env
+    try:
+        outputs = select(env, api)
+    except (RuntimeError, ValueError, KeyError, TypeError) as exc:
+        print(f"::error title=Release Handoff::{str(exc).strip()[:500]}", file=sys.stderr, flush=True)
+        return 1
+    lines = "".join(f"{key}={value}\n" for key, value in outputs.items())
+    target = env.get("GITHUB_OUTPUT")
+    if target:
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(lines)
+    else:
+        sys.stdout.write(lines)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
