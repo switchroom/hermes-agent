@@ -40,6 +40,7 @@
       "scripts/fork_generate_pwa_icons.py"
     ],
     "scripts/run_tests_parallel.py": [
+      "scripts/ci/fork_rerun_failed_tests.py",
       "scripts/ci/fork_slice_files.py",
       "scripts/fork_run_tests_parallel.py"
     ]

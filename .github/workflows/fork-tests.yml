@@ -160,15 +160,34 @@ jobs:
         # With the pinned duration cache, scripts/ci/fork_slice_files.py (fork-only) takes this
         # job's slice by timed LPT on that cache and hands it to Nous's runner as a file list.
         # Without it the runner discovers the suite itself and takes its slice.
+        #
+        # One re-run, alone, of the failed files (scripts/ci/fork_rerun_failed_tests.py): the
+        # runner's own in-load retry is off (HERMES_TEST_FILE_RETRIES=0), so a failing file gets
+        # exactly one more attempt, after the slice, on a quiet runner. Each originally failing
+        # test must pass on it; collection/import errors, crashes, timeouts and more than five
+        # failing files are never re-run. A pass is recorded as a flake (warning annotation, job
+        # summary, test-rerun-report-<slice> artifact); anything else keeps the slice red.
         run: |
-          if [ -n "$DURATIONS_KEY" ]; then
-            "$HERMES_PYTHON" scripts/ci/fork_slice_files.py --slice ${{ matrix.slice }}/${{ matrix.slices }} > "$RUNNER_TEMP/slice-files.txt"
-            scripts/run_tests.sh --files-from "$RUNNER_TEMP/slice-files.txt"
-          else
-            scripts/run_tests.sh --slice ${{ matrix.slice }}/${{ matrix.slices }}
+          set -o pipefail
+          log="$RUNNER_TEMP/test-run.log"
+          rc=0
+          {
+            if [ -n "$DURATIONS_KEY" ]; then
+              "$HERMES_PYTHON" scripts/ci/fork_slice_files.py --slice ${{ matrix.slice }}/${{ matrix.slices }} > "$RUNNER_TEMP/slice-files.txt"
+              scripts/run_tests.sh --files-from "$RUNNER_TEMP/slice-files.txt"
+            else
+              scripts/run_tests.sh --slice ${{ matrix.slice }}/${{ matrix.slices }}
+            fi
+          } 2>&1 | tee "$log" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            "$HERMES_PYTHON" scripts/ci/fork_rerun_failed_tests.py --log "$log" --exit-code "$rc" \
+              --report "$RUNNER_TEMP/test-rerun/test-rerun-${{ matrix.slice }}.json" \
+              --label "Run tests (${{ matrix.slice }}, ${{ matrix.slices }})"
           fi
         env:
           DURATIONS_KEY: ${{ inputs.durations_key }}
+          # The re-run above is the one extra attempt; the runner's in-load retry would be a second.
+          HERMES_TEST_FILE_RETRIES: "0"
           # This is the maximum number of test FILES that run together.
           # run_tests_parallel.py starts one pytest subprocess for each file
           # from a single ThreadPoolExecutor, so this value IS the limit. The
@@ -196,6 +215,17 @@ jobs:
           OPENROUTER_API_KEY: ""
           OPENAI_API_KEY: ""
           NOUS_API_KEY: ""
+
+      - name: Upload the failed-test re-run report
+        # Written only when the slice failed: every failing file, its cause and failing tests,
+        # and whether its one re-run passed (a flake) or failed. Machine-readable flake record.
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: test-rerun-report-${{ matrix.slice }}
+          path: ${{ runner.temp }}/test-rerun/
+          retention-days: 30
+          if-no-files-found: ignore
 
       - name: Save per-file duration cache (main only)
         # Only green first-attempt durations are written by the runner, so
