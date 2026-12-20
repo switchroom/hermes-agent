@@ -30,7 +30,7 @@ flowchart LR
   M --> PUSH[push CI 17.7m<br/>same SHA, re-runs everything]
   M --> IMG[Fork Agent Image<br/>build+scan 6m, then WAITS for push CI]
   PUSH -. gate: Image required checks pass .-> IMG
-  IMG --> HO[Release Handoff<br/>pin PR, waits for Fleet merge ~13m]
+  IMG --> HO[Release Handoff<br/>pin PR, waited for Fleet merge ~13m in the writer group]
   HO --> FL[Fleet pin PR CI, then Fleet image]
 ```
 
@@ -44,8 +44,9 @@ flowchart LR
   M --> IMG[Fork Agent Image<br/>build+scan 6m]
   PUSH -- gate green in ~2m --> IMG
   M --> LB[fork-lint-baseline<br/>cache only, off critical path]
-  IMG --> HO[Release Handoff]
+  IMG --> HO[Release Handoff pin-fleet<br/>supersedes an older unqueued pin, returns once armed]
   HO --> FL[Fleet pin PR CI, then Fleet image]
+  HO -.-> WP[watch-pin<br/>Fleet merge wait, outside the writer group]
   NIGHT[nightly Fork CI, full] -. backstop, refreshes caches and durations .-> M
 ```
 
@@ -73,8 +74,10 @@ under most PRs, 2 of 13 queue runs would have reused. The four entries queued al
 December all had the PR's tree; three changed nothing under `.github/` (the fourth was a Nous sync,
 which always runs in full).
 
-Release Handoff starts about 1 s after the image run completes. Its 13 minutes are the pin-PR wait for
-the Fleet merge (`open-agent-pin-pr.py`), which is not on the path to the Fleet image, so it is left alone.
+Release Handoff starts about 1 s after the image run completes. Its writer job (`pin-fleet`,
+`open-agent-pin-pr.py --phase open`) now returns once the pin is armed, after closing an older open pin
+the new revision contains unless that pin is queued or armed and green; the 12-minute wait for the Fleet
+merge runs in `watch-pin`, outside the one-writer group, so the next release no longer queues behind it.
 
 ## Fork copies of upstream CI files
 

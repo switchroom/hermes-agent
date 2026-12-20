@@ -53,13 +53,20 @@ class FakeGitHub:
         self.run_jobs: dict[int, list[dict[str, Any]]] = {}
         self.pin_revisions: dict[str, str] = {}  # pin PR head sha -> the Agent revision it pins
         self.queued: set[int] = set()
+        self.armed: dict[int, str] = {}  # pin number -> merge state, for pins armed for auto-merge
         self.graphql_calls: list[str] = []
 
     def graphql(self, query: str) -> Any:
         self.graphql_calls.append(query)
         number = int(query.split("pullRequest(number:", 1)[1].split(")", 1)[0])
         assert 'repository(owner:"switchroom",name:"switchroom")' in query
-        return {"data": {"repository": {"pullRequest": {"isInMergeQueue": number in self.queued}}}}
+        assert "isInMergeQueue mergeStateStatus autoMergeRequest{enabledAt}" in query
+        armed = number in self.armed
+        return {"data": {"repository": {"pullRequest": {
+            "isInMergeQueue": number in self.queued,
+            "mergeStateStatus": self.armed.get(number, "BLOCKED"),
+            "autoMergeRequest": {"enabledAt": "then"} if armed else None,
+        }}}}
 
     def __call__(self, path: str) -> Any:
         self.calls.append(path)
@@ -154,6 +161,16 @@ def test_catch_up_never_hands_off_past_a_pin_in_the_merge_queue(gh: FakeGitHub) 
     assert not any("/compare/" in path and path.startswith(f"repos/{REPO}/compare/{NEW}") for path in gh.calls)
 
 
+@pytest.mark.parametrize("state,blocks", [("CLEAN", True), ("UNSTABLE", True), ("UNKNOWN", True),
+                                          ("BLOCKED", False), ("DIRTY", False)])
+def test_catch_up_waits_for_an_armed_green_pin_but_not_a_running_or_failed_one(
+        gh: FakeGitHub, state: str, blocks: bool) -> None:
+    # The opener supersedes an armed pin only while its checks run or failed (or it conflicts).
+    gh.pulls, gh.pin_revisions, gh.armed = [pin_pr(684, NEW)], {OPEN_PIN_HEAD: NEW}, {684: state}
+    gh.image_runs, gh.manifests = [image_run(13, NEWER)], {13}
+    assert select(catch_up_env(), gh)["found"] == ("false" if blocks else "true")
+
+
 @pytest.mark.parametrize("status", ["identical", "behind"])
 def test_catch_up_leaves_an_open_pin_that_already_carries_the_image(gh: FakeGitHub, status: str) -> None:
     gh.pulls, gh.pin_revisions = [pin_pr(687, NEWER)], {OPEN_PIN_HEAD: NEWER}
@@ -188,6 +205,8 @@ def test_a_pin_branch_from_a_fork_of_the_fleet_repo_does_not_block(gh: FakeGitHu
     [{"name": "Choose the Agent image to pin", "status": "in_progress"}],
     [{"name": "Choose the Agent image to pin", "status": "completed"},
      {"name": "Pin Agent in hermes-fleet", "status": "queued"}],  # waiting for the writer group
+    [{"name": "Choose the Agent image to pin", "status": "completed"},
+     {"name": "Something renamed", "status": "completed"}],  # no finished pin job listed: active
 ])
 def test_catch_up_does_nothing_while_another_handoff_chooses_or_pins(gh: FakeGitHub, jobs: list) -> None:
     gh.handoff_runs.append({"id": 899, "status": "in_progress"})
