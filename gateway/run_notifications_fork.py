@@ -1,72 +1,8 @@
-"""Fork-only completion/watch notification helpers behind one-line calls in ``run_notifications``."""
+"""Fork-only completion notification helper behind a one-line call in ``run_notifications``."""
 
 from __future__ import annotations
 
-import asyncio
-import logging
 from typing import Any
-
-from gateway.session_automation import completion_consumed
-
-logger = logging.getLogger(__name__)
-
-
-async def local_watch_session_missing(runner: Any, source: Any, evt: dict) -> bool:
-    """True when a LOCAL watch notification has no canonical session to enter (orphan producer).
-
-    Canonical local conversations still enter the existing guarded FIFO, even after their last
-    viewer detached."""
-    from gateway.session_authorities import active_authority
-    from gateway.session_persistence import authority_persistence
-
-    authority = active_authority(runner)
-    if authority is None or await asyncio.to_thread(
-            authority_persistence(authority).sessions.get, source.chat_id) is None:
-        logger.debug(
-            "Dropping local watch notification with no session authority for session %s",
-            evt.get("session_id", "unknown"),
-        )
-        return True
-    return False
-
-
-def _preflight_state(runner: Any) -> tuple[dict, dict]:
-    """The route-keyed preflight counters; created lazily because a runner built without the
-    enqueue path (tests flushing a batch directly) never had them."""
-    return (runner.__dict__.setdefault("_completion_batch_preflights", {}),
-            runner.__dict__.setdefault("_completion_batch_preflight_ready", {}))
-
-
-async def await_completion_preflights(runner: Any, key: tuple) -> None:
-    """Keep a route together until every started preflight has decided its profile policy."""
-    pending, ready = _preflight_state(runner)
-    while pending.get(key, 0):
-        await ready.setdefault(key, asyncio.Event()).wait()
-
-
-async def completion_event_surfaces(runner: Any, evt: dict, route_key: tuple) -> bool:
-    """Count the pending policy check so the batch waits for all producers on this route.
-
-    A successful caller enqueues before its next await, so the woken flush sees its entry.
-    """
-    from agent.completion_notices.rendering import should_surface_notification
-    from gateway.run_profile_home import completion_event_scope_or_refuse
-
-    runner._completion_batch_preflights[route_key] = runner._completion_batch_preflights.get(route_key, 0) + 1
-    try:
-        scope = await completion_event_scope_or_refuse(runner, evt, "process completion")
-        if scope is None:
-            return False
-        async with scope:
-            return bool(should_surface_notification(evt))
-    finally:
-        remaining = runner._completion_batch_preflights[route_key] - 1
-        if remaining:
-            runner._completion_batch_preflights[route_key] = remaining
-        else:
-            runner._completion_batch_preflights.pop(route_key)
-            if ready := runner._completion_batch_preflight_ready.pop(route_key, None):
-                ready.set()
 
 
 def handed_off_watcher(session: Any, watcher: dict) -> dict:

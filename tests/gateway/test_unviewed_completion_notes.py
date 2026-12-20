@@ -66,7 +66,7 @@ async def test_one_claim_drains_the_ready_snapshot_in_order(tmp_path, monkeypatc
                 _human(authority, ref, f'human-{i}', f'item-{i}')
             else:
                 kind = 'async_delegation' if i % 2 else 'completion'
-                await _deliver(runner, authority, ref, (kind, f'item-{i}', i + 1))  # a completion's process start must be positive
+                await _deliver(runner, authority, ref, (kind, f'item-{i}', i))
         live = authority.sessions[ref.session_id]
         claimed, _ = await authority._claim_next(ref, live)
         text = claimed['payload']['text']
@@ -119,7 +119,7 @@ async def test_separately_admitted_results_run_as_one_turn(tmp_path, monkeypatch
         seen = _turns(runner, authority, target)
         for i in range(10):
             kind = 'async_delegation' if i % 2 else 'completion'
-            await _deliver(runner, authority, ref, (kind, f'job-{i}', i + 1))
+            await _deliver(runner, authority, ref, (kind, f'job-{i}', i))
         await authority._drain(ref)
         assert seen == [('\n\n'.join(f'[finished] RESULT_job-{i}' for i in range(10)), 0)]
         assert [r['outcome'] for r in _admissions(authority, ref)] == ['completed'] * 10
