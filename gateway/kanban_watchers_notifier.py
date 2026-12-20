@@ -632,9 +632,6 @@ class _KanbanNotification:
         mode = sub.get("delivery_mode") or "notify"
         self.wake_agent = mode in ("notify+wake", "wake")
         self.send_passive = mode != "wake"
-        # Wake-only, but the destination chat is mid-turn: its wake reply waits for that turn, so
-        # the plain notice goes out now (see ``_send_passive_while_busy``).
-        self.passive_for_busy = False
         self.run_summaries: dict = d.get("run_summaries") or {}
         # Worker handoff carried into the synthetic wake turn so the woken
         # creator doesn't re-decompose work already on the board.
@@ -719,8 +716,6 @@ class _KanbanNotification:
             synth += "\n" + t("gateway.kanban.wake.handoff", summary=self.wake_handoff)
         if self.wake_review_detail:
             synth += "\n" + t("gateway.kanban.wake.review_detail", reason=self.wake_review_detail)
-        if self.passive_for_busy:
-            synth += "\n" + t("gateway.kanban.wake.notice_already_sent")
         self.synth = synth + "\n\n" + t("gateway.kanban.wake.guidance")
 
     def _log_woke(self) -> None:
@@ -750,13 +745,27 @@ class _KanbanNotification:
         source = SessionSource(platform=self.plat, chat_id=self.sub["chat_id"], profile=served_profile)
         return _async_profile_runtime_scope(runner._resolve_profile_home_for_source(source))
 
-    def _push_wake_source(self):
-        """The creator's ``SessionSource`` for a push-adapter wake."""
-        from gateway.session import SessionSource
+    async def wake(self) -> None:
+        """Wake the creator session (raises on failure): push adapters get a full SessionSource, non-push a raw self-post."""
+        from gateway.wake import deliver_wake
         sub = self.sub
+        if not self.is_push_adapter:
+            # A served profile's raw-session wake runs in THAT profile's scope, in-process: the
+            # shared listener's /p/<profile>/ self-post would need the profile's own
+            # API_SERVER_KEY, which a route-only profile legitimately does not have, and an
+            # unprefixed self-post would resume the session in the DEFAULT profile's store.
+            async with self._owner_scope():
+                await deliver_wake(self.adapter, text=self.synth, session_id=self.session_key,
+                                   profile=self._served_wake_profile(),
+                                   notification_category="diagnostic" if self.wake_diagnostic else "result")
+            self._log_woke()
+            return
+        from gateway.session import SessionSource
         # Rebuild the creator's real session scope from the persisted chat_type:
         # build_session_key() keys DMs differently from group/thread, so a
         # hardcoded "group" mis-routed DM/thread creators into a fresh session.
+        # Legacy rows may carry chat_type in delivery_metadata; last resort is
+        # "group". A mismatch only degrades to a fresh session.
         # Legacy rows written before the column existed may still carry chat_type in delivery_metadata
         # (#60600 rows) — fall back to that, then to "group" (the historical default that suits the
         # dashboard/group flows). handle_message() get_or_create_session's the target, so a mismatch only
@@ -775,53 +784,6 @@ class _KanbanNotification:
             parent_chat_id=_delivery_meta.get("parent_chat_id"),
         )
         _source._transport_adapter_ref = weakref.ref(self.adapter)
-        return _source
-
-    async def _destination_busy(self) -> bool:
-        """Whether the wake's destination session is running a turn right now (False when unknown).
-
-        A push wake is committed to the session FIFO and runs only after that turn ends, so a
-        wake-only subscription would otherwise hold the notice for the whole turn.
-        """
-        try:
-            source = self._push_wake_source()
-            from gateway.run import _async_profile_runtime_scope
-            async with _async_profile_runtime_scope(self.runner._resolve_profile_home_for_source(source)):
-                key = self.runner._session_key_for_source(source)
-            return bool(key) and key in self.runner._running_agents
-        except Exception as exc:  # health: allow BLE001 -- best-effort probe: unknown keeps wake-only delivery
-            logger.debug("kanban notifier: busy check for %s failed: %s", self.task_id, exc)
-            return False
-
-    async def _send_passive_while_busy(self) -> None:
-        """Wake-only push subscription whose chat is mid-turn: send the plain notices now.
-
-        The wake still queues behind the turn (busy_input_mode and Stop are untouched); the
-        recorded ping checkpoint keeps a wake retry from resending them.
-        """
-        if self.send_passive or not self.wake_agent or not self.is_push_adapter:
-            return
-        if not any(ev.kind in _EVENT_FORMATTERS and ev.kind != "checkpoint"
-                   and ev.id > self.sub.get("last_ping_event_id", 0) for ev in self.d["events"]):
-            return
-        if await self._destination_busy():
-            self.send_passive = self.passive_for_busy = True
-
-    async def wake(self) -> None:
-        """Wake the creator session (raises on failure): push adapters get a full SessionSource, non-push a raw self-post."""
-        from gateway.wake import deliver_wake
-        if not self.is_push_adapter:
-            # A served profile's raw-session wake runs in THAT profile's scope, in-process: the
-            # shared listener's /p/<profile>/ self-post would need the profile's own
-            # API_SERVER_KEY, which a route-only profile legitimately does not have, and an
-            # unprefixed self-post would resume the session in the DEFAULT profile's store.
-            async with self._owner_scope():
-                await deliver_wake(self.adapter, text=self.synth, session_id=self.session_key,
-                                   profile=self._served_wake_profile(),
-                                   notification_category="diagnostic" if self.wake_diagnostic else "result")
-            self._log_woke()
-            return
-        _source = self._push_wake_source()
         from gateway.run import _async_profile_runtime_scope
         if self.sub_profile and getattr(getattr(self.runner, "config", None), "multiplex_profiles", False):
             from hermes_cli.profiles import profile_exists
@@ -992,7 +954,6 @@ class _KanbanNotification:
             if self.send_passive and any(ev.kind in _TITLED_KINDS for ev in self.d["events"]):
                 # In the subscriber's scope (to_thread copies it): that profile's plugins answer.
                 self.ping_title = await asyncio.to_thread(_task_link, self.task, self.board_slug) or self.title
-            await self._send_passive_while_busy()
             if not await self._send_pings():
                 return
             # All text pings delivered (or skipped for non-push / wake-only).

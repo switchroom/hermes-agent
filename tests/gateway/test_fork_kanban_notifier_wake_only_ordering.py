@@ -145,10 +145,10 @@ def test_wake_only_completion_still_uploads_artifacts_once(tmp_path, monkeypatch
     assert len(uploads) == 1, "artifacts must not re-upload on a wake retry"
 
 
-# --- HF-824: a wake-only notice must not wait behind the destination's running turn ---
+# --- A busy destination chat changes nothing: the subscription's delivery mode decides ---
 
 _SUMMARY = (
-    "**Delivered**\nThe notifier now sends the plain notice while the chat is busy.\n\n"
+    "**Delivered**\nThe notifier sends the plain notice at once.\n\n"
     "**Evidence**\nPR and CI links.\n\n**Remaining**\nNothing"
 )
 
@@ -164,71 +164,51 @@ def _mark_destination_busy(monkeypatch, runner):
     return key
 
 
-def test_wake_only_busy_destination_sends_plain_notice_now(tmp_path, monkeypatch):
-    """Busy chat: the plain notice (with the summary's first section) is sent right away,
-    and the wake is still queued for after the turn, told the notice already went out."""
-    monkeypatch.setenv("HERMES_KANBAN_DB", str(tmp_path / "wake-busy.db"))
+def test_notify_wake_busy_destination_gets_notice_now_and_a_plain_wake(tmp_path, monkeypatch):
+    """The stock chat default: the plain notice (with the summary's first section) goes out at
+    once, whatever the chat is doing, and the wake is queued with the stock prompt."""
+    monkeypatch.setenv("HERMES_KANBAN_DB", str(tmp_path / "notify-wake-busy.db"))
     kb.init_db()
-    tid = _make_completed_task("wake", summary=_SUMMARY)
+    tid = _make_completed_task("notify+wake", summary=_SUMMARY)
 
     adapter = RecordingAdapter()
     runner = _make_runner(adapter)
     _mark_destination_busy(monkeypatch, runner)
     asyncio.run(_run_one_notifier_tick(monkeypatch, runner))
 
-    assert len(adapter.sent) == 1, "a busy wake-only chat gets the plain notice immediately"
+    assert len(adapter.sent) == 1, "the plain notice is sent immediately"
     text = adapter.sent[0]["text"]
     assert tid in text
-    assert "The notifier now sends the plain notice while the chat is busy." in text
+    assert "The notifier sends the plain notice at once." in text
     assert "**Evidence**" not in text, "only the first section, not the whole summary"
     assert len(adapter.handled) == 1, "the wake is still delivered (queued behind the turn)"
-    wake_text = adapter.handled[0].text
-    assert "already got the plain notice" in wake_text
+    assert "already got the plain notice" not in adapter.handled[0].text
     assert _unseen_terminal_events(tid) == []
 
 
-def test_wake_only_idle_destination_still_sends_no_ping(tmp_path, monkeypatch):
-    """Idle chat: unchanged single-message behaviour (the wake reply is the notice)."""
-    monkeypatch.setenv("HERMES_KANBAN_DB", str(tmp_path / "wake-idle.db"))
+def test_wake_only_busy_destination_still_sends_no_ping(tmp_path, monkeypatch):
+    """An explicit wake-only subscription stays wake-only while its chat is mid-turn: no busy
+    probe turns it into a ping, and the wake prompt is not told one was sent."""
+    monkeypatch.setenv("HERMES_KANBAN_DB", str(tmp_path / "wake-busy.db"))
     kb.init_db()
     _make_completed_task("wake", summary=_SUMMARY)
 
     adapter = RecordingAdapter()
     runner = _make_runner(adapter)
-    monkeypatch.setattr(GatewayRunner, "_running_agents", {"agent:main:telegram:dm:other": object()},
-                        raising=False)
-    asyncio.run(_run_one_notifier_tick(monkeypatch, runner))
-
-    assert adapter.sent == []
-    assert len(adapter.handled) == 1
-    assert "already got the plain notice" not in adapter.handled[0].text
-    assert "The notifier now sends the plain notice while the chat is busy." in adapter.handled[0].text
-
-
-def test_wake_only_busy_ping_not_resent_on_wake_retry(tmp_path, monkeypatch):
-    """The early notice is checkpointed: a failed wake retries without a second ping."""
-    monkeypatch.setenv("HERMES_KANBAN_DB", str(tmp_path / "wake-busy-retry.db"))
-    kb.init_db()
-    tid = _make_completed_task("wake", summary=_SUMMARY)
-
-    adapter = FailingWakeAdapter()
-    runner = _make_runner(adapter)
     _mark_destination_busy(monkeypatch, runner)
     asyncio.run(_run_one_notifier_tick(monkeypatch, runner))
-    assert len(adapter.sent) == 1
-    assert len(_unseen_terminal_events(tid)) == 1, "failed wake is retried"
 
-    runner._running = True
-    asyncio.run(_run_one_notifier_tick(monkeypatch, runner))
-    assert len(adapter.handled) == 2, "wake retried"
-    assert len(adapter.sent) == 1, "the notice is not sent twice"
+    assert adapter.sent == [], "wake-only mode must not send a text ping"
+    assert len(adapter.handled) == 1
+    assert "already got the plain notice" not in adapter.handled[0].text
+    assert "The notifier sends the plain notice at once." in adapter.handled[0].text
 
 
 def test_first_section_takes_heading_and_its_body():
     from gateway.kanban_watchers_notifier import _first_section
 
     assert _first_section(_SUMMARY) == (
-        "**Delivered**\nThe notifier now sends the plain notice while the chat is busy.")
+        "**Delivered**\nThe notifier sends the plain notice at once.")
     assert _first_section("# Done\n\nAll good.\n## Next\nmore") == "# Done\n\nAll good."
     assert _first_section("plain one-liner") == "plain one-liner"
     assert _first_section("**Delivered**") == "**Delivered**"
