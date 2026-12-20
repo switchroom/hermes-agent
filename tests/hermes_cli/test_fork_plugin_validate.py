@@ -110,7 +110,7 @@ class TestCapabilityProbe:
 
         monkeypatch.setattr(plugin_validate.subprocess, "run", fake_run)
         recorded, error = plugin_validate._run_capability_probe(
-            d, dict(BASE_MANIFEST), selected_python
+            d, dict(BASE_MANIFEST), ([str(selected_python)], {})
         )
 
         assert calls["command"][0] == str(selected_python)

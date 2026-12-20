@@ -1416,7 +1416,7 @@ def _plan_execution(
     # remap to /workspace instead of discarding it. Mount equality is part of
     # the unusable check so /mnt and /srv are not left as the container cwd.
     if _is_container_backend(env_type) and _is_unusable_container_cwd(cwd, mounted_host=host_cwd):
-        remapped = "/workspace" if _is_mounted_host_cwd(cwd, host_cwd) else config["cwd"]
+        remapped = "/workspace" if host_cwd else config["cwd"]
         if cwd != remapped:
             logger.info(
                 "Remapping host/relative cwd override %r for %s backend "
