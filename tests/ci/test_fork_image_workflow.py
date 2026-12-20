@@ -39,6 +39,10 @@ class ForkImageWorkflowTests(unittest.TestCase):
             build = next(i for i, step in enumerate(steps)
                          if str(step.get("uses", "")).startswith("docker/build-push-action@"))
             self.assertLess(stamp, build)
+            checkout = next(step for step in steps
+                            if str(step.get("uses", "")).startswith("actions/checkout@"))
+            # The release identity needs ancestry and tags; a shallow clone stamps "unknown".
+            self.assertEqual(checkout.get("with", {}).get("fetch-depth"), 0, name)
             self.assertIn('--commit "$GITHUB_SHA"', steps[stamp]["run"])
             self.assertIn("--update-mechanism external", steps[stamp]["run"])
             self.assertTrue(any('stamp["commit"] == os.environ["EXPECTED_REVISION"]'
@@ -65,12 +69,23 @@ class ForkImageWorkflowTests(unittest.TestCase):
                 for module in ROOT.glob("*.py"):
                     shutil.copy2(module, context / module.name)
                 env = {key: value for key, value in os.environ.items()
-                       if not key.startswith("PYTHON")}
+                       if not key.startswith(("PYTHON", "GIT_"))}
                 env.update({key: str(value) for key, value in step.get("env", {}).items()})
                 env["GITHUB_SHA"] = SHA
+                git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                       "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+                for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "release"],
+                             ["tag", "v1.2.3"], ["commit", "-q", "--allow-empty", "-m", "dev"]):
+                    subprocess.run([*git, *args], cwd=context, env=env, check=True,
+                                   capture_output=True, text=True)
                 subprocess.run(["bash", "-c", step["run"]], cwd=context, env=env, check=True,
                                capture_output=True, text=True)
-                self.assertTrue((context / "install-stamp.json").is_file())
+                stamp = json.loads((context / "install-stamp.json").read_text(encoding="utf-8"))
+                # /api/status reports baseVersion; a null one reads "unknown" and
+                # version-gated clients (Hermes Mobile push pairing) refuse the server.
+                self.assertEqual(stamp["baseVersion"], "1.2.3", name)
+                self.assertEqual(stamp["distance"], 1, name)
+                self.assertEqual(stamp["commit"], SHA, name)
                 bytecode = sorted(str(path.relative_to(context)) for path in context.rglob("*.pyc"))
                 self.assertEqual(bytecode, [], name)
 
