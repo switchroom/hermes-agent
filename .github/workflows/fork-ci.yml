@@ -397,7 +397,7 @@ jobs:
     needs: detect
     if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['upstream-ancestry'] }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     permissions:
       contents: read
     steps:
@@ -413,10 +413,11 @@ jobs:
           sparse-checkout-cone-mode: false
       # Retried with backoff. If it still fails the guard falls back to what the fork's own
       # graph can prove, so a GitHub hiccup cannot fail an ordinary queue entry.
+      # Each attempt is time-limited so a hung fetch cannot run the job into its own timeout.
       - name: Fetch NousResearch main (commit graph only)
         run: |
           for delay in 5 15 45 0; do
-            if git fetch --no-tags --filter=tree:0 --quiet \
+            if timeout 120 git fetch --no-tags --filter=tree:0 --quiet \
                 https://github.com/NousResearch/hermes-agent.git \
                 +refs/heads/main:refs/remotes/upstream/main; then
               exit 0
