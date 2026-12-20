@@ -77,6 +77,15 @@ def _unresolved_on_crash_sweep(attribute: str) -> str:
             "board: str | None = None, failure_limit: int | None = None) -> list[str]`")
 
 
+def _undefined(name: str) -> str:
+    return f"Name `{name}` used when not defined"
+
+
+_UNRESOLVED = "unresolved-reference"
+# Nous's split TUI modules run in ``tui_gateway.server``'s namespace (``bind_module``), so ty cannot
+# see these names from the module that uses them.
+_TUI_SERVER_NAMES = ("_stdio_transport", "_transport_auth_user_id", "current_transport")
+
 # (path, ty rule, message) of type errors Nous main carries on its own lines.
 TY_GRANDFATHERED: frozenset[tuple[str, str, str]] = frozenset({
     ("gateway/platforms/api_server.py", "missing-union-attribute", _not_on_none("json_response")),
@@ -97,8 +106,11 @@ TY_GRANDFATHERED: frozenset[tuple[str, str, str]] = frozenset({
     ("hermes_cli/kanban_db_dispatch.py", _MIXIN, _unresolved_on_crash_sweep("_last_rate_limited")),
     ("persistence/sqlite/conversation/_store/timeline.py", "invalid-argument-type",
      "Argument expression after ** must be a mapping type: Found `dict[str, Any] | list[Any]`"),
-    ("plugins/context_engine/__init__.py", "unresolved-reference", "Name `ContextEngine` used when not defined"),
-    ("plugins/cron_providers/__init__.py", "unresolved-reference", "Name `CronScheduler` used when not defined"),
+    ("plugins/context_engine/__init__.py", _UNRESOLVED, _undefined("ContextEngine")),
+    ("plugins/cron_providers/__init__.py", _UNRESOLVED, _undefined("CronScheduler")),
+    *((path, _UNRESOLVED, _undefined(name))
+      for path in ("tui_gateway/methods_session.py", "tui_gateway/session_registry.py")
+      for name in _TUI_SERVER_NAMES),
 })
 
 
