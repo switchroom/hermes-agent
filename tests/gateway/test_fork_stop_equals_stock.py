@@ -45,9 +45,9 @@ def registry(monkeypatch):
 def _job(registry, tmp_path, *, owner, session_key):
     """A background job of the chat: it runs until its ``finish`` file appears, then prints a result."""
     ready, finish = (tmp_path / (name + uuid.uuid4().hex) for name in ('ready-', 'finish-'))
-    code = ('import pathlib,time; pathlib.Path({ready!r}).touch()\n'
-            'while not pathlib.Path({finish!r}).exists(): time.sleep(0.05)\n'
-            'print("JOB_RESULT_OK")').format(ready=str(ready), finish=str(finish))
+    code = (f'import pathlib,time; pathlib.Path({str(ready)!r}).touch()\n'
+            f'while not pathlib.Path({str(finish)!r}).exists(): time.sleep(0.05)\n'
+            'print("JOB_RESULT_OK")')
     job = registry.spawn_local('exec ' + shlex.join([sys.executable, '-c', code]), cwd=str(tmp_path),
                                task_id=owner, owner_task_id=owner, session_key=session_key)
     wait_until(ready.exists, timeout=20, what='background job ready')
