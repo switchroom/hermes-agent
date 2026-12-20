@@ -3654,11 +3654,8 @@ class GatewayRunner(
         # #98619: an admitted API turn carries its session-id provenance; other platforms leave it unset.
         from gateway.session_api_turn import api_session_vars
         _history_delivery = api_session_vars().get("session_history_delivery")
-        from gateway.session_policy import policy_for_source
-        policy = policy_for_source(self, context.source)
         return set_session_vars(
             platform=source.platform.value,
-            source=policy.platform if policy is not None else "",
             chat_id=source.chat_id,
             chat_type=str(source.chat_type) if source.chat_type else "",
             chat_name=source.chat_name or "",
