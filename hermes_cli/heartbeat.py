@@ -84,9 +84,6 @@ class HeartbeatState:
     @classmethod
     def from_json(cls, raw: str) -> HeartbeatState:
         data = json.loads(raw)
-        if (data.get("origin") or "user") != "user":
-            # Retired house managed active-work check (HF-803): a saved row reads as cleared and never fires.
-            data["status"] = "cleared"
         return cls(**{name: coerce(data.get(name) or default) for name, (coerce, default) in _STATE_FIELDS.items()})
 
     def is_due(self, now: Optional[float] = None) -> bool:
