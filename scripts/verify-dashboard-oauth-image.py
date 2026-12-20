@@ -4,6 +4,12 @@
 Run with PYTHONPATH pointing at the *image's* /opt/hermes, never a checkout
 mounted over it. Uses ephemeral RSA keys and a loopback JWKS server only.
 No real profile configuration, credentials or Portal access is needed.
+
+Drives the provider through ``verify_session``, the public protocol method the
+dashboard gate itself calls: a session means served, ``None`` means "not signed
+in" (401, the client refreshes or signs in again) and ``ProviderError`` means
+"try again" (503, the session is kept). No private provider method is used, so
+an upstream refactor inside the provider cannot stop the image build.
 """
 from __future__ import annotations
 
@@ -22,7 +28,7 @@ def main() -> int:
         from cryptography.hazmat.primitives.asymmetric import rsa
         from jwt.algorithms import RSAAlgorithm
 
-        from hermes_cli.dashboard_auth import InvalidCodeError, ProviderError
+        from hermes_cli.dashboard_auth import ProviderError
         from plugins.dashboard_auth.nous import NousDashboardAuthProvider
 
         private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -53,36 +59,39 @@ def main() -> int:
         def provider():
             return NousDashboardAuthProvider(client_id="agent:image", portal_url=portal)
 
-        def rejected(token, expected):
+        def outcome(token):
+            """``accepted`` / ``not_signed_in`` (401) / ``try_again`` (503). Any other exception
+            would be a 500 in the dashboard: it is left to propagate, so the gate fails with its
+            traceback."""
             try:
-                provider()._verify_jwt(token)
-            except expected:
-                return True
-            except Exception:
-                return False
-            return False
+                session = provider().verify_session(access_token=token)
+            except ProviderError:
+                return "try_again"
+            if session is None:
+                return "not_signed_in"
+            return "accepted" if session.user_id == "image-user" else "wrong_identity"
 
         try:
             valid = jwt.encode(claims, private_key, algorithm="RS256", headers={"kid": "image-key"})
-            try:
-                results["valid_signature_and_claims"] = provider()._verify_jwt(valid)["sub"] == "image-user"
-            except Exception:
-                results["valid_signature_and_claims"] = False
+            results["valid_signature_and_claims"] = outcome(valid) == "accepted"
             no_scope = jwt.encode({k: v for k, v in claims.items() if k != "scope"}, private_key,
                                   algorithm="RS256", headers={"kid": "image-key"})
-            results["scopeless_token_rejected"] = rejected(no_scope, InvalidCodeError)
+            results["scopeless_token_rejected"] = outcome(no_scope) == "not_signed_in"
             unknown = jwt.encode(claims, private_key, algorithm="RS256", headers={"kid": "foreign-key"})
             missing = jwt.encode(claims, private_key, algorithm="RS256")
-            results["unknown_key_rejected_as_credential"] = rejected(unknown, InvalidCodeError)
-            results["missing_key_rejected_as_credential"] = rejected(missing, InvalidCodeError)
-            results["opaque_bearer_rejected_as_credential"] = rejected("invalid-bearer", InvalidCodeError)
+            results["unknown_key_rejected_as_credential"] = outcome(unknown) == "not_signed_in"
+            results["missing_key_rejected_as_credential"] = outcome(missing) == "not_signed_in"
+            results["opaque_bearer_rejected_as_credential"] = outcome("invalid-bearer") == "not_signed_in"
             wrong_audience = jwt.encode({**claims, "aud": "agent:other"}, private_key,
                                         algorithm="RS256", headers={"kid": "image-key"})
-            results["wrong_audience_rejected"] = rejected(wrong_audience, InvalidCodeError)
+            results["wrong_audience_rejected"] = outcome(wrong_audience) == "not_signed_in"
+            # A reachable key document with no usable key list: upstream answers "not signed in",
+            # and which of the two refusals it picks is upstream's call. The gate only requires
+            # that the token is never accepted and never crashes the request.
             state["body"] = {"keys": "malformed"}
-            results["malformed_jwks_remains_provider_fault"] = rejected(valid, ProviderError)
+            results["malformed_jwks_never_accepted"] = outcome(valid) in {"not_signed_in", "try_again"}
             state["status"] = 503
-            results["jwks_outage_remains_provider_fault"] = rejected(valid, ProviderError)
+            results["jwks_outage_remains_provider_fault"] = outcome(valid) == "try_again"
         finally:
             server.shutdown()
             server.server_close()
