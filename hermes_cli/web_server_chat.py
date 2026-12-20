@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Optional
 from hermes_cli.profile_env import is_process_home
 from hermes_cli.pty_session import PtySessionRegistry
+from hermes_cli.web_ws_credential_shape import credential_shape_conflict, presents_ticket
 from hermes_constants import apply_subprocess_home_env
 
 # Same logger the code used before extraction (record parity).
@@ -321,24 +322,16 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
             if info.get("issuer"):
                 ws._hermes_auth_identity["issuer"] = info["issuer"]
 
-        internal = ws.query_params.get("internal", "")
-        query_ticket = ws.query_params.get("ticket", "")
-        token = ws.query_params.get("token", "")
         protocol_ticket, protocol_reason = _gateway_ws_ticket_from_subprotocol(ws)
         if protocol_reason == "invalid":
             _reject("invalid ticket subprotocol")
             return "ticket_invalid", "ticket-subprotocol"
-        # Never let a token select precedence over another credential. In
-        # particular, do not consume a ticket until ambiguity is ruled out.
-        query_items = (
-            ws.query_params.multi_items()
-            if hasattr(ws.query_params, "multi_items") else ws.query_params.items()
-        )
-        credential_count = sum(key in {"internal", "ticket", "token"} for key, _ in query_items)
-        if credential_count + bool(protocol_ticket) > 1:
-            _reject("multiple credentials")
+        conflict = credential_shape_conflict(ws.query_params, protocol_ticket)
+        if conflict:
+            _reject(conflict)
             return "credential_conflict", "multiple"
 
+        internal = ws.query_params.get("internal", "")
         if internal:
             if webapp and not allow_internal:
                 _reject("internal: endpoint not allowed")
@@ -350,12 +343,16 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
                 _reject(f"internal: {exc}")
                 return "internal_invalid", "internal"
 
-        ticket = protocol_ticket or query_ticket
-        if ticket:
+        # A presented ticket alone decides: one that fails is refused, never rescued by a
+        # ``?token=`` riding along (Hermes Mobile sends its access token beside the ticket).
+        if presents_ticket(ws.query_params, protocol_ticket):
             consumed = _consume_ws_ticket(ws, _reject, socket, auth_required=True)
-            if consumed is not None:
-                return consumed
+            if consumed is None:
+                _reject("empty ticket")
+                return "ticket_invalid", "ticket"
+            return consumed
 
+        token = ws.query_params.get("token", "")
         if token:
             return _ws_gated_access_token(ws, app, token, _reject, _stamp_identity)
         return "no_credential", "none"
