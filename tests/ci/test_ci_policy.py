@@ -461,8 +461,6 @@ def test_unknown_file_list_keeps_the_label_for_same_repo_prs() -> None:
 def test_upstream_ancestry_guard_runs_where_fork_commits_land(repository, event, expected) -> None:
     selected = _mod.selected_jobs({}, repository, event)
     assert selected["upstream-ancestry"] is expected
-    # It gates the image too, so a squashed sync on main holds the release hand-off.
-    assert _mod.image_selected_jobs(selected)["upstream-ancestry"] is expected
 
 
 def test_reused_main_push_still_checks_upstream_ancestry() -> None:

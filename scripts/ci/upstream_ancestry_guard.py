@@ -8,38 +8,49 @@ fork thousands of commits behind, and the next sync replays every upstream
 commit it already applied. That happened to #412 on 2026-12-20 (Melbourne):
 the merge queue's method was SQUASH.
 
-Two checks, both deterministic and read-only:
+Two checks, both read-only:
 
-``queue``  (merge_group) Fails the merge-queue entry when the queued PR brings
-           NousResearch commits that the queue commit would not contain as
-           ancestors, i.e. the queue is about to squash a sync. Nothing lands.
+``queue``  (merge_group, the only hard gate) Reads the commit graph and fails
+           the merge-queue entry when the queued PR brings NousResearch commits
+           that the queue commit would not contain as ancestors, i.e. the queue
+           is about to squash a sync. Nothing lands. If NousResearch main could
+           not be fetched, an entry still passes when the graph alone proves it
+           brings no foreign ancestry (the queue commit contains the PR head, or
+           every merge in the PR only merges fork main back in); anything else
+           fails, since it cannot be proven safe.
 
-``main``   (push to main, nightly, dispatch) Walks first-parent history to the
-           newest commit whose subject claims a Nous sync of upstream commit X
-           and fails when X is not an ancestor. Red on push blocks the image
-           gate, so no release hand-off happens until the ancestry is repaired.
+``main``   (push to main, nightly, dispatch; alert only with ``--alert-only``)
+           Walks first-parent history to the newest commit whose subject has a
+           sync bot's exact title format and reports loudly when the upstream
+           commit it names is not an ancestor. Subjects are text, so this never
+           holds the image or a release; it tells the operator to repair.
 
-Exit 0 pass, 1 guard failure, 2 usage or git error (fail closed).
+Exit 0 pass (or alert-only), 1 guard failure, 2 usage or git error (fail closed).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
 
-# A subject that claims a sync: mentions Nous together with a sync verb, in
-# either order. Hex tokens in it are the candidate upstream SHAs; only one that
-# resolves to a commit on NousResearch main counts, so stray hex is ignored.
-_SYNC_SUBJECT = re.compile(
-    r"\bnous\b.*\b(?:merge|align|alignment|reconcile|sync|cutoff)\b"
-    r"|\b(?:merge|align|alignment|reconcile|sync)\w*\b.*\bnous(?:research)?\b",
-    re.IGNORECASE,
-)
-_HEX = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
+# The exact titles the sync flows produce (a squash appends " (#N)"); a merge
+# commit of a sync branch names the SHA in the branch. Anything else, including
+# an ordinary PR that ports a newer upstream fix and cites its SHA, is not a claim.
+_SHA = r"(?P<sha>[0-9a-f]{7,40})"
+_SYNC_TITLES = tuple(re.compile(pattern) for pattern in (
+    # scripts/ci/fork_nous_sync.py (fork-nous-sync.yml)
+    rf"^Align with Nous main {_SHA} \(Nous upstream sync, automated\)(?: \(#\d+\))?$",
+    # hermes-fleet-private scripts/reconcile-nous-upstream.py
+    rf"^chore\(core\): reconcile Nous upstream {_SHA}(?: \(#\d+\))?$",
+    # conflict-resolved alignment on a house/reconcile-nous-<sha> branch
+    rf"^Nous alignment: merge NousResearch main {_SHA}(?: \(#\d+\))?$",
+    rf"^Merge pull request #\d+ from [^/\s]+/(?:nous-sync/\d{{8}}-|house/reconcile-nous-){_SHA}$",
+))
 _QUEUE_REF = re.compile(r"(?:refs/heads/)?gh-readonly-queue/[^/]+/pr-(\d+)-[0-9a-f]{40}$")
 WALK_LIMIT = 2000
 
@@ -97,14 +108,12 @@ def latest_claim(cwd: str, head: str, upstream: str, limit: int = WALK_LIMIT) ->
     log = git(cwd, "log", "--first-parent", f"-n{limit}", "--format=%H%x00%s", head).stdout
     for line in log.splitlines():
         commit, _, subject = line.partition("\x00")
-        if not _SYNC_SUBJECT.search(subject):
+        match = next((m for m in (t.match(subject) for t in _SYNC_TITLES) if m), None)
+        if not match:
             continue
-        for token in _HEX.findall(subject):
-            if token.isdigit() or token == commit[: len(token)]:
-                continue
-            sha = resolve(cwd, token)
-            if sha and is_ancestor(cwd, sha, upstream):
-                return Claim(commit=commit, subject=subject, upstream=sha)
+        sha = resolve(cwd, match["sha"])
+        if sha and is_ancestor(cwd, sha, upstream):
+            return Claim(commit=commit, subject=subject, upstream=sha)
     return None
 
 
@@ -127,13 +136,35 @@ def check_main(cwd: str, head: str, upstream: str) -> tuple[bool, str]:
         "upstream commit the PR head actually merged: U=$(git merge-base <PR head> upstream/main); "
         "git commit-tree HEAD^{tree} -p HEAD -p $U (== git merge -s ours $U); verify "
         "git diff --quiet HEAD <new>; land it as a MERGE-method queue entry (a squash of it is "
-        "empty and repairs nothing). Releases stay blocked until then."
+        "empty and repairs nothing)."
     )
+
+
+def graph_proves_no_foreign_ancestry(cwd: str, base: str, queue: str, pr: str) -> str | None:
+    """Why the entry is safe without NousResearch main, or None when it cannot be proven."""
+    if is_ancestor(cwd, pr, queue):
+        return "the queue commit contains the PR head, so no ancestry can be dropped"
+    merges = git(cwd, "rev-list", "--merges", "--parents", f"{base}..{pr}").stdout.split("\n")
+    for line in filter(None, merges):
+        _, _, *others = line.split()
+        if not all(is_ancestor(cwd, parent, base) for parent in others):
+            return None
+    return "every merge in the PR only merges fork main back in"
 
 
 def check_queue(cwd: str, base: str, queue_head: str, pr_head: str, upstream: str,
                 pr: str = "?") -> tuple[bool, str]:
-    shas = resolve_all(cwd, base=base, queue=queue_head, pr=pr_head, upstream=upstream)
+    shas = resolve_all(cwd, base=base, queue=queue_head, pr=pr_head)
+    up_sha = resolve(cwd, upstream)
+    if up_sha is None:
+        proof = graph_proves_no_foreign_ancestry(cwd, shas["base"], shas["queue"], shas["pr"])
+        if proof:
+            return True, f"NousResearch main unavailable; PR #{pr} is safe: {proof}"
+        return False, (
+            f"NousResearch main could not be fetched and PR #{pr} merges commits that are not on "
+            "fork main, so the queue entry cannot be proven to keep upstream ancestry. Re-queue it."
+        )
+    shas["upstream"] = up_sha
     brought = merge_base(cwd, shas["pr"], shas["upstream"])
     if not brought or is_ancestor(cwd, brought, shas["base"]):
         return True, f"PR #{pr} brings no new NousResearch commits"
@@ -163,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="mode", required=True)
     m = sub.add_parser("main")
     m.add_argument("--head", default="HEAD")
+    m.add_argument("--alert-only", action="store_true",
+                   help="report a loss loudly but exit 0: text claims never gate a release")
     q = sub.add_parser("queue")
     q.add_argument("--base", required=True)
     q.add_argument("--queue-head", required=True)
@@ -185,10 +218,13 @@ def main(argv: list[str] | None = None) -> int:
                                   args.upstream, args.pr)
     except GitError as exc:
         print(f"::error title=Upstream ancestry guard::{exc}")
-        return 2
+        return 0 if getattr(args, "alert_only", False) else 2
     print(json.dumps({"mode": args.mode, "ok": ok, "detail": msg}))
     print(("::notice title=Upstream ancestry::" if ok else "::error title=Upstream ancestry::") + msg)
-    return 0 if ok else 1
+    if not ok and (summary := os.environ.get("GITHUB_STEP_SUMMARY")):
+        with open(summary, "a", encoding="utf-8") as out:
+            out.write(f"## Nous upstream ancestry: ACTION NEEDED\n\n{msg}\n")
+    return 0 if ok or getattr(args, "alert_only", False) else 1
 
 
 if __name__ == "__main__":

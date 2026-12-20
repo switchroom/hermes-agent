@@ -388,9 +388,10 @@ jobs:
       commit: ${{ inputs.commit }}
 
   # A Nous sync must land as a true merge so NousResearch main stays an ancestor (#412 was
-  # squashed by the merge queue and lost it). In the queue: fail an entry that would drop
-  # upstream ancestry. On main: fail when the latest sync's upstream commit is not an ancestor,
-  # which also holds the image gate and so the release hand-off. scripts/ci/upstream_ancestry_guard.py
+  # squashed by the merge queue and lost it). In the queue (the only hard gate, commit graph
+  # only): fail an entry that would drop upstream ancestry. On main/nightly/dispatch: alert
+  # loudly when the latest sync's upstream commit is not an ancestor, never fail.
+  # scripts/ci/upstream_ancestry_guard.py
   upstream-ancestry:
     name: Nous upstream ancestry
     needs: detect
@@ -399,38 +400,49 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: read # merge_group: look up the queued PR's head
     steps:
-      # Commit graph only (tree:0): ancestry needs no trees or blobs.
+      # Commit graph only (tree:0) and only the guard's directory: ancestry needs no trees.
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
           fetch-depth: 0
           filter: tree:0
+          sparse-checkout: |
+            scripts/ci/
+          sparse-checkout-cone-mode: false
+      # Retried with backoff. If it still fails the guard falls back to what the fork's own
+      # graph can prove, so a GitHub hiccup cannot fail an ordinary queue entry.
       - name: Fetch NousResearch main (commit graph only)
         run: |
-          git fetch --no-tags --filter=tree:0 --quiet \
-            https://github.com/NousResearch/hermes-agent.git \
-            +refs/heads/main:refs/remotes/upstream/main
+          for delay in 5 15 45 0; do
+            if git fetch --no-tags --filter=tree:0 --quiet \
+                https://github.com/NousResearch/hermes-agent.git \
+                +refs/heads/main:refs/remotes/upstream/main; then
+              exit 0
+            fi
+            [ "$delay" = 0 ] || sleep "$delay"
+          done
+          echo "::warning title=Upstream ancestry::NousResearch main could not be fetched after 4 attempts"
       - name: Queue entry keeps upstream ancestry
         if: github.event_name == 'merge_group'
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
           QUEUE_SHA: ${{ github.event.merge_group.head_sha }}
           QUEUE_REF: ${{ github.event.merge_group.head_ref }}
         run: |
           set -euo pipefail
+          retry() { for d in 5 15 45; do "$@" && return 0; sleep "$d"; done; "$@"; }
           pr=$(python3 scripts/ci/upstream_ancestry_guard.py pr-number --ref "$QUEUE_REF")
-          pr_head=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)
-          git fetch --no-tags --filter=tree:0 --quiet origin "$pr_head"
+          # The queued PR's head: a PR push leaves the queue, so this is the queued commit.
+          retry git fetch --no-tags --filter=tree:0 --quiet origin "+refs/pull/$pr/head:refs/queued-pr"
+          pr_head=$(git rev-parse refs/queued-pr)
           python3 scripts/ci/upstream_ancestry_guard.py queue \
             --base "$BASE_SHA" --queue-head "$QUEUE_SHA" --pr-head "$pr_head" --pr "$pr"
-      - name: Main keeps the latest sync's upstream ancestry
+      - name: Main keeps the latest sync's upstream ancestry (alert only)
         if: github.event_name != 'merge_group'
-        run: python3 scripts/ci/upstream_ancestry_guard.py main --head HEAD
+        continue-on-error: true
+        run: python3 scripts/ci/upstream_ancestry_guard.py main --head HEAD --alert-only
 
   all-checks-pass:
     name: All required checks pass

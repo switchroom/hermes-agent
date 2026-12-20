@@ -68,7 +68,7 @@ def check_queue(h, base, queue, pr_head):
 def test_true_merge_sync_on_main_passes(repo):
     r = repo["repo"]
     merged = g(r, "commit-tree", f"{repo['pr_head']}^{{tree}}", "-p", repo["f1"],
-               "-p", repo["u3"], "-m", f"Merge pull request #7 from o/nous-sync/x-{repo['u3'][:10]}")
+               "-p", repo["u3"], "-m", f"Merge pull request #7 from o/nous-sync/20261214-{repo['u3'][:10]}")
     ok, msg = check_main(repo, merged)
     assert ok, msg
 
@@ -117,16 +117,34 @@ def test_recording_an_older_upstream_than_claimed_still_fails(repo):
 
 
 @pytest.mark.parametrize("subject", [
-    "fix: bump cache key 1234567 (#9)",          # hex but no Nous sync wording
-    "Restore tests to Nous bytes (#10)",          # Nous wording, no SHA
-    "Merge Nous deadbeefcafe into main (#11)",   # SHA that is not on NousResearch main
-    "Align with Nous main 20261214 (#12)",       # all-digit token is a date, not a SHA
+    # Ordinary PRs that port or cite a newer upstream commit (#87 and KEN-330 were real).
+    "Align X with Nous {sha} (#9)",
+    "house: align with Nous {sha} (#87)",
+    "chore(core): reconcile Nous upstream {sha} and retain house seams (KEN-330) (#28)",
+    "fix(gateway): port Nous merge {sha} for queue drain (#10)",
+    "Merge Nous {sha} into house main (#78)",
+    "Nous alignment: merge NousResearch main {sha} plus fork fixes (#11)",
+    "Merge pull request #12 from o/feature/nous-sync-{sha}",
+    "Align with Nous main deadbeefcafe (Nous upstream sync, automated)",  # not on upstream
 ])
 def test_non_claims_are_ignored(repo, subject):
     r = repo["repo"]
+    subject = subject.format(sha=repo["u3"][:11])
     head = g(r, "commit-tree", f"{repo['f1']}^{{tree}}", "-p", repo["f1"], "-m", subject)
     ok, msg = check_main(repo, head)
     assert ok, msg
+
+
+@pytest.mark.parametrize("title", [
+    "Align with Nous main {sha} (Nous upstream sync, automated) (#7)",
+    "chore(core): reconcile Nous upstream {sha} (#7)",
+    "Nous alignment: merge NousResearch main {sha} (#7)",
+])
+def test_each_sync_bot_title_is_a_claim(repo, title):
+    r = repo["repo"]
+    squashed = squash_of(r, repo["pr_head"], repo["f1"], title.format(sha=repo["u3"][:11]))
+    ok, _ = check_main(repo, squashed)
+    assert not ok
 
 
 def test_queue_squash_of_a_sync_pr_fails_before_landing(repo):
@@ -167,6 +185,39 @@ def test_queue_pr_that_only_merges_main_back_in_passes(repo):
     assert ok, msg
 
 
+def check_offline(h, base, queue, pr_head):
+    return GUARD["check_queue"](str(h["repo"]), base, queue, pr_head, "refs/remotes/missing", "7")
+
+
+def test_offline_queue_passes_an_ordinary_squashed_pr(repo):
+    r = repo["repo"]
+    g(r, "checkout", "-q", "-b", "feat3", repo["f1"])
+    commit(r, "feat.txt", "feature")
+    g(r, "checkout", "-q", "-b", "feat3b", repo["f1"])
+    commit(r, "other.txt", "main moved")
+    moved = g(r, "rev-parse", "HEAD")
+    g(r, "checkout", "-q", "feat3")
+    g(r, "merge", "-q", "--no-edit", moved)  # merges (newer) fork main back in
+    head = g(r, "rev-parse", "HEAD")
+    ok, msg = check_offline(repo, moved, squash_of(r, head, moved, "feat (#10)"), head)
+    assert ok and "unavailable" in msg
+
+
+def test_offline_queue_passes_a_true_merge_entry(repo):
+    r = repo["repo"]
+    queue = g(r, "commit-tree", f"{repo['pr_head']}^{{tree}}", "-p", repo["f1"],
+              "-p", repo["pr_head"], "-m", "Merge pull request #7")
+    ok, _ = check_offline(repo, repo["f1"], queue, repo["pr_head"])
+    assert ok
+
+
+def test_offline_queue_fails_a_squashed_entry_it_cannot_prove_safe(repo):
+    r = repo["repo"]
+    queue = squash_of(r, repo["pr_head"], repo["f1"], "Nous alignment (#7)")
+    ok, msg = check_offline(repo, repo["f1"], queue, repo["pr_head"])
+    assert not ok and "cannot be proven" in msg
+
+
 @pytest.mark.parametrize(("ref", "expected"), [
     ("refs/heads/gh-readonly-queue/main/pr-412-" + "a" * 40, "412"),
     ("gh-readonly-queue/main/pr-7-" + "0" * 40, "7"),
@@ -185,3 +236,18 @@ def test_cli_exit_codes(repo):
     assert main(["--repo-dir", str(r), "--upstream", UP, "main", "--head", squashed]) == 1
     assert main(["--repo-dir", str(r), "--upstream", UP, "main", "--head", repo["f1"]]) == 0
     assert main(["--repo-dir", str(r), "--upstream", "refs/nope", "main"]) == 2
+
+
+def test_main_alert_only_reports_loudly_but_never_fails(repo, tmp_path, monkeypatch, capsys):
+    r = repo["repo"]
+    squashed = squash_of(r, repo["pr_head"], repo["f1"],
+                         f"Nous alignment: merge NousResearch main {repo['u3'][:11]} (#7)")
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    main = GUARD["main"]
+    assert main(["--repo-dir", str(r), "--upstream", UP, "main", "--head", squashed,
+                 "--alert-only"]) == 0
+    assert "::error title=Upstream ancestry::Nous ancestry lost" in capsys.readouterr().out
+    assert "ACTION NEEDED" in summary.read_text()
+    # Upstream missing (fetch failed): still no failure in alert-only mode.
+    assert main(["--repo-dir", str(r), "--upstream", "refs/nope", "main", "--alert-only"]) == 0
