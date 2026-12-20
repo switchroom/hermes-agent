@@ -80,15 +80,22 @@ def new_enabled_workflows(base_files, merged_files, disabled):
 
 
 def fork_copies(path=COPIES_LIST):
-    """{upstream CI file: the fork-only copy the fork runs instead of it}."""
-    return json.loads(Path(path).read_text(encoding="utf-8-sig"))["copies"]
+    """{upstream file: the fork-only files that stand in for it}: a copy the fork runs instead
+    of it (CI files, tests), or a wrapper that runs it with the fork's rules (scripts)."""
+    groups = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    merged = {}
+    for group in ("copies", "test_copies", "wrappers"):
+        for upstream, forks in groups.get(group, {}).items():
+            merged.setdefault(upstream, []).extend([forks] if isinstance(forks, str) else forks)
+    return merged
 
 
 def fork_copies_to_review(cwd, base, head, copies):
-    """Fork copies whose upstream file this merge changed. Alert only: the upstream file merges
-    clean because the fork never edits it, so its change reaches the fork only when ported."""
+    """Fork copies and wrappers whose upstream file this merge changed. Alert only: the upstream
+    file merges clean because the fork never edits it, so its change reaches a copy only when
+    ported, and a wrapper may lean on a name the change moved."""
     changed = set(git(cwd, "diff", "--name-only", base, head, "--", *copies).splitlines())
-    return sorted(copy for upstream, copy in copies.items() if upstream in changed)
+    return sorted({fork for upstream, forks in copies.items() if upstream in changed for fork in forks})
 
 
 def try_merge(cwd, cutoff, out, message):
@@ -193,7 +200,7 @@ def _label_note(files):
 def _copies_note(copies):
     if not copies:
         return ""
-    return ("\nFollow-up, not a blocker: Nous changed CI files the fork runs its own copy of. "
+    return ("\nFollow-up, not a blocker: Nous changed files the fork runs its own copy or wrapper of. "
             "Port what applies to: " + ", ".join(f"`{c}`" for c in copies) + ".\n")
 
 

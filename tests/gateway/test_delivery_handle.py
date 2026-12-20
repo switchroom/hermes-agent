@@ -63,7 +63,9 @@ async def test_desktop_delivery_handle_requires_explicit_transition_and_is_read_
                              connected_platforms=[], home_channels={})
     tokens = GatewayRunner._set_session_env(runner, context)
     try:
-        assert get_session_env('HERMES_SESSION_SOURCE') == 'desktop'
+        # Upstream labels: a gateway-owned Desktop turn is the ``local`` platform with no source.
+        assert get_session_env('HERMES_SESSION_PLATFORM') == 'local'
+        assert get_session_env('HERMES_SESSION_SOURCE') == ''
         assert get_session_env('HERMES_SESSION_CHAT_ID') == sid
         assert get_session_env('HERMES_SESSION_ID') == sid
         assert get_session_env('HERMES_UI_SESSION_ID') == ''

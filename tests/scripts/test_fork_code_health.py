@@ -1,11 +1,11 @@
-"""Fork-only code-health ratchet assertions (inherited-base alignment)."""
+"""Fork-only code-health ratchet assertions (scripts/code_health/fork_cli.py: trusted parents)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from scripts.code_health import cli as health_cli
-from scripts.code_health.cli import main as health_main, run
+from scripts.code_health.fork_cli import main as health_main, run
 from tests.scripts.test_code_health import _LEGACY, _SWALLOW, _commit, _git, _repo
 
 
@@ -46,20 +46,38 @@ def test_growth_above_both_parent_caps_still_blocks(tmp_path, capsys):
     assert merged in _git(repo, "log", "--format=%H", "-3")
 
 
-def test_missing_and_nonancestor_parent_fail_closed(tmp_path, capsys, monkeypatch):
+def test_missing_and_nonancestor_upstream_fail_closed(tmp_path, capsys, monkeypatch):
     repo, base = _repo(tmp_path)
     monkeypatch.setattr(health_cli.gitio, "repo_root", lambda _start: repo)
     head = _commit(repo, {"pkg/new.py": _LEGACY + "\n\n" + _SWALLOW})
     assert health_main(["--base", base, "--head", head,
-                        "--inherited-base", "deadbeef"]) == 2
+                        "--inherited-upstream", "deadbeef"]) == 2
     assert "failed" in capsys.readouterr().err
 
+    # A trusted parent that is not in the head's history is rejected, not trusted.
     _git(repo, "checkout", "-q", "-b", "other", base)
     unrelated = _commit(repo, {"pkg/unrelated.py": _SWALLOW})
-    monkeypatch.setattr(health_cli, "_TRUSTED_ALIGNMENT_PARENTS", frozenset((unrelated,)))
-    assert health_main(["--base", base, "--head", head,
-                        "--inherited-base", unrelated]) == 2
+    assert health_main(["--base", unrelated, "--head", head,
+                        "--inherited-upstream", unrelated]) == 2
     assert "not an ancestor" in capsys.readouterr().err
+
+
+def test_nous_engine_is_left_as_found_after_a_fork_run(tmp_path, capsys):
+    repo, root = _repo(tmp_path)
+    before = (health_cli.gitio, health_cli.compare, health_cli.apply_allows, health_cli.run, health_cli.gitio.git)
+    head = _commit(repo, {"pkg/new.py": _SWALLOW})
+    assert run(repo, root, head, inherited_bases=(root,)) == 1
+    capsys.readouterr()
+    assert before == (health_cli.gitio, health_cli.compare, health_cli.apply_allows, health_cli.run,
+                      health_cli.gitio.git)
+
+
+def test_a_renamed_engine_seam_fails_the_run_instead_of_dropping_the_fork_rules(tmp_path, capsys, monkeypatch):
+    repo, base = _repo(tmp_path)
+    monkeypatch.setattr(health_cli.gitio, "repo_root", lambda _start: repo)
+    monkeypatch.delattr(health_cli, "apply_allows")
+    assert health_main(["--base", base]) == 2
+    assert "fork_cli.py" in capsys.readouterr().err
 
 
 def _trimmed_fork(tmp_path: Path) -> tuple[Path, str, str, str]:

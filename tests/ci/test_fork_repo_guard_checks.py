@@ -25,11 +25,11 @@ def test_contributor_check_skips_authors_merged_in_from_another_history(repo, st
     head = commit(repo, {"fix": "1"})
     git(repo, "checkout", "-q", "--detach", base)
     git(repo, "merge", "-q", "--no-ff", "--no-edit", head)  # the PR merge ref
-    assert step.run(repo, "check_contributor_emails.py", _HERMES_PR_HEAD_SHA=head).returncode == 0
+    assert step.run(repo, "fork_check_contributor_emails.py", _HERMES_PR_HEAD_SHA=head).returncode == 0
 
     git(repo, "checkout", "-q", "sync")
     own = commit(repo, {"own": "1"}, author=("Zoë New", "zoe@example.net"))
-    failed = step.run(repo, "check_contributor_emails.py", _HERMES_PR_HEAD_SHA=own)
+    failed = step.run(repo, "fork_check_contributor_emails.py", _HERMES_PR_HEAD_SHA=own)
     assert failed.returncode == 1
     assert "zoe@example.net" in failed.stdout
     assert "upstream-dev@example.net" not in failed.stdout

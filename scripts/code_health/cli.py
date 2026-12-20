@@ -14,7 +14,6 @@ from pathlib import Path
 from scripts.code_health import gitio
 from scripts.code_health.compare import compare
 from scripts.code_health.config import in_scope
-from scripts.code_health.fork_allow import apply_fork_allows
 from scripts.code_health.measure import Measurer
 from scripts.code_health.report import (
     apply_allows,
@@ -34,10 +33,6 @@ on every push: python scripts/check --install-hook pre-push)."""
 
 _SWITCH_FILE = "scripts/code_health/config.py"
 _MODES = ("blocking", "advisory", "off")
-_TRUSTED_ALIGNMENT_PARENTS = frozenset((
-    "f6ac86b0ef3d5e86654132b8aba1ce6f1de45b5e",
-    "c9b20d7bc08dec1e10779a06d7d9073bc6e7e418",
-))
 
 
 def parse_switch(text: str) -> str:
@@ -69,12 +64,6 @@ def enforcement(repo: Path, rev: str) -> str:
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="code_health", description=__doc__)
     p.add_argument("--base", help="base revision (default: merge-base of HEAD with origin/main)")
-    p.add_argument("--inherited-base", action="append", default=[],
-                   help="additional explicitly trusted comparison parent (repeatable)")
-    p.add_argument("--inherited-upstream", metavar="REF",
-                   help="trust the merge-base of REF (the upstream tip) and the base as an "
-                        "additional comparison parent, so content byte-identical to upstream "
-                        "is not growth")
     p.add_argument("--head", help="head commit or tree (default: the working tree, untracked included)")
     p.add_argument("--report", action="store_true", help="burn-down summary of the whole head tree")
     p.add_argument("--json", action="store_true", help="machine-readable findings")
@@ -99,7 +88,7 @@ def _skipped(why: str, as_json: bool) -> None:
 
 
 def run(repo: Path, base: str, head: str | None, as_json: bool = False,
-        switch_rev: str | None = None, inherited_bases: tuple[str, ...] = ()) -> int:
+        switch_rev: str | None = None) -> int:
     """Judge ``head`` against ``base``; the ENFORCEMENT switch is read from ``switch_rev``
     (default: the base), never from the head under test."""
     started = time.monotonic()
@@ -108,19 +97,7 @@ def run(repo: Path, base: str, head: str | None, as_json: bool = False,
     if mode == "off":
         _skipped(f"code health: off (ENFORCEMENT in {_SWITCH_FILE} on {switch_rev[:12]})", as_json)
         return 0
-    # A finding survives only when every trusted parent also reports it. Files
-    # identical to any trusted parent cannot meet that test, so a full upstream
-    # sync must not measure those thousands of inherited files.
-    scoped = None
-    if inherited_bases:
-        scope = gitio.changed_names(repo, base, head)
-        for parent in inherited_bases:
-            scope &= gitio.changed_names(repo, parent, head)
-        if not scope:
-            _skipped("code health: no merge-only files outside the trusted parents", as_json)
-            return 0
-        scoped = sorted(scope)
-    changes = gitio.changed_files(repo, base, head, paths=scoped)
+    changes = gitio.changed_files(repo, base, head)
     head_paths = sorted({c.new for c in changes if c.new and in_scope(c.new)})
     base_paths = sorted({c.old for c in changes if c.old and in_scope(c.old)})
     if not head_paths:
@@ -133,29 +110,8 @@ def run(repo: Path, base: str, head: str | None, as_json: bool = False,
                         first_party=gitio.first_party_names(repo, base) | gitio.first_party_names(repo, head))
     base_m = measurer.measure_base(base, base_paths)
     head_m = measurer.measure(head, head_paths)
-    moves = gitio.module_moves(repo, head, changes)
-    findings = compare(base_m, head_m, changes, moves)
-    if inherited_bases:
-        # Each trusted parent independently evaluates the exact head. The finding
-        # remains only when every parent also reports that same occurrence;
-        # compare() preserves one-to-one credit within each parent, so two
-        # copies cannot consume one occurrence.
-        identities: set[tuple[str, str, str, int]] | None = None
-        for parent in inherited_bases:
-            parent_changes = gitio.changed_files(repo, parent, head, paths=scoped)
-            parent_head_paths = sorted({c.new for c in parent_changes if c.new and in_scope(c.new)})
-            parent_base_paths = sorted({c.old for c in parent_changes if c.old and in_scope(c.old)})
-            parent_measurer = Measurer(repo, ruff, known_env=gitio.known_env_names(repo, parent),
-                                     first_party=gitio.first_party_names(repo, parent) | gitio.first_party_names(repo, head))
-            parent_m = parent_measurer.measure(parent, parent_base_paths)
-            parent_head_m = parent_measurer.measure(head, parent_head_paths)
-            parent_findings = {(f.path, f.rule, f.scope, f.line)
-                               for f in compare(parent_m, parent_head_m, parent_changes, moves)}
-            identities = parent_findings if identities is None else identities & parent_findings
-        if identities is not None:
-            findings = [f for f in findings if (f.path, f.rule, f.scope, f.line) in identities]
+    findings = compare(base_m, head_m, changes, gitio.module_moves(repo, head, changes))
     apply_allows(findings, head_m)
-    apply_fork_allows(findings)
     blocking, advisory = verdict(findings)
     failed = bool(blocking) and mode == "blocking"
     if as_json:
@@ -174,34 +130,6 @@ def run(repo: Path, base: str, head: str | None, as_json: bool = False,
     return 1 if failed else 0
 
 
-def _require_ancestor(repo: Path, parent: str, head: str | None) -> None:
-    proc = subprocess.run(["git", "merge-base", "--is-ancestor", parent, head or "HEAD"],
-                          cwd=repo, capture_output=True, stdin=subprocess.DEVNULL,
-                          timeout=60, check=False)
-    if proc.returncode != 0:
-        raise RuntimeError(f"trusted parent {parent} is not an ancestor of the head")
-
-
-def _trusted_parents(repo: Path, args: argparse.Namespace, base: str,
-                     head: str | None) -> tuple[str, ...]:
-    """Explicit parents must be allowlisted; the upstream merge-base is derived from a ref the
-    caller fetched, never named by the change under test. Every parent must precede the head."""
-    trusted = [gitio.resolve_rev(repo, p) for p in args.inherited_base]
-    for parent in trusted:
-        if parent not in _TRUSTED_ALIGNMENT_PARENTS:
-            raise RuntimeError(f"unapproved inherited parent {parent}")
-    if args.inherited_upstream:
-        tip = gitio.resolve_rev(repo, args.inherited_upstream)
-        proc = subprocess.run(["git", "merge-base", tip, base], cwd=repo, capture_output=True,
-                              text=True, stdin=subprocess.DEVNULL, timeout=60, check=False)
-        if proc.returncode != 0 or not proc.stdout.strip():
-            raise RuntimeError(f"no merge-base between {args.inherited_upstream} and the base")
-        trusted.append(proc.stdout.strip())
-    for parent in trusted:
-        _require_ancestor(repo, parent, head)
-    return tuple(dict.fromkeys(trusted))
-
-
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     repo = gitio.repo_root(Path.cwd())
@@ -213,17 +141,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.report:
             return _report(repo, head)
         if args.base:  # CI: the base is the target branch tip, which also holds the switch
-            base = gitio.resolve_rev(repo, args.base)
-            trusted = _trusted_parents(repo, args, base, args.head)
-            return run(repo, base, head, as_json=args.json, inherited_bases=trusted)
+            return run(repo, gitio.resolve_rev(repo, args.base), head, as_json=args.json)
         # Locally the base is the merge-base, which lags main; the switch comes from the main tip
         # so a flip on main reaches a branch without a rebase. The head never supplies it.
         tip = gitio.commit_or_none(repo, args.head) if args.head else None
         base = gitio.default_base(repo, tip or "HEAD")
         switch_rev = gitio.commit_or_none(repo, "origin/main") or base
-        trusted = _trusted_parents(repo, args, base, args.head)
-        return run(repo, base, head, as_json=args.json, switch_rev=switch_rev,
-                   inherited_bases=trusted)
+        return run(repo, base, head, as_json=args.json, switch_rev=switch_rev)
     except RuntimeError as exc:
         print(f"code health: {exc}", file=sys.stderr)
         return 2

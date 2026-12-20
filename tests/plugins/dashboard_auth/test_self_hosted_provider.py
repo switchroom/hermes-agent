@@ -742,7 +742,7 @@ class TestVerifySession:
     def test_jwks_unreachable_raises(self, provider, rsa_keypair):
         token = _mint_id_token(rsa_keypair)
         bad_client = MagicMock()
-        bad_client.get_signing_key_from_jwt.side_effect = jwt.PyJWKClientConnectionError(
+        bad_client.get_signing_key_from_jwt.side_effect = jwt.PyJWKClientError(
             "fetch failed"
         )
         provider._jwks_client = bad_client

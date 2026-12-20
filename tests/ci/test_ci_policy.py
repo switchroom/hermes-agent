@@ -440,7 +440,7 @@ def test_critical_findings_keep_the_label_for_same_repo_prs() -> None:
 def test_unknown_file_list_keeps_the_label_for_same_repo_prs() -> None:
     import importlib
 
-    classify = importlib.import_module("scripts.ci.classify_changes").classify
+    classify = importlib.import_module("scripts.ci.fork_classify_changes").classify
     lanes = {k: str(v).lower() for k, v in classify([], fork=True).items()} | {"ci_review_files": "[]"}
     assert lanes["ci_review"] == "true"
     assert _mod.selected_jobs(lanes, _mod.FORK, "pull_request", head_repository=_mod.FORK)["review-labels"] is True

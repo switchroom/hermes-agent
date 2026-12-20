@@ -1,8 +1,9 @@
-"""Fork regression: the session variables a Desktop turn binds.
+"""Fork regression: the session variables a Desktop turn binds are upstream's.
 
-``_set_session_context`` carries one fork difference from upstream: it binds the session's source
-as ``HERMES_SESSION_PLATFORM`` too (upstream leaves the platform empty for local sessions). This
-pins that value and the stock key/id projection, for a signed-in socket and an anonymous one.
+``_set_session_context`` labels a local session by ``HERMES_SESSION_SOURCE`` only and leaves
+``HERMES_SESSION_PLATFORM`` empty, as upstream does: every reader of the platform label (skill
+filters, background-process routing, the plugin surface) is written against that contract. This
+pins both labels and the stock key/id projection, for a signed-in socket and an anonymous one.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ def _create_desktop_session(transport, tmp_path) -> tuple[str, str]:
         reset_transport(token)
 
 
-def test_desktop_turn_binds_platform_key_and_ids(monkeypatch, tmp_path):
+def test_desktop_turn_binds_stock_labels_key_and_ids(monkeypatch, tmp_path):
     from gateway.session_context import get_session_env
 
     db = storage_handle(tmp_path)
@@ -54,7 +55,7 @@ def test_desktop_turn_binds_platform_key_and_ids(monkeypatch, tmp_path):
         try:
             tokens = server._set_session_context(key, ui_session_id=sid)
             try:
-                assert get_session_env("HERMES_SESSION_PLATFORM") == "desktop"
+                assert get_session_env("HERMES_SESSION_PLATFORM") == ""
                 assert get_session_env("HERMES_SESSION_SOURCE") == "desktop"
                 assert get_session_env("HERMES_SESSION_KEY") == key
                 assert get_session_env("HERMES_SESSION_ID") == key

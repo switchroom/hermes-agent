@@ -157,11 +157,16 @@ jobs:
         # with bounded parallelism. No xdist, no shared workers, no
         # module-level state leakage between files.
         #
-        # The runner discovers the suite itself and takes this job's slice.
+        # With the pinned duration cache, scripts/ci/fork_slice_files.py (fork-only) takes this
+        # job's slice by timed LPT on that cache and hands it to Nous's runner as a file list.
+        # Without it the runner discovers the suite itself and takes its slice.
         run: |
-          slice_mode=()
-          if [ -n "$DURATIONS_KEY" ]; then slice_mode=(--slice-by-durations); fi
-          scripts/run_tests.sh --slice ${{ matrix.slice }}/${{ matrix.slices }} "${slice_mode[@]}"
+          if [ -n "$DURATIONS_KEY" ]; then
+            "$HERMES_PYTHON" scripts/ci/fork_slice_files.py --slice ${{ matrix.slice }}/${{ matrix.slices }} > "$RUNNER_TEMP/slice-files.txt"
+            scripts/run_tests.sh --files-from "$RUNNER_TEMP/slice-files.txt"
+          else
+            scripts/run_tests.sh --slice ${{ matrix.slice }}/${{ matrix.slices }}
+          fi
         env:
           DURATIONS_KEY: ${{ inputs.durations_key }}
           # This is the maximum number of test FILES that run together.

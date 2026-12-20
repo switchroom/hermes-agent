@@ -93,7 +93,7 @@ class TryMergeTests(unittest.TestCase):
     def test_upstream_change_to_a_copied_ci_file_is_reported_not_blocked(self):
         # The fork runs its own copy of some Nous CI files and never edits the Nous file, so the
         # merge is clean; the sync names the copies to port instead of failing.
-        upstream, copy = next(iter(SYNC["fork_copies"]().items()))
+        upstream, (copy,) = next(iter(SYNC["fork_copies"]().items()))
         g(self.repo, "checkout", "-q", "up")
         (self.repo / upstream).parent.mkdir(parents=True, exist_ok=True)
         (self.repo / upstream).write_text("name: changed upstream\n")
@@ -109,6 +109,20 @@ class TryMergeTests(unittest.TestCase):
         body = SYNC["pr_body"](res, "https://run")
         self.assertIn(f"`{copy}`", body)
         self.assertIn("not a blocker", body)
+
+    def test_upstream_change_to_a_wrapped_script_names_every_wrapper(self):
+        # Scripts are wrapped, not copied: one Nous file can have more than one fork entry point.
+        upstream, wrappers = "scripts/run_tests_parallel.py", SYNC["fork_copies"]()["scripts/run_tests_parallel.py"]
+        self.assertGreater(len(wrappers), 1)
+        g(self.repo, "checkout", "-q", "up")
+        (self.repo / upstream).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / upstream).write_text("# changed upstream\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "upstream runner change")
+        g(self.repo, "checkout", "-q", "main")
+        res = self.run_merge()
+        self.assertEqual(res["status"], "ready")
+        self.assertEqual(res["fork_copies_to_review"], sorted(wrappers))
 
     def test_a_sync_that_leaves_the_copied_files_alone_reports_nothing(self):
         g(self.repo, "checkout", "-q", "up")

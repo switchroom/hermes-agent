@@ -38,7 +38,7 @@ def _load(name: str):
     return module
 
 
-classify_mod = _load("classify_changes")
+classify_mod = _load("fork_classify_changes")
 push_mod = _load("push_changed_files")
 classify = classify_mod.classify
 
@@ -239,7 +239,7 @@ def test_fork_falls_back_to_fail_open_when_ci_yaml_is_unparseable(tmp_path):
 
 def test_main_uses_fork_mode_from_the_repo_env(monkeypatch, capsys):
     monkeypatch.setenv("REPO", FORK)
-    monkeypatch.setattr(sys, "argv", ["classify_changes.py"])
+    monkeypatch.setattr(sys, "argv", ["fork_classify_changes.py"])
     monkeypatch.setattr(sys, "stdin", io.StringIO(".github/workflows/fork-agent-image.yml\n"))
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     assert classify_mod.main() == 0
@@ -349,7 +349,7 @@ def test_detect_changes_scopes_fork_pushes_only():
     # The PR branch is untouched.
     assert 'if [ "$EVENT_NAME" = "pull_request" ]; then' in script
     assert 'CHANGED="$(python3 -m scripts.ci.pr_changed_files)"' in script
-    assert 'python3 -m scripts.ci.classify_changes' in script
+    assert 'python3 -m scripts.ci.fork_classify_changes' in script
 
 
 def test_fork_image_workflow_gates_build_and_publish_on_the_docker_lane():
