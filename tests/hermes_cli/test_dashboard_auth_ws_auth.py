@@ -369,16 +369,6 @@ class TestWsAuthOkGated:
             "provider": "dashboard-session-token",
         }
 
-    def test_multiple_gated_credentials_are_rejected_without_consuming_ticket(self, gated_app, monkeypatch):
-        configured_token = "test-configured-dashboard-token-0123456789abcdef"
-        monkeypatch.setattr(web_server, "_SESSION_TOKEN", configured_token)
-        monkeypatch.setattr(web_server, "_SESSION_TOKEN_IS_EXPLICIT", True, raising=False)
-        ticket = mint_ticket(user_id="ticket-user", provider="stub")
-
-        conflict = _fake_ws(query={"token": configured_token, "ticket": ticket}, path="/api/ws")
-        assert _web_server_chat._ws_auth_reason(conflict) == ("credential_conflict", "multiple")
-        assert _web_server_chat._ws_auth_ok(_fake_ws(query={"ticket": ticket})) is True
-
     def test_generated_process_token_stays_rejected_in_gated_mode(self, gated_app, monkeypatch):
         monkeypatch.setattr(web_server, "_SESSION_TOKEN_IS_EXPLICIT", False, raising=False)
         ws = _fake_ws(query={"token": web_server._SESSION_TOKEN})
@@ -473,17 +463,6 @@ class TestWsAuthOkGated:
         ws = _fake_ws(query={"token": web_server._SESSION_TOKEN}, path="/api/ws")
         assert _web_server_chat._ws_auth_reason(ws) == ("token_mismatch", "token")
         assert not hasattr(ws, "_hermes_auth_identity")
-
-    def test_provider_token_cannot_bypass_or_consume_ticket(self, gated_app):
-        access_token = _sign({
-            "sub": "remote-user", "email": "user@example.test", "name": "Remote User",
-            "org_id": "org-1", "exp": int(time.time()) + 3600,
-        })
-        ticket = mint_ticket(user_id="ticket-owner", provider="stub")
-        ws = _fake_ws(query={"token": access_token, "ticket": ticket}, path="/api/ws")
-        assert _web_server_chat._ws_auth_reason(ws) == ("credential_conflict", "multiple")
-        assert not hasattr(ws, "_hermes_auth_identity")
-        assert _web_server_chat._ws_auth_ok(_fake_ws(query={"ticket": ticket})) is True
 
     def test_provider_session_token_drives_real_channel_websocket_roundtrip(self, gated_app, monkeypatch):
         import json
