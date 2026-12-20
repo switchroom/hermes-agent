@@ -171,5 +171,6 @@ async def test_a_message_claimed_just_before_a_drain_runs_rather_than_settling_u
     await settle_gateway_runtime(runner)
     assert admissions(runner, authority, source)[-1] == ("messaging", "terminal", "completed")
     assert executed == [("owner", "A"), ("owner", "B")]
-    assert sent == ["reply A", "reply B"]
+    # The row settles before the adapter's own task sends the reply it was handed.
+    await async_wait_until(lambda: sent == ["reply A", "reply B"], what="the reply to B to be sent")
     assert t("gateway.busy.drain_rejected_new_work", action=runner._status_action_gerund()) not in sent
