@@ -2,9 +2,11 @@
 
 Hermes Mobile dials ``/api/ws`` with its one-use ticket and its sign-in ``?token=`` together,
 so a ticket beside a token is a normal upgrade: the ticket alone judges it, and the token is
-never consulted, so it can never rescue a ticket that fails. What stays ambiguous, and is
-refused before any ticket is consumed: a credential key given twice, two tickets (subprotocol
-and query), and the server's own ``?internal=`` credential mixed with anything else.
+never consulted, so it can never rescue a ticket that fails. It also offers that ticket twice,
+as a ``Sec-WebSocket-Protocol`` entry and as ``?ticket=``; like native Hermes the subprotocol
+ticket is then the one consumed and the query copy is ignored. What stays ambiguous, and is
+refused before any ticket is consumed: a credential key given twice in the query, and the
+server's own ``?internal=`` credential mixed with anything else.
 """
 
 from __future__ import annotations
@@ -22,8 +24,6 @@ def credential_shape_conflict(query_params, protocol_ticket: str) -> Optional[st
         return "multiple credentials: repeated"
     if "internal" in keys and (len(keys) > 1 or protocol_ticket):
         return "multiple credentials: internal"
-    if protocol_ticket and "ticket" in keys:
-        return "multiple credentials: two tickets"
     return None
 
 

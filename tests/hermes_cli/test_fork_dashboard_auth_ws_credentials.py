@@ -64,6 +64,32 @@ def test_subprotocol_ticket_with_session_token_admits_the_ticket_owner():
     assert ws._hermes_auth_identity == {"user_id": "ticket-owner", "provider": "stub"}
 
 
+def test_ticket_offered_as_subprotocol_and_query_admits_on_the_subprotocol_ticket():
+    """Hermes Mobile sends its one-use ticket both ways, plus its token; native Hermes consumes
+    the subprotocol ticket and ignores the query copy."""
+    ticket = mint_ticket(user_id="ticket-owner", provider="stub")
+    protocols = ("hermes-gateway-v1", f"hermes-gateway-ticket.{ticket}")
+    ws = _fake_ws(query={"ticket": ticket, "token": _access_token()}, path="/api/ws", protocols=protocols)
+
+    assert _web_server_chat._ws_auth_reason(ws) == (None, "ticket-subprotocol")
+    assert ws._hermes_auth_identity == {"user_id": "ticket-owner", "provider": "stub"}
+    assert ws._hermes_ws_subprotocol == _web_server_chat._GATEWAY_WS_PROTOCOL
+    replay = _fake_ws(query={"ticket": ticket, "token": _access_token()}, path="/api/ws", protocols=protocols)
+    assert _web_server_chat._ws_auth_reason(replay) == ("ticket_invalid", "ticket")
+    assert not hasattr(replay, "_hermes_auth_identity")
+
+
+def test_a_failed_subprotocol_ticket_is_not_rescued_by_a_valid_query_ticket():
+    good = mint_ticket(user_id="ticket-owner", provider="stub")
+    ws = _fake_ws(query={"ticket": good, "token": _access_token()}, path="/api/ws",
+                  protocols=("hermes-gateway-v1", "hermes-gateway-ticket.not-a-minted-ticket"))
+
+    assert _web_server_chat._ws_auth_reason(ws) == ("ticket_invalid", "ticket")
+    assert not hasattr(ws, "_hermes_auth_identity")
+    # The untouched query ticket was not consumed by the refused upgrade.
+    assert _web_server_chat._ws_auth_reason(_fake_ws(query={"ticket": good}, path="/api/ws")) == (None, "ticket")
+
+
 def test_valid_session_token_never_rescues_a_failed_ticket():
     ws = _fake_ws(query={"ticket": "not-a-minted-ticket", "token": _access_token()}, path="/api/ws")
 
@@ -86,11 +112,11 @@ def test_ambiguous_credential_sets_are_refused_without_consuming_the_ticket():
     token = _access_token()
     ambiguous = (
         _fake_ws(query={}, path="/api/ws"),
-        _fake_ws(query={"ticket": ticket}, path="/api/ws",
-                 protocols=("hermes-gateway-v1", f"hermes-gateway-ticket.{ticket}")),
+        _fake_ws(query={}, path="/api/ws"),
         _fake_ws(query={"internal": internal_ws_credential(), "ticket": ticket}, path="/api/ws"),
     )
     ambiguous[0].query_params = QueryParams([("token", token), ("token", token)])
+    ambiguous[1].query_params = QueryParams([("ticket", ticket), ("ticket", ticket)])
     for ws in ambiguous:
         assert _web_server_chat._ws_auth_reason(ws) == ("credential_conflict", "multiple")
         assert not hasattr(ws, "_hermes_auth_identity")
