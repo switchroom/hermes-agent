@@ -166,8 +166,14 @@ configuration permits recovery on a later startup.
 An interrupted started admission becomes `unknown` and pauses its session's FIFO;
 its followers do not automatically run, except behind a person's chat message or an automation
 delivery, which settle `interrupted` and let the followers run (see above). Legacy synthetic restart turns are excluded
-from sessions with canonical admission history, so they cannot race the durable
-queue or bypass an unknown pause. Completed inputs are not reinferred on restart.
+from sessions with open canonical admissions (`queued`, `started`, `unknown`), so they cannot race the durable
+queue or bypass an unknown pause. One case is left to them: a turn the stopping owner interrupted and
+settled `interrupted` itself, on a session it marked `resume_pending` (`restart_timeout`,
+`shutdown_timeout`). Nothing is queued or unknown there, so the ledger has nothing to run, and the
+legacy resume runs one recovery turn. A lost turn is never resumed: a session whose turn went
+`unknown` loses its resume marker (at boot recovery and when the owner resolves it), and a
+crash-left marker (`restart_interrupted`) still defers to any admission history. Completed inputs
+are not reinferred on restart.
 Under `gateway.multiplex_profiles` the bootstrap builds one session authority per
 served agent home (the default plus every directory under `profiles/`), each bound
 to that home's `state.db` and entered under that agent's runtime scope. Every

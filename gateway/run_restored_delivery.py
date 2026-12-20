@@ -50,18 +50,32 @@ def resume_pending_candidates(runner: Any, platform: Optional[Platform] = None) 
     return candidates
 
 
+# The marks a stopping owner writes itself (``_mark_running_sessions_resume_pending``).
+_OWNER_STOP_REASONS = frozenset({"restart_timeout", "shutdown_timeout"})
+
+
+def ledger_owns_restart(runner: Any, entry: Any) -> bool:
+    """Whether a canonical admission keeps *entry* out of the legacy resume. A session the stopping
+    owner marked defers while the FIFO still owns open work for it (queued, started, unknown): a turn
+    that owner settled ``interrupted`` is history, and only this resume can pick it up (#159325). Any
+    other marker (``restart_interrupted``: a crash-left turn found at an unclean start) defers to
+    admission history too: that turn was lost, and a lost turn is never re-run (#172999)."""
+    from gateway.session_authorities import all_authorities, holds_admission
+    history = getattr(entry, "resume_reason", None) not in _OWNER_STOP_REASONS
+    return any(holds_admission(authority, entry.session_id, history=history) for authority in all_authorities(runner))
+
+
 def resumable(runner: Any, entry: Any, window: float, *, recheck: bool = False) -> Optional[tuple]:
     """``(source, adapter)`` when *entry* may be auto-resumed now, else ``None``. *recheck*: a deferred
     pass re-reads the live entry first, since a turn may have answered (or a /new replaced) it meanwhile."""
     from gateway.run import _is_fresh_gateway_interruption
-    from gateway.session_authorities import all_authorities, holds_admission
     if recheck:
         live = runner.session_store.lookup_by_session_key(entry.session_key)
         if live is None or live.session_id != entry.session_id or not live.resume_pending or live.suspended:
             return None
     # Canonical admissions own restart decisions, including unknown pauses: legacy synthetic resume must
     # not race their restored FIFO.
-    if any(holds_admission(authority, entry.session_id) for authority in all_authorities(runner)):
+    if ledger_owns_restart(runner, entry):
         return None
     # Epoch math: the marker was stamped naive-local by the previous process, possibly on the other side
     # of a DST change; wall-clock subtraction is off by the shift.
@@ -93,7 +107,6 @@ def startup_resume_superseded(runner: Any, event: Any, session_key: str) -> bool
     canonical admission or queued human message superseded it, or the slot no longer holds our
     specific pending claim."""
     from gateway.run import _AGENT_PENDING_SENTINEL
-    from gateway.session_authorities import all_authorities, holds_admission
     meta = event.metadata or {}
     token = meta.get("resume_interruption")
     if token is None:
@@ -106,7 +119,7 @@ def startup_resume_superseded(runner: Any, event: Any, session_key: str) -> bool
         current = resume_interruption_token(entry) if entry is not None else None
         same_sid = expected_sid is None or (entry is not None and entry.session_id == expected_sid)
         valid = bool(entry and entry.resume_pending and not entry.suspended and same_sid)
-    admitted = bool(entry) and any(holds_admission(a, entry.session_id) for a in all_authorities(runner))
+    admitted = bool(entry) and ledger_owns_restart(runner, entry)
     auth_check = getattr(runner, "_is_user_authorized_for_source", None)
     human_waiting = any(
         not queued.internal

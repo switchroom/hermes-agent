@@ -46,6 +46,33 @@ def authority_persistence(authority):
     return authority.persistence
 
 
+def release_lost_turn_resumes(runner, persistence, session_ids) -> int:
+    """Drop the resume marker of every route of *runner* whose session one of *session_ids* names
+    (admission targets in *persistence*, matched the way ``holds_admission`` matches them: the route's
+    session or its admission owner); returns how many were dropped.
+
+    A turn that went ``unknown`` belongs to the ledger: it settles itself and is never re-run (#172999),
+    or waits for Retry / Discard. Once it is resolved only admission history is left, and startup
+    auto-resume would take that for a turn the stopping owner settled itself and run it. Never raises:
+    a marker that could not be dropped is logged, and the boot or the resolution goes on."""
+    lost, store, dropped = set(session_ids), getattr(runner, 'session_store', None), 0
+    if not lost or store is None:
+        return 0
+    try:
+        for entry in store.list_sessions():
+            if not entry.resume_pending:
+                continue
+            lineage = persistence.lineage.lineage(entry.session_id)  # ``admission_owner``, on the store alone
+            owner = persistence.bindings.lineage_owner(lineage[0] if lineage else entry.session_id)
+            if lost & {entry.session_id, owner}:
+                dropped += bool(store.clear_resume_pending(entry.session_key))
+    except Exception:
+        logger.warning("Could not drop the resume marker of a lost turn", exc_info=True)
+    if dropped:
+        logger.info("Dropped %d resume marker(s): the turn was lost and is not re-run", dropped)
+    return dropped
+
+
 def owner_rule():
     """The host data the store's owner rule reads (``OwnerRule``): this machine's owner subject, the dashboard
     sign-in providers whose stamps name that owner (a plugin-registered provider counts too), and every shipped

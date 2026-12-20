@@ -71,16 +71,19 @@ def _self_settling_unknown(records):
     return [(group[0], _notice(group)) for group in groups.values() if all(map(_settles_itself, group))]
 
 
-def settle_recovered_unattended(store, epoch) -> int:
+def settle_recovered_unattended(store, epoch, runner=None) -> int:
     """Boot recovery, right after ``admissions.recover`` fenced lost turns ``unknown`` and before
     any FIFO is scheduled: settle every unattended one and warn about each person's lost turn that
     stays a barrier. A chat message settles later, in its drain, once its adapter is connected to
     tell the chat (``settle_unattended_unknown``). Synchronous; runs off the owner loop. *store* is
-    the profile's storage interface handle."""
+    the profile's storage interface handle. With *runner*, every lost turn's session first loses
+    its resume marker: none of them is re-run, also once it is settled and only history is left."""
     from agent.turn_failure_copy import AUTOMATION_INTERRUPTED_NOTICE
     from gateway.session_ingress_media import release_admission_media
+    from gateway.session_persistence import release_lost_turn_resumes
     from persistence.core.errors import AuthorityRefusal
     records = store.admissions.list_unknown()
+    release_lost_turn_resumes(runner, store, {record.target_session_id for record in records})
     # A detached worker this owner could not verify keeps its execution out of every settlement: the
     # owner's re-check names that session and its remedy, and /discard is refused for it.
     held = {hold['admission_id'] for hold in store.worker_executions.detached_holds(epoch=epoch)}

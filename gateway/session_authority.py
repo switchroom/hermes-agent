@@ -27,7 +27,7 @@ from gateway import session_queue_hold
 from gateway.session_live_listing import masked_pending, shown_before_read
 from gateway.session_pending_controls import PendingControls
 from gateway.reply_delivery import reconcile_local_replies
-from gateway.session_persistence import authority_persistence
+from gateway.session_persistence import authority_persistence, release_lost_turn_resumes
 from gateway.session_busy_controls import accept_person_input
 from gateway.session_runtime_workers import track_mutation, tracked_write
 from gateway.session_producer_lifecycle import drop_producer_turn, mark_producer_admission
@@ -1306,6 +1306,7 @@ class SessionAuthority:
     async def _resolved_unknown(self, ref, requested, group, prepared, captured, record, *, on_commit=None):
         if on_commit is not None:
             on_commit(record)  # first, inside the shielded commit follow-up: nothing before it can be cancelled
+        await asyncio.to_thread(release_lost_turn_resumes, self.runner, authority_persistence(self), (record.target_session_id,))
         admission_id = record.admission_id
         row = admission_row(record)
         if len(group) > 1:
@@ -1969,7 +1970,7 @@ async def initialize_session_authority(runner, *, profile_id, instance_id, persi
     # A lost automation turn has nobody to resolve it: it settles interrupted before any FIFO runs.
     # Calls release_admission_media (file stat/delete), so keep it off the shared store pool.
     from gateway.session_unattended_unknown import settle_recovered_unattended
-    await asyncio.to_thread(settle_recovered_unattended, persistence, epoch)
+    await asyncio.to_thread(settle_recovered_unattended, persistence, epoch, runner)
     await persistence.aio.call(backfill_legacy_session_owners, persistence)
     await persistence.aio.call(backfill_compression_created_sources, persistence)
     from gateway.session_local_recovery import release_handed_off_receipts
