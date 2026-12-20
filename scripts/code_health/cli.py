@@ -14,6 +14,7 @@ from pathlib import Path
 from scripts.code_health import gitio
 from scripts.code_health.compare import compare
 from scripts.code_health.config import in_scope
+from scripts.code_health.fork_allow import apply_fork_allows
 from scripts.code_health.measure import Measurer
 from scripts.code_health.report import (
     apply_allows,
@@ -154,6 +155,7 @@ def run(repo: Path, base: str, head: str | None, as_json: bool = False,
         if identities is not None:
             findings = [f for f in findings if (f.path, f.rule, f.scope, f.line) in identities]
     apply_allows(findings, head_m)
+    apply_fork_allows(findings)
     blocking, advisory = verdict(findings)
     failed = bool(blocking) and mode == "blocking"
     if as_json:

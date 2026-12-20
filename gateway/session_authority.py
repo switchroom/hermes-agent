@@ -1,4 +1,3 @@
-# health: allow FILE_LINES -- Nous growth took this upstream-owned module to 2005 lines; a downstream split would conflict on every sync.
 """Gateway-owned live sessions and canonical durable FIFO scheduling.
 
 Only the runtime bootstrap holding profile ownership may initialize this service.
@@ -200,24 +199,6 @@ async def keyed_turn(table, key, *, queued=None):
         entry[1] -= 1
         if not entry[1]:
             del table[key]
-
-
-async def _wait_out_full_disk(ref, disk_backoff, disk_full_warned):
-    """A full disk does not clear on its own: wait 2 s, then double to 30 s, and warn once per
-    outage (subsequent attempts log at DEBUG). Returns the next ``(disk_backoff, disk_full_warned)``."""
-    from gateway.session_settlement_recovery import _FULL_DISK_RETRY_MAX_S, _next_disk_full_wait
-    disk_backoff = _next_disk_full_wait(disk_backoff)
-    import logging
-    if disk_full_warned:
-        logging.getLogger(__name__).debug(
-            'Session %s still waiting on a full disk; retrying in %.1fs', ref.session_id, disk_backoff)
-    else:
-        disk_full_warned = True
-        logging.getLogger(__name__).warning(
-            'Session %s cannot start a turn: the state volume is full; retrying in %.1fs '
-            '(backing off to %.0fs)', ref.session_id, disk_backoff, _FULL_DISK_RETRY_MAX_S)
-    await asyncio.sleep(disk_backoff)
-    return disk_backoff, disk_full_warned
 
 
 class SessionAuthority:
@@ -1444,10 +1425,8 @@ class SessionAuthority:
     def _runs_own_agent(self, ref):
         """The route's running slot holds a real agent (not the claim's pending sentinel), so the
         Stop above reached the turn's own agent, not a cached one it may still replace."""
-
         from gateway.session_state import AGENT_PENDING_SENTINEL as _AGENT_PENDING_SENTINEL
         from gateway.session_detached import running_key
-
         live = self.sessions[ref.session_id]
         running = getattr(self.runner, '_running_agents', None) or {}
         agent = running.get(running_key(self.runner, live.route, ref.session_id))
@@ -1754,18 +1733,6 @@ class SessionAuthority:
         await asyncio.to_thread(release_admission_media, store, admission_id)
         return True
 
-    async def _refusal_clears(self, ref, live, exc, rechecked):
-        """``(retry the claim, rechecked)`` for a refusal the drain can clear in place."""
-        if exc.reason == 'queue_held':  # the store holds a row this view does not name: read it
-            await session_queue_hold.restore(self, ref, live)
-            return True, rechecked
-        if exc.reason == 'unknown_execution':
-            # An automation turn nobody is waiting on settles interrupted (GW-10); only a
-            # person's lost turn keeps the FIFO paused for them to resolve.
-            from gateway.session_unattended_unknown import unknown_refusal_cleared
-            return await unknown_refusal_cleared(self, ref, rechecked)
-        return False, rechecked
-
     async def _claim_with_retry(self, ref, live):
         """The drain's next ``(row, first)``, waiting out transient storage and a classic turn on the
         route; None when the drain must exit (paused, held by a Stop, or stopping with committed rows
@@ -1782,15 +1749,22 @@ class SessionAuthority:
                 try:
                     row, first = await self._claim_next(ref, live)
                 except AuthorityRefusal as exc:
-                    retry, rechecked = await self._refusal_clears(ref, live, exc, rechecked)
-                    if retry:
+                    if exc.reason == 'queue_held':  # the store holds a row this view does not name: read it
+                        await session_queue_hold.restore(self, ref, live)
                         continue
+                    if exc.reason == 'unknown_execution':
+                        # An automation turn nobody is waiting on settles interrupted (GW-10); only a
+                        # person's lost turn keeps the FIFO paused for them to resolve.
+                        from gateway.session_unattended_unknown import unknown_refusal_cleared
+                        cleared, rechecked = await unknown_refusal_cleared(self, ref, rechecked)
+                        if cleared:
+                            continue
                     if exc.reason in ('admission_conflict', 'stale_hosted_task'):
                         # Refuse only after the same head conflicts twice: never a successor a
                         # cancellation advanced to, or an older row behind a redirect. A stale hosted
                         # head names an attempt nothing can run (#150885): pausing behind it strands it.
                         first = session_queue_hold.next_queued(self._pending_rows(ref))
-                        head = (first or {}).get('admission_id')
+                        head = first['admission_id'] if first else None
                         if head is not None and head != conflicted:
                             conflicted = head
                             continue
@@ -1822,7 +1796,21 @@ class SessionAuthority:
                 if self._drain_stopping(ref, live):
                     return None
                 if is_disk_full_error(exc):
-                    disk_backoff, disk_full_warned = await _wait_out_full_disk(ref, disk_backoff, disk_full_warned)
+                    # A full disk does not clear on its own: wait 2 s, then double to 30 s, and
+                    # warn once per outage (subsequent attempts log at DEBUG).
+                    from gateway.session_settlement_recovery import _FULL_DISK_RETRY_MAX_S, _next_disk_full_wait
+                    disk_backoff = _next_disk_full_wait(disk_backoff)
+                    import logging
+                    if disk_full_warned:
+                        logging.getLogger(__name__).debug(
+                            'Session %s still waiting on a full disk; retrying in %.1fs',
+                            ref.session_id, disk_backoff)
+                    else:
+                        disk_full_warned = True
+                        logging.getLogger(__name__).warning(
+                            'Session %s cannot start a turn: the state volume is full; retrying in %.1fs '
+                            '(backing off to %.0fs)', ref.session_id, disk_backoff, _FULL_DISK_RETRY_MAX_S)
+                    await asyncio.sleep(disk_backoff)
                     continue
                 backoff = min(max(backoff * 2, _CLAIM_RETRY_MIN_S), _CLAIM_RETRY_MAX_S)
                 import logging

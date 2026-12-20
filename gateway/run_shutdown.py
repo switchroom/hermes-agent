@@ -834,7 +834,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
             if _agent is _AGENT_PENDING_SENTINEL or self._restart_resume_skipped(_sk):  # ty: ignore[missing-attribute]  # GatewayRunner mixin
                 continue
             with _log_suppressed(logging.DEBUG, "%s failed for %s: %s", log_prefix, _sk):
-                await self.async_session_store.mark_resume_pending(_sk, reason)  # ty: ignore[missing-attribute]
+                await self.async_session_store.mark_resume_pending(_sk, reason)
                 marked.append(_sk)
         return marked
 
@@ -1670,8 +1670,10 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         # during the drain window don't carry a stale flag.
         for _sk in _pre_drain_keys:
             if _sk not in self._running_agents:
-                with _log_suppressed(logging.DEBUG, "clear_resume_pending after drain failed for %s: %s", _sk):
-                    await self.async_session_store.clear_resume_pending(_sk)  # ty: ignore[missing-attribute]
+                try:
+                    await self.async_session_store.clear_resume_pending(_sk)
+                except Exception as _e:
+                    logger.debug("clear_resume_pending after drain failed for %s: %s", _sk, _e)
 
     async def _stop_interrupt_remaining_work(self, ctx: GatewayShutdownMixin._StopContext) -> None:
         """Drain timed out: mark resume_pending, interrupt, settle, kill tool subprocesses, notify cron."""

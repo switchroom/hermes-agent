@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from hermes_cli import kanban_db as kb
+from hermes_cli import kanban_db_checkpoint_sends as sends
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import kanban_db_notify as kbn
 from gateway.kanban_watchers_notifier import TERMINAL_KINDS, _KanbanNotification
@@ -100,7 +101,7 @@ def test_guarded_resume_honours_event_guard_and_leaves_subscribers_alone(board):
     assert [(s["chat_id"], s["delivery_mode"]) for s in subs] == [("older", "notify")]
 
 
-def test_response_loss_after_remote_apply_is_held_across_restart(board):
+def test_response_loss_after_remote_apply_is_resent_up_to_the_bound(board):
     conn, task_id = board
     kbn.add_notify_sub(conn, task_id=task_id, platform="slack", chat_id="C3", delivery_mode="notify")
     kb.add_comment(conn, task_id, "worker", "sent once", human_checkpoint=True, request_id="cp-3")
@@ -149,11 +150,15 @@ def test_response_loss_after_remote_apply_is_held_across_restart(board):
         other_notice.adapter = SimpleNamespace(send=AsyncMock(return_value=None))
         assert asyncio.run(other_notice._send_pings()) is True
         other_notice.adapter.send.assert_awaited_once()
+    # Each later pass sends it again, a possible duplicate, until the attempts run out.
+    for _ in range(sends.MAX_SEND_ATTEMPTS - 1):
+        assert attempt() is False
     assert attempt() is True
-    assert remote == ["sent once"]
+    assert remote == ["sent once"] * sends.MAX_SEND_ATTEMPTS
     with kbc.connect_closing() as reader:
         sub = kbn.list_notify_subs(reader, task_id)[0]
-        assert kb.list_events(reader, task_id)[-1].id in sub["checkpoint_pending_event_ids"]
+        assert sub["checkpoint_pending_event_ids"] == []
+        assert sub["last_ping_event_id"] == kb.list_events(reader, task_id)[-1].id
 
 
 @pytest.mark.parametrize("platform,chat,thread,session_key", [
@@ -279,8 +284,8 @@ def test_descendant_and_dependency_keep_authorized_routes_without_pending_receip
                            thread_id=thread, user_id="person-6", delivery_mode="notify")
     kb.add_comment(conn, parent, "worker", "uncertain", human_checkpoint=True, request_id="cp-6")
     checkpoint_id = kb.list_events(conn, parent)[-1].id
-    assert kbn.begin_checkpoint_ping(conn, task_id=parent, platform="slack", chat_id="C6",
-                                     thread_id="T6", event_id=checkpoint_id)
+    assert sends.begin_checkpoint_send(conn, task_id=parent, platform="slack", chat_id="C6",
+                                       thread_id="T6", event_id=checkpoint_id).attempt == 1
     child = kb.create_task(conn, title="Descendant", creator_task_id=parent)
     dependency = kb.create_task(conn, title="Dependency target")
     kb.link_tasks(conn, parent, dependency)

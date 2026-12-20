@@ -582,7 +582,7 @@ def gateway_lifecycle_block(
     """
     from terminal_backends.hosted_scope import hosted_scope
     from gateway.systemd_scope import _is_supervised_gateway_process
-    from tools.terminal_tool import _resolve_command_cwd, get_session_cwd  # health: allow PLC0415 -- upstream line; terminal_tool imports this module
+    from tools.terminal_tool import _resolve_command_cwd, get_session_cwd
 
     # A hosted command runs in the agent's remote sandbox, which cannot reach this gateway; the
     # scan below would read the scripts it names on this host.

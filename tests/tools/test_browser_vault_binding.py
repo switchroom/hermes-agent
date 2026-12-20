@@ -1,4 +1,4 @@
-"""Vault I/O follows the native provenance on its actual CDP connection."""
+"""Vault I/O is re-admitted against the human-control lease on its actual CDP connection."""
 import json
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -40,29 +40,29 @@ def bound_connection(tmp_path, monkeypatch):
             self.focused.append(origin)
             return {'ok': True, 'url': origin}
 
-    owner, caller = tmp_path / 'owner', tmp_path / 'caller'
-    monkeypatch.setenv('HERMES_HOME', str(caller))
+    home = tmp_path / 'home'
+    monkeypatch.setenv('HERMES_HOME', str(home))
     monkeypatch.setattr(browser_supervisor, 'CDPSupervisor', Supervisor)
     registry = browser_supervisor._SupervisorRegistry()
     monkeypatch.setattr(browser_supervisor, 'SUPERVISOR_REGISTRY', registry)
     monkeypatch.setattr(runtime, 'published_env', lambda: {'DISPLAY': ':37'})
     monkeypatch.setattr('browser.session_cdp.get_dialog_policy_config', lambda: ('dismiss', 30))
     browser = launcher.LaunchedBrowser('native', 123, 456, 'ws://127.0.0.1:1/devtools/browser/fixture',
-                                       'http://127.0.0.1:1', str(tmp_path / 'profile'), True, False, str(owner))
+                                       'http://127.0.0.1:1', str(tmp_path / 'profile'), True, False, str(home))
     launcher._write_record(browser)
     monkeypatch.setattr(launcher, 'get_browser', lambda key: browser)
     info = {'launcher_key': 'native', 'cdp_url': browser.cdp_url, 'features': {'local': True}}
     browser_use_cli._attach_vault_supervisor({'BU_CDP_WS': browser.cdp_url}, 'task', info)
-    return registry, str(owner), str(caller), tmp_path
+    return registry, str(home)
 
 
 @pytest.mark.parametrize('named_session', [False, True])
 def test_vault_binding_refuses_human_prompt_takeover_and_resumes(bound_connection, monkeypatch, named_session):
-    registry, owner, caller, _root = bound_connection
-    active = {'bu-named-helper': {'home_key': caller, 'features': {'local': True}}} if named_session else {}
+    registry, home = bound_connection
+    active = {'bu-named-helper': {'home_key': home, 'features': {'local': True}}} if named_session else {}
     monkeypatch.setattr(session, '_active_sessions', active)
     supervisor = registry.get('task')
-    lease.acquire('viewer', profile_key=owner)
+    lease.acquire('viewer', profile_key=home)
     try:
         result = json.loads(vault._fenced_page_op('task', lambda: json.dumps(vault._eval_js_secret('task', '42'))))
         assert result.get('code') == 'human_has_control'
@@ -70,10 +70,10 @@ def test_vault_binding_refuses_human_prompt_takeover_and_resumes(bound_connectio
         assert vault._eval_js('task', '42').get('error_type') == 'human_has_control'
         assert supervisor.evaluated == []
     finally:
-        lease.release('viewer', profile_key=owner)
+        lease.release('viewer', profile_key=home)
 
     def prompt_then_write():
-        lease.acquire('viewer', profile_key=owner)
+        lease.acquire('viewer', profile_key=home)
         return json.dumps(vault._eval_js_secret('task', '42'))
 
     try:
@@ -81,36 +81,34 @@ def test_vault_binding_refuses_human_prompt_takeover_and_resumes(bound_connectio
         assert result.get('code') == 'human_has_control'
         assert supervisor.evaluated == []
     finally:
-        lease.release('viewer', profile_key=owner)
+        lease.release('viewer', profile_key=home)
     assert vault._eval_js_secret('task', '42') == {'success': True, 'result': 42, 'document': None}
 
 
-def test_captured_connection_keeps_its_owner_when_task_rebinds(bound_connection, monkeypatch):
+def test_captured_connection_stays_fenced_when_task_rebinds(bound_connection):
     from tools.browser_session_fence import evaluate_vault
 
-    registry, owner, caller, root = bound_connection
+    registry, home = bound_connection
     original = registry.get('task')
     cloud = registry.get_or_start('task', 'ws://external', session_info={'features': {}})
-    lease.acquire('viewer', profile_key=owner)
+    lease.acquire('viewer', profile_key=home)
     try:
         assert evaluate_vault(original, 'task', '42').get('error_type') == 'human_has_control'
         assert original.evaluated == []
+        # The task now rides a cloud browser the human is not looking at: it stays usable.
+        assert json.loads(vault._fenced_page_op('task', lambda: json.dumps({'ran': True}))) == {'ran': True}
     finally:
-        lease.release('viewer', profile_key=owner)
-    monkeypatch.setenv('HERMES_HOME', str(root / 'different-caller'))
-    result = json.loads(vault._fenced_page_op('task', lambda: 'must-not-run'))
-    assert result.get('code') == 'browser_profile_mismatch'
-    monkeypatch.setenv('HERMES_HOME', caller)
+        lease.release('viewer', profile_key=home)
     local = registry.get_or_start('local', 'ws://native', session_info={
-        'features': {'local': True}, 'shared_profile': True, 'display_home_key': owner})
-    registry.stop_shared_home(caller)
+        'features': {'local': True}, 'shared_profile': True})
+    registry.stop_shared_home(home)
     assert local.stopped and registry.get('local') is None
     assert registry.get('task') is cloud and not cloud.stopped
 
 
 @pytest.mark.parametrize('cold_connection', [False, True])
 def test_payment_confirmation_takeover_prevents_all_page_io(bound_connection, monkeypatch, cold_connection):
-    registry, owner, _caller, _root = bound_connection
+    registry, home = bound_connection
     supervisor = registry.get('task')
     if cold_connection:
         info = registry.browser_session('task')
@@ -135,7 +133,7 @@ def test_payment_confirmation_takeover_prevents_all_page_io(bound_connection, mo
         # Page I/O before the prompt (the origin pre-check) is allowed; none may follow the takeover.
         live = registry.get('task')
         before.update(focused=len(live.focused) if live else 0, connected=live is not None)
-        lease.acquire('viewer', profile_key=owner)
+        lease.acquire('viewer', profile_key=home)
         return True
 
     monkeypatch.setattr(vault, '_confirm_payment_fill', confirm)
@@ -148,4 +146,4 @@ def test_payment_confirmation_takeover_prevents_all_page_io(bound_connection, mo
         if cold_connection and not before['connected']:
             assert live is None, 'takeover started a new page connection'
     finally:
-        lease.release('viewer', profile_key=owner)
+        lease.release('viewer', profile_key=home)
