@@ -867,7 +867,7 @@ def _clear_plugin_submodules(manager: Optional[PluginManager]) -> None:
     """
     if manager is None:
         return
-    for loaded in list(getattr(manager, "_plugins", {}).values()):  # tolerates test-double managers; a snapshot, a load thread may still be registering
+    for loaded in list(getattr(manager, "_plugins", {}).values()):  # tolerates test-double managers
         module_name = getattr(getattr(loaded, "module", None), "__name__", None)
         if not module_name or not module_name.startswith(f"{_NS_PARENT}."):
             continue
@@ -1376,7 +1376,12 @@ def get_pre_tool_call_directive(
     return (details.action, details.message)
 
 
-from hermes_cli.plugins_dispatch import get_pre_tool_call_block_message
+def get_pre_tool_call_block_message(
+    tool_name: str, args: Optional[dict[str, Any]], **hook_kwargs: Any
+) -> Optional[str]:
+    """Deprecated shim: only the ``block`` message (or ``None``); ``approve`` is invisible here."""
+    directive, message = get_pre_tool_call_directive(tool_name, args, **hook_kwargs)
+    return message if directive == "block" else None
 
 
 def resolve_pre_tool_block(
