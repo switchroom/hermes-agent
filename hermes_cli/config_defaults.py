@@ -6,7 +6,6 @@ docs of config.yaml.
 
 from typing import Any
 from hermes_cli.config_defaults_auxiliary import _aux
-from hermes_cli.config_defaults_browser import FORK_BROWSER_DEFAULTS
 from hermes_cli.config_defaults_voice import VOICE_DEFAULTS
 from hermes_cli.config_schema import (
     AttachmentsSection,
@@ -2646,7 +2645,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "_config_version": 60,  # Config schema version - bump this when adding new required fields
 }
-DEFAULT_CONFIG["browser"].update(FORK_BROWSER_DEFAULTS)  # fork-only keys, see config_defaults_browser
 
 
 from hermes_cli.config_defaults_env import OptionalEnvVars, _base_url, _env, _msg, _prov, _setting, _skill, _tool
