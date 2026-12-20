@@ -130,8 +130,12 @@ _ALL_JOBS = (
     "detect", "tests", "catalog-tests", "native-install-tests", "tests-os", "lint", "js-tests",
     "installer-tests", "rust-tests", "bootstrap-installer", "e2e-desktop-core",
     "e2e-desktop-update", "docs-site", "repo-guards", "review-labels", "osv-scanner",
-    "remote-backends",
+    "remote-backends", "upstream-ancestry",
 )
+
+# Fork only: Nous ancestry matters where a commit lands or is about to land. A PR's
+# test merge is always a true merge, so pull_request runs cannot see a squash.
+_ANCESTRY_EVENTS = frozenset({"merge_group", "push", "schedule", "workflow_dispatch"})
 
 
 def selected_jobs(
@@ -166,7 +170,7 @@ def selected_jobs(
     _ = release
     if reused and fork and event_name == "push":
         return {
-            name: name in {"detect", "repo-guards"}
+            name: name in {"detect", "repo-guards", "upstream-ancestry"}
             for name in _ALL_JOBS
         }
     return {
@@ -193,6 +197,7 @@ def selected_jobs(
         ),
         "osv-scanner": not fork or on("uv_lock") or on("npm_lock") or on("deps"),
         "remote-backends": on("remote_backends"),
+        "upstream-ancestry": fork and event_name in _ANCESTRY_EVENTS,
     }
 
 
