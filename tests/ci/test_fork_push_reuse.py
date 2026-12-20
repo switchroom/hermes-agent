@@ -200,7 +200,12 @@ def test_all_jobs_matches_the_policy_keys() -> None:
 
 def test_a_reused_fork_push_keeps_only_detect_and_the_cheap_guards() -> None:
     selected = ci_policy.selected_jobs(_LANES, ci_policy.FORK, "push", reused=True)
-    assert {name for name, on in selected.items() if on} == {"detect", "repo-guards"}
+    assert {name for name, on in selected.items() if on} == _REUSED_ON
+
+
+# detect, the cheap guards, and the Nous ancestry check: a squash is a property of the
+# landed graph, which the queue proof of the tree does not cover.
+_REUSED_ON = {"detect", "repo-guards", "upstream-ancestry"}
 
 
 @pytest.mark.parametrize("event", ["pull_request", "merge_group", "workflow_dispatch", "schedule"])
@@ -220,7 +225,8 @@ def test_reuse_never_narrows_upstream() -> None:
 def test_a_reused_selection_still_gates_every_unselected_job_to_success_or_skipped() -> None:
     selected = ci_policy.selected_jobs(_LANES, ci_policy.FORK, "push", reused=True)
     needs = {name: {"result": "skipped"} for name in selected}
-    needs["detect"] = needs["repo-guards"] = {"result": "success"}
+    for name in _REUSED_ON:
+        needs[name] = {"result": "success"}
     assert not ci_policy.evaluate_needs(needs, selected).failed
     needs["repo-guards"] = {"result": "failure"}
     assert ci_policy.evaluate_needs(needs, selected).failed == ["repo-guards"]
@@ -242,7 +248,7 @@ def test_the_select_step_only_trusts_the_exact_string_true(monkeypatch, capsys) 
         monkeypatch.setenv("REUSED", value)
         ci_policy.main()
         selected = json.loads(capsys.readouterr().out.strip().removeprefix("selected_jobs="))
-        assert (sum(selected.values()) == 2) is narrowed
+        assert (sum(selected.values()) == len(_REUSED_ON)) is narrowed
 
 
 # --- workflow wiring ---------------------------------------------------------------------------
