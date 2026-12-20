@@ -379,10 +379,11 @@ async def _execute_claimed(authority, ref, row):
         if 'local_automation_v1' in row['payload']:
             from gateway.session_automation import restore_local_automation
             event = restore_local_automation(authority, ref, row)
-    # The claim passed the admission gate, which refuses once a drain begins: a wake claimed here was
-    # receipted before any drain and is never re-sent, so a drain starting now runs it rather than
-    # answering it with the drain notice and settling it completed unrun (#138123, authority route).
-    event._admitted_before_drain = event.internal is True
+    # The claim passed the admission gate, which refuses once a drain begins: a row claimed here was
+    # admitted before any drain, so a drain starting now runs it rather than answering it with the
+    # drain notice and settling it completed unrun. A wake is never re-sent (#138123, authority route);
+    # a person's message is in flight like any turn the drain waits for.
+    event._admitted_before_drain = True
     # Only an adapter task awaiting a native waiter drains the adapter's pending slot after this turn;
     # a relay or restart-recovered row has none, so nothing may be parked there for it (#137565).
     event._adapter_drains_after = native

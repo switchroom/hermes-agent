@@ -134,3 +134,42 @@ async def test_a_wake_claimed_just_before_a_drain_runs_rather_than_settling_unru
     await settle_gateway_runtime(runner)
     assert admissions(runner, authority, source)[-1] == ("automation", "terminal", "completed")
     assert wake_runs(executed) == ["owner"]
+
+
+@pytest.mark.asyncio
+async def test_a_message_claimed_just_before_a_drain_runs_rather_than_settling_unrun(monkeypatch):
+    """A person's message whose claim committed before the drain began is in the same position as the
+    wake above: the old owner holds the only claim, and answering it with the drain notice settles a
+    turn ``completed`` that never ran. It runs, like any turn already in flight when the drain began."""
+    from agent.i18n import t
+    from gateway.platforms.base import SendResult
+    from gateway.platforms.event import MessageEvent
+    from gateway.run_runtime import settle_gateway_runtime
+
+    executed, sent = [], []
+    runner, adapter, authority, source = await authority_route(monkeypatch, "owner", executed)
+
+    async def send(chat_id, content, reply_to=None, metadata=None):
+        sent.append(content)
+        return SendResult(success=True, message_id="sent")
+
+    monkeypatch.setattr(adapter, "send", send)
+    await adapter.handle_message(MessageEvent(text="A", source=source, message_id="A"))
+    await async_wait_until(
+        lambda: admissions(runner, authority, source) == [("messaging", "terminal", "completed")],
+        what="the first turn to settle",
+    )
+    stamp = authority._stamp_claim
+
+    def drain_begins_after_commit(ref, live, row):
+        if row:
+            runner._draining = True
+        return stamp(ref, live, row)
+
+    monkeypatch.setattr(authority, "_stamp_claim", drain_begins_after_commit)
+    await adapter.handle_message(MessageEvent(text="B", source=source, message_id="B"))
+    await settle_gateway_runtime(runner)
+    assert admissions(runner, authority, source)[-1] == ("messaging", "terminal", "completed")
+    assert executed == [("owner", "A"), ("owner", "B")]
+    assert sent == ["reply A", "reply B"]
+    assert t("gateway.busy.drain_rejected_new_work", action=runner._status_action_gerund()) not in sent
