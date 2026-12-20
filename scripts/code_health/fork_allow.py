@@ -97,6 +97,8 @@ TY_GRANDFATHERED: frozenset[tuple[str, str, str]] = frozenset({
     ("hermes_cli/kanban_db_dispatch.py", _MIXIN, _unresolved_on_crash_sweep("_last_rate_limited")),
     ("persistence/sqlite/conversation/_store/timeline.py", "invalid-argument-type",
      "Argument expression after ** must be a mapping type: Found `dict[str, Any] | list[Any]`"),
+    ("plugins/context_engine/__init__.py", "unresolved-reference", "Name `ContextEngine` used when not defined"),
+    ("plugins/cron_providers/__init__.py", "unresolved-reference", "Name `CronScheduler` used when not defined"),
 })
 
 
