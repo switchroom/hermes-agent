@@ -105,3 +105,17 @@ Job ids and job names in a copy must stay the same as upstream's: check names ar
 fork until it is ported to the copy. The sync reports the copies to look at
 (`fork_copies_to_review` in the result and a line in the sync PR body). It is a follow-up, never a
 blocker.
+
+## Superseded merge-queue runs
+
+When the queue drops or rebuilds an entry it starts a new `merge_group` run for each rebuilt entry
+and leaves the old run going to the end, holding its hosted runners. On 20 Dec (Melbourne) such
+runs kept going for about 860 runner-minutes after their entry was rebuilt, while the rebuilt
+entries waited for runners. A `concurrency` group cannot be keyed on the PR number (Actions
+expressions cannot cut it out of `gh-readonly-queue/<base>/pr-<N>-<sha>`), so the first step of
+`detect` does it through the API: `scripts/ci/fork_queue_supersede.py` cancels the older unfinished
+`merge_group` runs of `fork-ci.yml` for the same base and PR on another commit. Push, release,
+nightly, dispatch and PR runs are never touched. A cancelled run cannot pass: its gate fails on the
+cancelled jobs and `fork_push_reuse.py` accepts only a completed `success` run. The step is
+advisory (`continue-on-error`). An entry that leaves the queue and is not rebuilt keeps its run
+until the PR is queued again.

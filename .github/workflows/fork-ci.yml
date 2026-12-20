@@ -80,6 +80,13 @@ jobs:
     # Full-history checkout of a large upstream alignment can exceed one minute
     # on hosted runners before classification even starts.
     timeout-minutes: 10
+    # The workflow's permissions, plus actions: write for the queue step that cancels this PR's
+    # superseded merge_group runs (scripts/ci/fork_queue_supersede.py).
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: write
+      security-events: write
     outputs:
       durations_key: ${{ steps.durations.outputs.cache-matched-key }}
       python: ${{ steps.gate-lanes.outputs.python }}
@@ -120,6 +127,20 @@ jobs:
           # PR merge checkout includes both event SHA parents at depth two.
           persist-credentials: false
           fetch-depth: 2
+      # A rebuilt queue entry cancels its own stale run: GitHub leaves the dropped entry's run
+      # holding runners to the end. Only older unfinished merge_group runs of this PR are touched;
+      # push, release, nightly and PR runs never. Advisory: an API error only warns.
+      - name: Cancel this PR's superseded merge-queue runs
+        if: github.event_name == 'merge_group' && github.repository == 'switchroom/hermes-agent'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: python3 scripts/ci/fork_queue_supersede.py
       # These guards are unconditional. Share detect's checkout in the fork
       # rather than queueing two more machines for seconds of Python work.
       - name: Reject case-colliding filenames
