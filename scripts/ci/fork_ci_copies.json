@@ -9,5 +9,39 @@
     ".github/workflows/remote-backends.yml": ".github/workflows/fork-remote-backends.yml",
     ".github/workflows/repo-guards.yml": ".github/workflows/fork-repo-guards.yml",
     ".github/workflows/tests.yml": ".github/workflows/fork-tests.yml"
+  },
+  "test_copies": {
+    "tests/ci/test_update_ci_routing.py": "tests/ci/test_fork_update_ci_routing.py",
+    "tests/ci/test_update_transitive_routing.py": "tests/ci/test_fork_update_transitive_routing.py"
+  },
+  "wrappers": {
+    "scripts/audit_pr_attribution.py": [
+      "scripts/fork_audit_pr_attribution.py"
+    ],
+    "scripts/check": [
+      "scripts/fork_check"
+    ],
+    "scripts/ci/check_contributor_emails.py": [
+      "scripts/ci/fork_check_contributor_emails.py"
+    ],
+    "scripts/ci/classify_changes.py": [
+      "scripts/ci/fork_classify_changes.py"
+    ],
+    "scripts/ci/lint_baseline.py": [
+      "scripts/ci/fork_lint_baseline.py"
+    ],
+    "scripts/code_health/cli.py": [
+      "scripts/code_health/fork_cli.py"
+    ],
+    "scripts/code_health/gitio.py": [
+      "scripts/code_health/fork_cli.py"
+    ],
+    "scripts/generate_icons.py": [
+      "scripts/fork_generate_pwa_icons.py"
+    ],
+    "scripts/run_tests_parallel.py": [
+      "scripts/ci/fork_slice_files.py",
+      "scripts/fork_run_tests_parallel.py"
+    ]
   }
 }

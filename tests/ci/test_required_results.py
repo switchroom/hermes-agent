@@ -22,14 +22,14 @@ import pytest
 
 
 @pytest.mark.parametrize("release", [False, True])
-@pytest.mark.parametrize("job", ["tests", "osv-scanner", "repo-guards", "review-labels", "native-install-tests"])
-@pytest.mark.parametrize("result,ordinary,excluded", [
-    ("success", True, True), ("skipped", False, True), ("failure", False, False),
-    ("cancelled", False, False), ("with-status", False, False),
-    ("action_required", False, False), ("unknown", False, False), (None, False, False),
+@pytest.mark.parametrize("job", ["tests", "osv-scanner", "repo-guards"])
+@pytest.mark.parametrize("result,ordinary", [
+    ("success", True), ("skipped", False), ("failure", False),
+    ("cancelled", False), ("with-status", False),
+    ("action_required", False), ("unknown", False), (None, False),
 ])
-def test_status_policy(job, result, ordinary, excluded, release):
-    expected = excluded if job in ("review-labels", "native-install-tests") else ordinary
+def test_status_policy(job, result, ordinary, release):
+    expected = ordinary
     if result == "skipped" and not release:
         expected = True
     verdict = evaluate_gate({job: {} if result is None else {"result": result}}, release=release)
@@ -62,7 +62,7 @@ def test_selected_update_consumers_must_succeed(lane, jobs, result):
 
 
 def test_release_exclusion_policy():
-    assert required_results.EXCLUDED_JOBS == {"review-labels", "native-install-tests"}
+    assert required_results.EXCLUDED_JOBS == frozenset()
 
 
 @pytest.mark.parametrize("needs", [{}, None])
@@ -333,7 +333,7 @@ def test_gate_scripts_run_from_the_gate_jobs_sparse_checkout(tmp_path):
     required check red on every PR, and the report steps' failure would pass silently."""
     yaml = pytest.importorskip("hermes_yaml")
     root = SCRIPT.parents[2]
-    gate = yaml.safe_load((root / ".github/workflows/fork-ci.yml").read_text(encoding="utf-8"))["jobs"]["all-checks-pass"]
+    gate = yaml.safe_load((root / ".github/workflows/ci.yaml").read_text(encoding="utf-8"))["jobs"]["all-checks-pass"]
     sparse = next(s["with"]["sparse-checkout"] for s in gate["steps"] if "sparse-checkout" in s.get("with", {}))
     for rel in sparse.split():
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)

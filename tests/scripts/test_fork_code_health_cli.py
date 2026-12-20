@@ -1,10 +1,8 @@
-"""Fork-only code-health CLI assertions (inherited-base alignment)."""
+"""Fork-only code-health CLI assertions (scripts/code_health/fork_cli.py: trusted parents)."""
 
 from __future__ import annotations
 
-import runpy
-
-from scripts.code_health import cli
+from scripts.code_health import fork_cli as cli
 from tests.scripts.test_code_health_cli import _SWALLOW, _commit, _engine_repo, _git, _ratchet_repo
 
 
@@ -37,25 +35,3 @@ def test_cli_two_parent_intersection_credits_inherited_occurrences_once(tmp_path
     candidate = _commit(repo, {"pkg/copied-left.py": _SWALLOW})
     assert cli.run(repo, root, candidate, inherited_bases=(left, right)) == 1
     assert "pkg/copied-left.py" in capsys.readouterr().out
-
-
-def test_alignment_baselines_require_same_repository_head(tmp_path, monkeypatch):
-    repo = _engine_repo(tmp_path)
-    parent = _git(repo, "rev-parse", "HEAD")
-    _git(repo, "remote", "add", "origin", "https://github.com/switchroom/hermes-agent.git")
-    _git(repo, "checkout", "-b", "house/reconcile-nous-c9b20d7bc08dec1e10779a06d7d9073bc6e7e418")
-    resolve = runpy.run_path(str(repo / "scripts/check"))["_alignment_parents"]
-    monkeypatch.setitem(resolve.__globals__, "_ALIGNMENT_PARENTS", (parent,))
-    monkeypatch.delenv("GITHUB_HEAD_REF", raising=False)
-    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
-    assert resolve(None) == (parent,)
-    monkeypatch.setenv("GITHUB_REPOSITORY", "switchroom/hermes-agent")
-    monkeypatch.setenv("GITHUB_HEAD_REF", "house/reconcile-nous-c9b20d7bc08dec1e10779a06d7d9073bc6e7e418")
-    monkeypatch.delenv("CI_PR_HEAD_REPOSITORY", raising=False)
-    assert resolve(None) == ()
-    monkeypatch.setenv("CI_PR_HEAD_REPOSITORY", "other/hermes-agent")
-    assert resolve(None) == ()
-    monkeypatch.setenv("CI_PR_HEAD_REPOSITORY", "switchroom/hermes-agent")
-    assert resolve(None) == (parent,)
-    monkeypatch.setenv("GITHUB_HEAD_REF", "ordinary-feature")
-    assert resolve(None) == ()

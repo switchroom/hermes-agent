@@ -14,7 +14,6 @@ Exit codes: 0 = every email mapped (or no new commits), 1 = at least one unmappe
 from __future__ import annotations
 
 import fnmatch
-import os
 import re
 import subprocess
 import sys
@@ -59,19 +58,13 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
 def new_author_emails() -> list[str] | int:
     """Sorted unique author emails (``sort -u``) since the merge base with origin/main.
 
-    Only the PR's own first-parent commits count (switchroom fork): commits that arrive
-    through a merge's second parent, such as an upstream sync, were attributed upstream.
-    The PR head comes from ``_HERMES_PR_HEAD_SHA`` because a PR checks out its merge ref.
-
     Returns git's exit code instead when there is no merge base: the step's ``bash -e`` stopped
     there, before any review status.
     """
-    tip = os.environ.get("_HERMES_PR_HEAD_SHA") or "HEAD"
-    merge_base = _git("merge-base", "origin/main", tip)
+    merge_base = _git("merge-base", "origin/main", "HEAD")
     if merge_base.returncode:
         return merge_base.returncode
-    log = _git("log", f"{merge_base.stdout.strip()}..{tip}", "--format=%ae", "--no-merges",
-               "--first-parent").stdout
+    log = _git("log", f"{merge_base.stdout.strip()}..HEAD", "--format=%ae", "--no-merges").stdout
     emails = sorted(set(log.splitlines()))
     return emails if "".join(emails) else []
 

@@ -135,7 +135,9 @@ class ForkRunnerFallbackTests(unittest.TestCase):
 
         tests_lines = (ROOT / ".github/workflows/fork-tests.yml").read_text(encoding="utf-8-sig").splitlines()
         self.assertFalse(any("matrix." in line for line in tests_lines if line.startswith("    if:")))
-        self.assertIn('scripts/run_tests.sh --slice ${{ matrix.slice }}/${{ matrix.slices }} "${slice_mode[@]}"', [line.strip() for line in tests_lines])
+        stripped = [line.strip() for line in tests_lines]
+        self.assertIn("scripts/run_tests.sh --slice ${{ matrix.slice }}/${{ matrix.slices }}", stripped)
+        self.assertIn('scripts/run_tests.sh --files-from "$RUNNER_TEMP/slice-files.txt"', stripped)
         expected_workers = (
             f"          HERMES_TEST_WORKERS: ${{{{ {trust_guard} && "
             "'96' || '4' }}"

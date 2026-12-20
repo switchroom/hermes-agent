@@ -30,7 +30,8 @@ def _fleet_source_root() -> Path:
     """Return the explicit test-only fleet checkout used by this cross-repo probe."""
     configured = os.environ.get("HERMES_BROWSER_HANDOFF_TEST_FLEET_ROOT")
     if not configured:
-        pytest.skip("set HERMES_BROWSER_HANDOFF_TEST_FLEET_ROOT for browser-handoff transport acceptance")
+        pytest.skip("set HERMES_BROWSER_HANDOFF_TEST_FLEET_ROOT for browser-handoff transport acceptance, and start "
+                    "this file with scripts/fork_run_tests_parallel.py: scripts/run_tests.sh clears the environment")
     assert configured is not None
     root = Path(configured)
     if not (root / "image/plugins/browser-handoff").is_dir() or not (root / "services/browser-broker").is_dir():

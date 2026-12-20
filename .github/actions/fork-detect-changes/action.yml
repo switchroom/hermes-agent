@@ -138,4 +138,4 @@ runs:
 
         echo "Changed files:"
         printf '%s\n' "${CHANGED:-(none)}"
-        printf '%s\n' "${CHANGED:-}" | python3 -m scripts.ci.classify_changes
+        printf '%s\n' "${CHANGED:-}" | python3 -m scripts.ci.fork_classify_changes

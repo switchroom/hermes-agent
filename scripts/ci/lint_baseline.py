@@ -35,7 +35,6 @@ from scripts.ci.lint_diff_context import (
     slice_line_tokens as _slice_line_tokens,
 )
 from scripts.code_health import gitio
-from scripts.code_health.fork_allow import drop_grandfathered_ty
 from scripts.code_health.ruff_runner import pinned_version
 
 KEY_SCHEMA_VERSION = "v2"
@@ -575,9 +574,9 @@ def _write_and_run_diff(
     summary_path = out_dir / "summary.md"
 
     _atomic_write_text(head_dir / "ruff.json", head_ruff)
-    _atomic_write_text(head_dir / "ty.json", drop_grandfathered_ty(head_ty))
+    _atomic_write_text(head_dir / "ty.json", head_ty)
     _atomic_write_text(base_dir / "ruff.json", base_ruff)
-    _atomic_write_text(base_dir / "ty.json", drop_grandfathered_ty(base_ty))
+    _atomic_write_text(base_dir / "ty.json", base_ty)
     renames_path = out_dir / "renames.json"
     _atomic_write_text(renames_path, json.dumps(renames))
     line_map_path = out_dir / "line_map.json"
