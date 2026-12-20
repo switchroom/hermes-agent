@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 const repoRoot = resolve(import.meta.dirname, '../../..')
-const runner = join(repoRoot, '.github/scripts/run-workspace-checks.mjs')
+const runner = join(repoRoot, '.github/scripts/fork-run-workspace-checks.mjs')
 const fixtures = []
 
 afterEach(async () => {

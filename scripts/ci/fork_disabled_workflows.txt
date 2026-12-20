@@ -8,6 +8,7 @@ bootstrap-installer-build.yml
 canary-e2e.yml
 canary-release.yml
 catalog-core-imports.yml
+catalog-dead-repos.yml
 ci-review-comment.yml
 ci.yaml
 codeql-canaries.yml

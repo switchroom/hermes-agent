@@ -13,7 +13,7 @@ read one file and the copies cannot drift or be reverted into regular files. Fai
   ``AGENTS.override.md``, ``copilot-instructions.md``), or ``AGENTS.md`` / ``AGENT.md`` appears in
   a different letter case.
 
-Runs unconditionally in repo-guards.yml (Markdown-only changes skip the Python lane, which is
+Runs unconditionally in fork-repo-guards.yml (Markdown-only changes skip the Python lane, which is
 exactly the change that breaks this). Local: ``python scripts/ci/check_instruction_files.py``.
 Fork-only file; Nous has no equivalent, so it never conflicts in a sync.
 
