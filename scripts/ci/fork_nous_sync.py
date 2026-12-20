@@ -14,10 +14,26 @@ cron can read a single result artifact. Statuses:
   ci_timeout      the required check did not finish in time
   queue_busy      the queue is not MERGE and another PR is queued; the flip was not attempted
   needs_host_merge  green, but the token cannot edit the ruleset
-  merge_timeout   armed but not merged in time; auto-merge disabled, ruleset restored
+  merge_timeout   armed but not merged in time; auto-merge disabled (a flipped ruleset restored)
+  ruleset_restore_failed  a flipped queue could not be set back; fix it by hand
   error           the merge job failed or produced no usable result
-  merged          PR merged as a merge commit; ruleset restored
+  merged          PR merged as a merge commit (a flipped ruleset restored)
   dry_run         clean merge and checks passed; nothing opened or merged
+
+The fork queue merges with MERGE permanently, so the ruleset flip is a fallback for a
+queue someone set back to SQUASH or REBASE.
+
+Queueing is three steps so no GitHub App token (one hour) outlives its use: ``arm``
+(fresh App token: flip if needed, arm auto-merge, write armed.json), ``wait-merge`` (the
+job's own token, which lasts the whole job) and ``finalize`` (another fresh App token:
+disable auto-merge unless merged, restore a flipped queue, write arm.json).
+
+A ready result lists ``needs_ci_reviewed``: why CI will require the ``ci-reviewed`` label
+on the sync PR, worked out by running the merged file list through the CI policy itself
+(fork_classify_changes + ci_policy.selected_jobs). Usual reasons: 300 or more changed
+files (CI treats the list as unknown), a .pth file, the MCP catalog, or a .github/ file
+outside workflows/ and actions/. The label is a deliberate human gate, so the sync never
+labels its own PR; it names the reasons in the PR body and the run summary.
 """
 
 from __future__ import annotations
@@ -38,10 +54,19 @@ COPIES_LIST = HERE / "fork_ci_copies.json"
 WORKFLOW_DIR = ".github/workflows"
 
 
+COMPARE_FILE_CAP = 300  # mirrors classify_changes.COMPARE_FILE_CAP, for the reason text only
+# One gh call must never eat a step's budget: the step timeouts in fork-nous-sync.yml assume it.
+GH_TIMEOUT_S = 120
+
+
 def run(args, cwd=None, check=True, timeout=900):
     return subprocess.run(
         args, cwd=cwd, check=check, capture_output=True, text=True, encoding="utf-8",
         errors="replace", timeout=timeout)
+
+
+def gh(args, check=True):
+    return run(["gh", *args], check=check, timeout=GH_TIMEOUT_S)
 
 
 def git(cwd, *args, check=True):
@@ -110,10 +135,66 @@ def try_merge(cwd, cutoff, out, message):
                             detail=(merged.stderr or merged.stdout)[-400:], **meta)
     head = git(cwd, "rev-parse", "HEAD")
     meta["fork_copies_to_review"] = fork_copies_to_review(cwd, base, head, fork_copies())
+    meta["needs_ci_reviewed"] = label_required_files(cwd, base, head)
     added = new_enabled_workflows(workflow_files(cwd, base), workflow_files(cwd, head), disabled_names())
     if added:
         return write_result(out, status="new_workflow", new_workflows=added, head=head, **meta)
     return write_result(out, status="ready", head=head, **meta)
+
+
+def _ci_policy_modules():
+    """The CI classifier and policy from this script's own checkout, never the merged tree."""
+    import importlib
+
+    root = str(HERE.parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    names = ("fork_classify_changes", "ci_policy", "fork_review_files", "pr_changed_files")
+    return [importlib.import_module(f"scripts.ci.{name}") for name in names]
+
+
+def label_required_files(cwd, base, head):
+    """Why CI will require ``ci-reviewed`` on the sync's own PR; ``[]`` when it will not.
+
+    Asks the real policy instead of copying its rules: the merge's file list goes through the
+    same steps as the PR's detect job (local diff, the 300-file cap, fork_classify_changes) and
+    then ci_policy.selected_jobs for a same-repo pull_request. The label is a deliberate human
+    gate, so the sync reports the reasons instead of labelling itself.
+    """
+    try:
+        classifier, policy, review, pr_files = _ci_policy_modules()
+        lines = pr_files._local_diff(base, head, Path(cwd))
+        if lines is None:
+            raise RuntimeError("git could not list the merge's files")
+        files = classifier.changed_paths(lines)
+        lanes = classifier.classify(files, fork=True, root=Path(cwd))
+        reviewed = review.ci_review_files(files)
+        flags = {lane: str(on).lower() for lane, on in lanes.items()}
+        flags["ci_review_files"] = json.dumps(reviewed)
+        needed = policy.selected_jobs(flags, policy.FORK, "pull_request",
+                                      head_repository=policy.FORK)["review-labels"]
+    except Exception as exc:  # health: allow BLE001 -- a report helper: say the label may be needed, never fail the sync
+        return [f"unknown: the CI label policy could not run here ({str(exc)[:200]}), "
+                "so check the review-labels job"]
+    if not needed:
+        return []
+    return _label_reasons(len(lines), files, reviewed, review, classifier) or [
+        "the CI label policy requires it (reason not identified: see the review-labels job)"]
+
+
+def _label_reasons(count, files, reviewed, review, classifier):
+    if not files:
+        return [f"{count} changed files: at or over the {COMPARE_FILE_CAP}-file cap, "
+                "so CI treats the list as unknown"]
+    reasons = [f"`{f}` (.pth file)" for f in files if f.endswith(".pth")]
+    reasons += [f"`{f}` (MCP catalog)" for f in files if review.is_mcp_catalog(f)]
+    if not reviewed:
+        # The ci_review lane is on with no reviewable file to name: CI config the label files
+        # list does not cover, which ci_policy treats as an unknown list.
+        reasons += [f"`{f}` (CI config outside .github/workflows and .github/actions)"
+                    for f in files
+                    if f.startswith(".github/") or f in classifier._CI_CONFIG_FILES]
+    return reasons
 
 
 def plugin_imports(core, switchroom, private, out, require_private=False):
@@ -161,10 +242,19 @@ def pr_body(result, run_url, repo_url="https://github.com/NousResearch/hermes-ag
         f"`{result['cutoff'][:12]}` ({result['commits']} commits) into fork main "
         f"`{result['base'][:12]}`. Merge commit, Nous stays an ancestor.\n\n"
         f"Cutoff SHA frozen at run start: `{result['cutoff']}`.\n"
-        "Clean merge, no conflicts. Lands as a MERGE-method queue entry (temporary ruleset "
-        "flip, restored after).\n\n"
+        "Clean merge, no conflicts. Lands through the merge queue as a merge commit "
+        "(the queue merges with MERGE).\n\n"
         f"Run: {run_url}\n\nAuthor: Ken Thompson.\n"
-    ) + _copies_note(result.get("fork_copies_to_review") or [])
+    ) + _label_note(result.get("needs_ci_reviewed") or []) + _copies_note(
+        result.get("fork_copies_to_review") or [])
+
+
+def _label_note(reasons):
+    if not reasons:
+        return ""
+    return ("\n**Needs the `ci-reviewed` label** before CI can pass. CI's label policy requires "
+            "it for this sync: " + "; ".join(reasons) + ". The sync never labels its own PR. "
+            "After labelling, arm auto-merge with the MERGE method.\n")
 
 
 def _copies_note(copies):
@@ -175,8 +265,33 @@ def _copies_note(copies):
 
 
 def gh_json(args, check=True):
-    res = run(["gh", *args], check=check)
+    res = gh(args, check=check)
     return json.loads(res.stdout) if res.stdout.strip() else None
+
+
+# A failed poll is retried until the deadline: one API blip must not end a long wait.
+_POLL_ERRORS = (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError, KeyError,
+                TypeError)
+
+
+def _poll_error(exc):
+    return (str(getattr(exc, "stderr", "") or "") or str(exc))[-300:]
+
+
+def poll(probe, timeout_s, interval_s=60, sleep=time.sleep, now=time.monotonic):
+    """``(value, "")`` once ``probe()`` returns a value; ``("timeout", last error)`` after the
+    deadline, the error empty when the last call worked."""
+    deadline = now() + timeout_s
+    error = ""
+    while now() < deadline:
+        try:
+            value, error = probe(), ""
+        except _POLL_ERRORS as exc:
+            value, error = None, _poll_error(exc)
+        if value:
+            return value, ""
+        sleep(interval_s)
+    return "timeout", error
 
 
 def check_state(repo, sha):
@@ -192,13 +307,9 @@ def check_state(repo, sha):
 
 
 def wait_ci(repo, sha, timeout_s, interval_s=60, sleep=time.sleep, now=time.monotonic):
-    deadline = now() + timeout_s
-    while now() < deadline:
-        state = check_state(repo, sha)
-        if state:
-            return state
-        sleep(interval_s)
-    return "timeout"
+    """'success', 'red', 'timeout', or 'error' when the deadline passed with the API failing."""
+    state, error = poll(lambda: check_state(repo, sha), timeout_s, interval_s, sleep, now)
+    return "error" if error else state
 
 
 def ruleset_with_method(rs, method):
@@ -220,7 +331,7 @@ def queue_method(rs):
 def put_ruleset(repo, rs_id, body):
     subprocess.run(["gh", "api", "-X", "PUT", f"repos/{repo}/rulesets/{rs_id}", "--input", "-"],
                    input=json.dumps(body), check=True, capture_output=True, text=True,
-                   encoding="utf-8", errors="replace", timeout=120)
+                   encoding="utf-8", errors="replace", timeout=GH_TIMEOUT_S)
 
 
 def find_queue_ruleset(repo):
@@ -257,68 +368,109 @@ def other_armed_prs(repo, own):
     return sorted(busy)
 
 
-def arm(repo, pr, head, out, merge_timeout_s, busy_timeout_s, sleep=time.sleep):
-    """Flip the queue to MERGE, arm auto-merge on the exact head, wait, always restore.
+def arm(repo, pr, head, out, busy_timeout_s, sleep=time.sleep):
+    """Step 1 of 3, on a fresh App token: arm auto-merge (MERGE) on the exact head, flipping the
+    queue to MERGE first only if it uses another method. Status ``armed`` means wait-merge runs.
 
-    Other armed or queued PRs only matter when the queue must be flipped: a flip would
-    land them as merge commits too. A queue that already merges with MERGE takes the
-    sync alongside them, so the idle wait (and its queue_busy result) is skipped.
+    Other armed or queued PRs only matter when the queue must be flipped: a flip would land
+    them as merge commits too. A queue that already merges with MERGE takes the sync alongside
+    them, so the idle wait (and its queue_busy result) is skipped. Every write of ``out``
+    records whether the queue is flipped, so finalize restores it even if this step dies.
     """
-    rs = find_queue_ruleset(repo)
-    if queue_method(rs) != "MERGE":
-        deadline = time.monotonic() + busy_timeout_s
-        while other_armed_prs(repo, pr):
-            if time.monotonic() > deadline:
-                return write_result(out, status="queue_busy", pr=pr, head=head)
-            sleep(60)
-        # Read again after the wait: the method may have changed meanwhile.
-        rs = find_queue_ruleset(repo)
-    original = queue_method(rs)
-    flipped = False
-    status = "merge_timeout"
-    extra = {}
+    state = {"pr": pr, "head": head, "flipped": False, "original_method": None}
+
+    def save(status, **extra):
+        write_result(out, status=status, **state, **extra)
+
+    save("error", detail="arm did not finish")
     try:
-        if original != "MERGE":
+        rs = find_queue_ruleset(repo)
+        if queue_method(rs) != "MERGE":
+            deadline = time.monotonic() + busy_timeout_s
+            while other_armed_prs(repo, pr):
+                if time.monotonic() > deadline:
+                    return save("queue_busy")
+                sleep(60)
+            # Read again after the wait: the method may have changed meanwhile.
+            rs = find_queue_ruleset(repo)
+        state["original_method"] = queue_method(rs)
+        if state["original_method"] != "MERGE":
             # Re-check right before the flip: a PR may have been queued while we waited.
             if other_armed_prs(repo, pr):
-                return write_result(out, status="queue_busy", pr=pr, head=head)
+                return save("queue_busy")
+            # Recorded before the PUT: one that times out may still have landed.
+            state["flipped"] = True
+            save("error", detail="the queue flip did not finish")
             try:
                 put_ruleset(repo, rs["id"], ruleset_with_method(rs, "MERGE"))
             except subprocess.CalledProcessError as exc:
-                return write_result(out, status="needs_host_merge", pr=pr, head=head,
-                                    detail=(exc.stderr or "")[-300:])
-            flipped = True
-        run(["gh", "pr", "merge", str(pr), "-R", repo, "--auto", "--merge",
-             "--match-head-commit", head])
-        end = time.monotonic() + merge_timeout_s
-        while time.monotonic() < end:
-            view = gh_json(["pr", "view", str(pr), "-R", repo, "--json", "state,mergeCommit"])
-            if view["state"] == "MERGED":
-                status = "merged"
-                break
-            if view["state"] == "CLOSED":
-                status = "merge_timeout"
-                break
-            sleep(60)
-        if status != "merged":
-            run(["gh", "pr", "merge", str(pr), "-R", repo, "--disable-auto"], check=False)
-    except Exception as exc:  # health: allow BLE001 -- arm boundary: report any failure, then restore the ruleset in finally
+                state["flipped"] = False  # GitHub refused the write: nothing changed
+                return save("needs_host_merge", detail=(exc.stderr or "")[-300:])
+        gh(["pr", "merge", str(pr), "-R", repo, "--auto", "--merge", "--match-head-commit", head])
+        save("armed")
+    except Exception as exc:  # health: allow BLE001 -- arm boundary: report any failure; finalize restores a flipped queue
         traceback.print_exc()
-        status = "error"
-        extra["detail"] = str(exc)[-300:]
-    finally:
-        if flipped:
-            try:
-                put_ruleset(repo, rs["id"], ruleset_with_method(rs, original))
-                now = queue_method(find_queue_ruleset(repo))
-                if now != original:
-                    print(f"ruleset NOT restored: {now}", file=sys.stderr)
-                    status = "ruleset_restore_failed"
-            except Exception as exc:  # health: allow BLE001 -- a failed restore must be reported, never lose the result artifact
-                traceback.print_exc()
-                print(f"ruleset restore raised: {exc}", file=sys.stderr)
+        save("error", detail=_poll_error(exc))
+
+
+def pr_state(repo, pr):
+    return gh_json(["pr", "view", str(pr), "-R", repo, "--json", "state"])["state"]
+
+
+def wait_merge(repo, pr, out, timeout_s, interval_s=60, sleep=time.sleep, now=time.monotonic):
+    """Step 2 of 3, on the job's own token (it lasts the whole job): wait for the queue."""
+    def probe():
+        state = pr_state(repo, pr)
+        return state if state in ("MERGED", "CLOSED") else None
+
+    state, error = poll(probe, timeout_s, interval_s, sleep, now)
+    status = {"MERGED": "merged", "CLOSED": "closed"}.get(state, "timeout")
+    write_result(out, status=status, pr=pr, **({"detail": error} if error else {}))
+
+
+def _read_json(path):
+    path = Path(path)
+    return json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
+
+
+def finalize(repo, pr, head, armed_path, waited_path, out):
+    """Step 3 of 3, on a fresh App token; runs after a failed, timed-out or cancelled step too.
+
+    Disables auto-merge unless the PR merged, restores a flipped queue and writes the result.
+    """
+    armed, waited = _read_json(armed_path), _read_json(waited_path)
+    status = armed.get("status") or "error"
+    extra = {"detail": armed["detail"]} if armed.get("detail") else {}
+    if status == "armed":
+        status = {"merged": "merged", "closed": "merge_timeout",
+                  "timeout": "merge_timeout"}.get(waited.get("status"), "error")
+        if not waited:
+            extra["detail"] = "the queue wait wrote no result"
+        elif waited.get("detail"):
+            extra["detail"] = waited["detail"]
+    if status != "merged" and armed.get("status") in ("armed", "error"):
+        try:
+            if pr_state(repo, pr) == "MERGED":  # merged after the wait gave up
+                status = "merged"
+        except _POLL_ERRORS as exc:
+            print(f"could not read the PR state: {_poll_error(exc)}", file=sys.stderr)
+        if status != "merged":
+            gh(["pr", "merge", str(pr), "-R", repo, "--disable-auto"], check=False)
+    flipped = bool(armed.get("flipped"))
+    original = armed.get("original_method")
+    if flipped:
+        try:
+            rs = find_queue_ruleset(repo)
+            put_ruleset(repo, rs["id"], ruleset_with_method(rs, original))
+            now = queue_method(find_queue_ruleset(repo))
+            if now != original:
+                print(f"ruleset NOT restored: {now}", file=sys.stderr)
                 status = "ruleset_restore_failed"
-                extra["restore_error"] = str(exc)[-300:]
+        except Exception as exc:  # health: allow BLE001 -- a failed restore must be reported, never lose the result artifact
+            traceback.print_exc()
+            print(f"ruleset restore raised: {exc}", file=sys.stderr)
+            status = "ruleset_restore_failed"
+            extra["restore_error"] = _poll_error(exc)
     write_result(out, status=status, pr=pr, head=head, ruleset_restored=flipped,
                  original_method=original, **extra)
 
@@ -353,7 +505,20 @@ def build_result(art, merge_job, plugins_job, publish_job, run_url):
             "conflict_files": merge.get("conflict_files", []),
             "new_workflows": merge.get("new_workflows", []),
             "fork_copies_to_review": merge.get("fork_copies_to_review", []),
+            "needs_ci_reviewed": merge.get("needs_ci_reviewed", []),
             "pr": publish.get("pr"), "plugins": plugins}
+
+
+def result_summary(result):
+    """Markdown for the run summary: the status, the label note when one applies, the JSON."""
+    head = "### Nous sync: " + result["status"] + "\n\n"
+    labels = result.get("needs_ci_reviewed") or []
+    if labels and result["status"] not in ("noop", "merged"):
+        pr = f"PR #{result['pr']}" if result.get("pr") else "the sync PR"
+        head += (f"**{pr} needs the `ci-reviewed` label**: CI's label policy requires it for "
+                 "this sync, so a red or pending review-label gate is expected until a maintainer "
+                 "adds it, then arms auto-merge with MERGE. Why: " + "; ".join(labels) + "\n\n")
+    return head + "```json\n" + json.dumps(result, indent=2) + "\n```\n"
 
 
 def _cmd_build_result(args):
@@ -361,9 +526,7 @@ def _cmd_build_result(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    Path(args.summary).write_text(
-        "### Nous sync: " + result["status"] + "\n\n```json\n" + json.dumps(result, indent=2) + "\n```\n",
-        encoding="utf-8")
+    Path(args.summary).write_text(result_summary(result), encoding="utf-8")
     print(json.dumps(result, sort_keys=True))
     return 0 if result["status"] in ("noop", "dry_run", "merged") else 1
 
@@ -395,8 +558,19 @@ def main(argv=None):
     a.add_argument("--pr", type=int, required=True)
     a.add_argument("--head", required=True)
     a.add_argument("--out", required=True)
-    a.add_argument("--merge-timeout-min", type=int, default=90)
-    a.add_argument("--busy-timeout-min", type=int, default=30)
+    a.add_argument("--busy-timeout-min", type=int, default=20)
+    wm = sub.add_parser("wait-merge")
+    wm.add_argument("--repo", default=REPO_DEFAULT)
+    wm.add_argument("--pr", type=int, required=True)
+    wm.add_argument("--out", required=True)
+    wm.add_argument("--merge-timeout-min", type=int, default=150)
+    f = sub.add_parser("finalize")
+    f.add_argument("--repo", default=REPO_DEFAULT)
+    f.add_argument("--pr", type=int, required=True)
+    f.add_argument("--head", required=True)
+    f.add_argument("--armed", required=True)
+    f.add_argument("--waited", required=True)
+    f.add_argument("--out", required=True)
     r = sub.add_parser("build-result")
     r.add_argument("--art", required=True)
     r.add_argument("--merge-job", required=True)
@@ -422,7 +596,7 @@ def _cmd_pr_body(args):
 
 def _cmd_wait_ci(args):
     state = wait_ci(args.repo, args.sha, args.timeout_min * 60)
-    status = {"success": "green", "red": "ci_red", "timeout": "ci_timeout"}[state]
+    status = {"success": "green", "red": "ci_red", "timeout": "ci_timeout", "error": "error"}[state]
     write_result(args.out, status=status, head=args.sha)
     return 0 if state == "success" else 1
 
@@ -433,8 +607,17 @@ def _cmd_plugin_imports(args):
 
 
 def _cmd_arm(args):
-    arm(args.repo, args.pr, args.head, args.out, args.merge_timeout_min * 60,
-        args.busy_timeout_min * 60)
+    arm(args.repo, args.pr, args.head, args.out, args.busy_timeout_min * 60)
+    return 0
+
+
+def _cmd_wait_merge(args):
+    wait_merge(args.repo, args.pr, args.out, args.merge_timeout_min * 60)
+    return 0
+
+
+def _cmd_finalize(args):
+    finalize(args.repo, args.pr, args.head, args.armed, args.waited, args.out)
     return 0
 
 
@@ -444,6 +627,8 @@ _COMMANDS = {
     "wait-ci": _cmd_wait_ci,
     "plugin-imports": _cmd_plugin_imports,
     "arm": _cmd_arm,
+    "wait-merge": _cmd_wait_merge,
+    "finalize": _cmd_finalize,
     "build-result": _cmd_build_result,
 }
 

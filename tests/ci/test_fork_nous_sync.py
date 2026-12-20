@@ -135,7 +135,59 @@ class TryMergeTests(unittest.TestCase):
         g(self.repo, "commit", "-qm", "fork1")
         res = self.run_merge()
         self.assertEqual(res["fork_copies_to_review"], [])
-        self.assertNotIn("Follow-up", SYNC["pr_body"](res, "https://run"))
+        self.assertEqual(res["needs_ci_reviewed"], [])
+        body = SYNC["pr_body"](res, "https://run")
+        self.assertNotIn("Follow-up", body)
+        self.assertNotIn("ci-reviewed", body)
+
+    def upstream_commit(self, paths):
+        g(self.repo, "checkout", "-q", "up")
+        for path in paths:
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text("x\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "upstream")
+        g(self.repo, "checkout", "-q", "main")
+
+    def test_label_gated_upstream_files_are_named_but_ci_scripts_are_not(self):
+        # .pth and the MCP catalog keep ci-reviewed for every PR, the sync's own included; a
+        # scripts/ci change alone does not (ci_policy). The sync reports, never labels itself.
+        self.upstream_commit(["optional-mcps/new.yaml", "pkg/evil.pth", "scripts/ci/helper.py"])
+        res = self.run_merge()
+        self.assertEqual(res["status"], "ready")
+        self.assertEqual(res["needs_ci_reviewed"],
+                         ["`pkg/evil.pth` (.pth file)", "`optional-mcps/new.yaml` (MCP catalog)"])
+        body = SYNC["pr_body"](res, "https://run")
+        self.assertIn("Needs the `ci-reviewed` label", body)
+        self.assertIn("`pkg/evil.pth`", body)
+        self.assertNotIn("scripts/ci/helper.py", body)
+
+    def test_a_sync_at_the_file_cap_needs_the_label_and_says_why(self):
+        # CI treats 300 or more changed files as an unknown list and fails closed: label required.
+        self.upstream_commit([f"agent/mod_{i}.py" for i in range(300)])
+        res = self.run_merge()
+        self.assertEqual(res["status"], "ready")
+        self.assertEqual(len(res["needs_ci_reviewed"]), 1)
+        self.assertIn("300 changed files", res["needs_ci_reviewed"][0])
+        self.assertIn("300-file cap", res["needs_ci_reviewed"][0])
+        self.assertIn("Needs the `ci-reviewed` label", SYNC["pr_body"](res, "https://run"))
+
+    def test_a_sync_under_the_cap_with_only_code_needs_no_label(self):
+        self.upstream_commit([f"agent/mod_{i}.py" for i in range(120)])
+        self.assertEqual(self.run_merge()["needs_ci_reviewed"], [])
+
+    def test_github_config_outside_workflows_and_actions_needs_the_label(self):
+        self.upstream_commit([".github/ISSUE_TEMPLATE/bug.yml"])
+        res = self.run_merge()
+        self.assertEqual(res["needs_ci_reviewed"],
+                         ["`.github/ISSUE_TEMPLATE/bug.yml` (CI config outside .github/workflows "
+                          "and .github/actions)"])
+
+    def test_policy_failure_is_reported_as_a_possible_label_need(self):
+        # A broken report helper must not stop the sync, and must not claim "no label needed".
+        reasons = SYNC["label_required_files"](str(self.repo), "0" * 40, "f" * 40)
+        self.assertEqual(len(reasons), 1)
+        self.assertTrue(reasons[0].startswith("unknown:"))
 
     def test_workflow_helper_ignores_disabled_and_existing(self):
         found = SYNC["new_enabled_workflows"]({"ci.yaml"}, {"ci.yaml", "nix.yml", "x.yml"}, {"nix.yml"})
@@ -164,13 +216,16 @@ class RulesetTests(unittest.TestCase):
 
 class ArmGuardTests(unittest.TestCase):
     RS = RulesetTests.RS
+    FAKED = ("gh_json", "gh", "put_ruleset", "find_queue_ruleset", "queued_prs")
 
-    def run_arm(self, queue, put_fails_on=None, others=None, rs=None):
+    def run_arm(self, queue, put_fails_on=None, others=None, rs=None, state="MERGED",
+                wait=True, final_state=None):
+        """arm -> wait-merge -> finalize, as the workflow runs them, against a fake GitHub."""
         rs = rs or self.RS
         g_ = SYNC["arm"].__globals__
-        saved = {k: g_[k] for k in ("gh_json", "run", "put_ruleset", "find_queue_ruleset", "queued_prs")}
-        puts = []
-        views = iter([{"state": "MERGED"}])
+        saved = {k: g_[k] for k in self.FAKED}
+        puts, calls = [], []
+        pr = {"state": state}
 
         def put(repo, rid, body):
             puts.append(SYNC["queue_method"](body))
@@ -180,15 +235,23 @@ class ArmGuardTests(unittest.TestCase):
         def fake_json(args, check=True):
             if args[:2] == ["pr", "list"]:
                 return others or []
-            return next(views)
+            return dict(pr)
 
-        g_.update(gh_json=fake_json, run=lambda *a, **k: None, put_ruleset=put,
-                  find_queue_ruleset=lambda repo: rs, queued_prs=lambda repo: queue)
-        out = Path(tempfile.mkdtemp()) / "arm.json"
+        g_.update(gh_json=fake_json, gh=lambda args, check=True: calls.append(args),
+                  put_ruleset=put, find_queue_ruleset=lambda repo: rs, queued_prs=lambda repo: queue)
+        tmp = Path(tempfile.mkdtemp())
+        armed, waited, out = tmp / "armed.json", tmp / "waited.json", tmp / "arm.json"
         try:
-            SYNC["arm"]("r/r", 7, "abc", str(out), 1, 0, sleep=lambda s: None)
+            SYNC["arm"]("r/r", 7, "abc", str(armed), 0, sleep=lambda s: None)
+            if wait and json.loads(armed.read_text())["status"] == "armed":
+                ticks = iter(range(0, 10_000, 10))
+                SYNC["wait_merge"]("r/r", 7, str(waited), 60, sleep=lambda s: None,
+                                   now=lambda: next(ticks))
+            pr["state"] = final_state or pr["state"]
+            SYNC["finalize"]("r/r", 7, "abc", str(armed), str(waited), str(out))
         finally:
             g_.update(saved)
+        self.calls = calls
         return json.loads(out.read_text()), puts
 
     def test_directly_queued_pr_without_auto_merge_blocks_the_flip(self):
@@ -200,6 +263,8 @@ class ArmGuardTests(unittest.TestCase):
         res, puts = self.run_arm(queue=[7])
         self.assertEqual(res["status"], "merged")
         self.assertEqual(puts, ["MERGE", "SQUASH"])
+        self.assertIn(["pr", "merge", "7", "-R", "r/r", "--auto", "--merge", "--match-head-commit", "abc"],
+                      self.calls)
 
     def test_merge_queue_takes_the_sync_while_other_prs_are_queued(self):
         # The fork queue merges with MERGE: a busy queue is no reason to give up on the sync.
@@ -214,7 +279,24 @@ class ArmGuardTests(unittest.TestCase):
     def test_restore_failure_is_reported_and_result_written(self):
         res, _puts = self.run_arm(queue=[], put_fails_on=2)
         self.assertEqual(res["status"], "ruleset_restore_failed")
-        self.assertFalse(res.get("status") == "green")
+
+    def test_timeout_disables_auto_merge_and_restores_the_queue(self):
+        res, puts = self.run_arm(queue=[], state="OPEN")
+        self.assertEqual(res["status"], "merge_timeout")
+        self.assertEqual(puts, ["MERGE", "SQUASH"])
+        self.assertIn(["pr", "merge", "7", "-R", "r/r", "--disable-auto"], self.calls)
+
+    def test_a_killed_wait_still_restores_the_queue(self):
+        # The wait step timed out or the run was cancelled: no waited.json, finalize still runs.
+        res, puts = self.run_arm(queue=[], state="OPEN", wait=False)
+        self.assertEqual(res["status"], "error")
+        self.assertEqual(puts, ["MERGE", "SQUASH"])
+        self.assertIn("wrote no result", res["detail"])
+
+    def test_a_merge_landing_after_the_wait_counts_as_merged(self):
+        res, _puts = self.run_arm(queue=[], state="OPEN", final_state="MERGED")
+        self.assertEqual(res["status"], "merged")
+        self.assertNotIn(["pr", "merge", "7", "-R", "r/r", "--disable-auto"], self.calls)
 
 
 class CheckStateTests(unittest.TestCase):
@@ -229,6 +311,32 @@ class CheckStateTests(unittest.TestCase):
         SYNC["check_state"].__globals__["check_state"] = lambda repo, sha: None
         self.assertEqual(
             fn("r", "s", 120, interval_s=1, sleep=lambda s: None, now=lambda: next(ticks)), "timeout")
+
+    def test_a_failing_api_call_is_retried_not_fatal(self):
+        import subprocess as sp
+
+        fn = SYNC["wait_ci"]
+        calls = iter([sp.CalledProcessError(1, "gh", stderr="HTTP 502"), "success"])
+
+        def flaky(repo, sha):
+            item = next(calls)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        SYNC["check_state"].__globals__["check_state"] = flaky
+        self.assertEqual(fn("r", "s", 100, interval_s=1, sleep=lambda s: None), "success")
+
+    def test_an_api_failing_until_the_deadline_is_an_error_not_a_ci_timeout(self):
+        import subprocess as sp
+
+        def broken(repo, sha):
+            raise sp.CalledProcessError(1, "gh", stderr="Bad credentials")
+
+        SYNC["check_state"].__globals__["check_state"] = broken
+        ticks = iter(range(0, 1000, 60))
+        self.assertEqual(SYNC["wait_ci"]("r", "s", 120, interval_s=1, sleep=lambda s: None,
+                                         now=lambda: next(ticks)), "error")
 
 
 class WorkflowTests(unittest.TestCase):
@@ -252,12 +360,50 @@ class WorkflowTests(unittest.TestCase):
         merge = self.text.split("  plugins:")[0]
         self.assertNotIn("secrets.", merge)
 
-    def test_merge_is_armed_as_a_merge_commit_on_the_exact_head(self):
-        script = (ROOT / "scripts/ci/fork_nous_sync.py").read_text(encoding="utf-8")
-        self.assertIn('"--auto", "--merge"', script)
-        self.assertIn('"--match-head-commit", head', script)
-        self.assertIn("finally:", script)
+    def publish_steps(self):
+        import yaml
 
+        job = yaml.safe_load(self.text)["jobs"]["publish"]
+        return job, job["steps"], {s.get("id"): s for s in job["steps"]}
+
+    def test_publish_deadlines_fit_inside_their_step_and_job_timeouts(self):
+        # A step or job killed mid-arm skips the script's result write, so every script deadline
+        # ends before its step, and every step together fits inside the job.
+        import re
+
+        job, ordered, steps = self.publish_steps()
+
+        def minutes(step, flag):
+            return int(re.search(rf"{flag} (\d+)", steps[step]["run"]).group(1))
+
+        self.assertLess(minutes("ci", "--timeout-min"), steps["ci"]["timeout-minutes"])
+        self.assertLess(minutes("arm", "--busy-timeout-min"), steps["arm"]["timeout-minutes"])
+        self.assertLess(minutes("wait", "--merge-timeout-min"), steps["wait"]["timeout-minutes"])
+        self.assertTrue(all("timeout-minutes" in s for s in ordered), "a step without a timeout")
+        self.assertLess(sum(s["timeout-minutes"] for s in ordered), job["timeout-minutes"])
+        # The run ahead of the sync and its own (max_entries_to_build=2), up to 75 minutes each.
+        self.assertGreaterEqual(minutes("wait", "--merge-timeout-min"), 2 * 75)
+
+    def test_no_step_uses_an_app_token_more_than_an_hour_after_it_was_minted(self):
+        # An App installation token expires after one hour; the long waits use the job token.
+        _job, ordered, steps = self.publish_steps()
+        mints = [i for i, s in enumerate(ordered) if s.get("uses") == "./.github/actions/get-app-token"]
+        self.assertEqual(len(mints), 3)
+        for i in mints:
+            ref = "${{ steps." + ordered[i]["id"] + ".outputs.token }}"
+            for j in range(i + 1, len(ordered)):
+                if (ordered[j].get("env") or {}).get("GH_TOKEN") == ref:
+                    age = sum(s["timeout-minutes"] for s in ordered[i:j + 1])
+                    self.assertLessEqual(age, 60, f"{ordered[j].get('id')} may run on an expired token")
+        for step in ("ci", "wait"):
+            self.assertEqual(steps[step]["env"]["GH_TOKEN"], "${{ github.token }}")
+
+    def test_finalize_runs_after_a_failed_or_cancelled_step(self):
+        _job, _ordered, steps = self.publish_steps()
+        for step in ("finalize-token", "finalize"):
+            self.assertTrue(steps[step]["if"].startswith("always() && "))
+        self.assertIn("finalize --repo", steps["finalize"]["run"])
+        self.assertIn("--armed", steps["finalize"]["run"])
 
 class BuildResultTests(unittest.TestCase):
     def setUp(self):
@@ -289,6 +435,20 @@ class BuildResultTests(unittest.TestCase):
         (self.art / "publish.json").write_text(json.dumps({"status": "merged", "pr": "9"}))
         res = self.build(plugins="success", publish="success")
         self.assertEqual((res["status"], res["pr"]), ("merged", "9"))
+
+    def test_summary_says_the_label_is_needed_until_the_sync_merges(self):
+        reason = "2740 changed files: at or over the 300-file cap, so CI treats the list as unknown"
+        (self.art / "merge.json").write_text(json.dumps(
+            {"status": "ready", "needs_ci_reviewed": [reason]}))
+        (self.art / "publish.json").write_text(json.dumps({"status": "ci_red", "pr": "9"}))
+        res = self.build(plugins="success", publish="success")
+        self.assertEqual(res["needs_ci_reviewed"], [reason])
+        summary = SYNC["result_summary"](res)
+        self.assertIn("PR #9 needs the `ci-reviewed` label", summary)
+        self.assertIn("2740 changed files", summary.split("```")[0])
+        self.assertNotIn("needs the `ci-reviewed` label", SYNC["result_summary"](res | {"status": "merged"}))
+        self.assertNotIn("needs the `ci-reviewed` label",
+                         SYNC["result_summary"](res | {"needs_ci_reviewed": []}))
 
     def test_report_downloads_flat_and_uses_the_helper(self):
         report = WORKFLOW.read_text(encoding="utf-8").split("  report:")[1]
