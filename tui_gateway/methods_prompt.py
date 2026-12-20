@@ -689,30 +689,9 @@ def _persist_session_row_for_submit(rid, session, text=None, display_kind=None, 
     return error
 
 
-def _approval_origin_for_direct_submit(session, text, raw_text, *, internal_hosted_submit, raw_author,
-                                       display_kind, turn_isolation, transport=None, queued=False):
-    """Return the server-stamped identity of this committed direct RPC, if proven."""
-    if (internal_hosted_submit or raw_author is not None or display_kind is not None
-            or session.get("source") not in {"tui", "desktop", "cli", "acp"}
-            or not isinstance(text, str) or not text.strip() or raw_text != text):
-        return None
-    submitting_transport = current_transport() if transport is None else transport
-    transport_owner = _server_verified_transport_owner(submitting_transport)
-    if transport_owner is not None and transport_owner == session.get("transport_owner"):
-        requester = f"{transport_owner[0]}:{transport_owner[1]}"
-    elif submitting_transport is _stdio_transport:
-        requester = "local:stdio"
-    else:
-        return None
-    import uuid
-    return (requester, uuid.uuid4().hex,
-            None if queued else session.get("inflight_turn"), raw_text,
-            int(session.get("_queued_prompt_generation", 0)) if queued else None)
-
-
 def _run_after_agent_ready(
     rid, sid, session, text, display_kind, display_metadata, hosted_terminal_callback, turn_author=None,
-    approval_origin=None, hosted_images=None,
+    hosted_images=None,
 ):
     """Turn thread body: patient wait for a deferred build (a slow build must not eat the
     accepted in-flight message), then run."""
@@ -744,7 +723,6 @@ def _run_after_agent_ready(
     _run_prompt_submit(
         rid, sid, session, text, display_kind=display_kind, display_metadata=display_metadata,
         image_paths=hosted_images, terminal_callback=hosted_terminal_callback, turn_author=turn_author,
-        approval_origin=approval_origin,
         goal_reply=None if display_kind or turn_author or hosted_terminal_callback else text)
 
 
@@ -880,28 +858,6 @@ def _claim_submit_turn(
 from gateway.session_surface import SURFACES as _CLIENT_SURFACES
 
 
-def _has_truncation(params: dict) -> bool:
-    """Whether the submit explicitly requests a history cut."""
-    return any(params.get(key) is not None for key in _TRUNCATION_PARAMS)
-
-
-def _requested_rebind_ids(raw_ids):
-    """Keep integer survivor row identities, excluding bools and non-list inputs."""
-    return (
-        {row_id for row_id in raw_ids if isinstance(row_id, int) and not isinstance(row_id, bool)}
-        if isinstance(raw_ids, list) else None)
-
-
-def _reopen_before_isolated_submit(session, sid):
-    try:
-        with _session_db(session) as db:
-            if db is not None:
-                _reopen_if_finalized(db, str(session.get("session_key") or ""))
-    except Exception:
-        logger.debug("finalized-session reopen before isolated dispatch failed for %s",
-                     sid, exc_info=True)
-
-
 @method("prompt.submit")
 def _(rid, params: dict) -> dict:
     from hermes_cli.input_sanitize import sanitize_user_prompt_text
@@ -949,15 +905,6 @@ def _(rid, params: dict) -> dict:
         # Refused HERE — before the busy queue, db row and agent build — so a refusal
         # leaves the session untouched.  The reason travels as machine-readable data.
         return _slot_refusal(rid, sid, session, text, params, limit_message, internal_hosted_submit)
-    return _submit_admitted_prompt(
-        rid, params, sid, session, text, raw_text, display_kind, display_metadata,
-        raw_author, turn_author, hosted_task, hosted_terminal_callback, internal_hosted_submit, hosted_images)
-
-
-def _submit_admitted_prompt(
-    rid, params, sid, session, text, raw_text, display_kind, display_metadata,
-    raw_author, turn_author, hosted_task, hosted_terminal_callback, internal_hosted_submit, hosted_images):
-    """``prompt.submit`` after the slot check: busy handling, history cut and dispatch."""
     # Rewritten every submit: a session alternates app window / HUD / live voice; a stale value misinforms.
     session["client_surface"] = params.get("surface") if params.get("surface") in _CLIENT_SURFACES else ""
     # Live-voice delegations carry the recent spoken transcript for the MODEL INPUT only (the persisted
@@ -969,7 +916,7 @@ def _submit_admitted_prompt(
     # Words said aloud to a voice chat that become this turn (agent/voice_turn_route.py).
     from agent.voice_turn_route import voice_aside_mode  # bodies run on server.py's globals
     session["voice_aside"] = voice_aside_mode(params.get("voice_aside"))
-    has_truncation = _has_truncation(params)
+    has_truncation = any(params.get(k) is not None for k in _TRUNCATION_PARAMS)
     if has_truncation and isinstance(text, str):
         # A rewind replays what the transcript shows: re-expand a skill invocation or
         # `/work fix it` sends nine literal chars.
@@ -1008,22 +955,18 @@ def _submit_admitted_prompt(
             return _err(rid, 4009, "session busy")
         busy_response = _handle_busy_submit(
             rid, sid, session, text, busy_transport, queued=bool(params.get("queued")), turn_author=turn_author,
-            display_kind=display_kind, display_metadata=display_metadata,
-            approval_origin=_approval_origin_for_direct_submit(
-                session, text, raw_text, internal_hosted_submit=internal_hosted_submit, raw_author=raw_author,
-                display_kind=display_kind, turn_isolation=turn_isolation, transport=t or busy_transport,
-                queued=True))
+            display_kind=display_kind, display_metadata=display_metadata)
         if busy_response is not None:
             return busy_response
-    requested_rebind_ids = _requested_rebind_ids(params.get("rebind_survivor_row_ids"))
+    raw_rebind_ids = params.get("rebind_survivor_row_ids")
+    requested_rebind_ids = (
+        {r for r in raw_rebind_ids if isinstance(r, int) and not isinstance(r, bool)}
+        if isinstance(raw_rebind_ids, list) else None)
     err, survivor_fields = _claim_submit_turn(
         rid, sid, session, text, params, has_truncation, requested_rebind_ids, hosted_task, display_kind,
         internal_hosted_submit)
     if err is not None:
         return err
-    approval_origin = _approval_origin_for_direct_submit(
-        session, text, raw_text, internal_hosted_submit=internal_hosted_submit, raw_author=raw_author,
-        display_kind=display_kind, turn_isolation=turn_isolation)
     if turn_isolation:
         if turn_author:
             logger.debug("isolated compute turns carry no author yet; the turn from %s runs unattributed",
@@ -1034,10 +977,15 @@ def _submit_admitted_prompt(
         # applied inline), and the child's transcript writes must land in a live row
         # (#85303 review: the early return made _reopen_if_finalized unreachable on
         # this path). Best-effort like the helper: a failed read never blocks the send.
-        _reopen_before_isolated_submit(session, sid)
+        try:
+            with _session_db(session) as db:
+                if db is not None:
+                    _reopen_if_finalized(db, str(session.get("session_key") or ""))
+        except Exception:
+            logger.debug("finalized-session reopen before isolated dispatch failed for %s",
+                         sid, exc_info=True)
         isolated_response = _submit_prompt_to_compute_host(
             rid, sid, session, text, display_kind=display_kind, display_metadata=display_metadata,
-            chat_instruction_origin=approval_origin,
             **({"goal_reply": ""} if turn_author or internal_hosted_submit else {}))
         if not isolated_response.get("error"):
             # The truncation already happened inline above (memory + DB).
@@ -1066,7 +1014,7 @@ def _submit_admitted_prompt(
     run_thread = threading.Thread(
         target=lambda: _run_after_agent_ready(
             rid, sid, session, text, display_kind, display_metadata, hosted_terminal_callback, turn_author,
-            approval_origin, hosted_images),
+            hosted_images),
         daemon=True, name=f"prompt-submit-{sid}")
     # Handle lets session.interrupt tell a live turn from a stuck `running` flag.
     session["_run_thread"] = run_thread
