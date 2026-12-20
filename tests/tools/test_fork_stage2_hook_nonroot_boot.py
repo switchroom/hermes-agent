@@ -11,6 +11,7 @@ The whole checked-in hook runs against fake privileged tools (``tests/tools/dock
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -21,14 +22,28 @@ from tests.tools.docker_root_script_harness import (
     calls,
     redirect_root_tools,
     write_fake_getent,
-    write_fake_id,
     write_recorders,
 )
 
 REPO = Path(__file__).resolve().parents[2]
 HOOK = REPO / "docker" / "stage2-hook.sh"
-FAKED = ("chown", "chmod", "chgrp", "usermod", "groupmod", "groupadd", "find")
-HERMES_UID = "10000"  # the hermes UID the fake ``id`` reports
+FAKED = ("chown", "chmod", "chgrp", "usermod", "groupmod", "groupadd")
+# The hermes UID/GID the fake ``id`` reports: the test runner's own, so every file the test makes is
+# hermes-owned unless a test reports a different hermes UID (``HERMES_FAKE_ID``).
+HERMES_UID = str(os.getuid())
+
+
+def _write_fake_id(bindir: Path) -> None:
+    """``id``: ``-u`` alone prints ``$FAKE_UID``; any query about the hermes user prints
+    ``$HERMES_FAKE_ID`` (the runner's UID by default; GID queries get the runner's GID)."""
+    fake = bindir / "id"
+    fake.write_text(
+        '#!/bin/sh\nif [ "$#" -eq 1 ] && [ "$1" = -u ]; then echo "${FAKE_UID:-0}"; '
+        f'elif [ "$1" = -g ] || [ "$1" = -G ]; then echo "${{HERMES_FAKE_GID:-{os.getgid()}}}"; '
+        f'else echo "${{HERMES_FAKE_ID:-{HERMES_UID}}}"; fi\n',
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
 
 
 def _recording(path: Path, log: Path, name: str, tail: str) -> None:
@@ -45,11 +60,12 @@ class _Boot:
         self.tmp = tmp_path
         self.log = tmp_path / "calls.log"
         self.fake = write_recorders(tmp_path / "fake", self.log, dict.fromkeys(FAKED, ""))
-        write_fake_id(self.fake)
+        _write_fake_id(self.fake)
+        _recording(self.fake / "find", self.log, "find", 'exec /usr/bin/find "$@"\n')
         # The real drop's job after the user switch: run the rest of its argv.
         _recording(self.fake / "s6-setuidgid", self.log, "s6-setuidgid", 'shift\nexec "$@"\n')
         self.home = tmp_path / "home"
-        for sub in ("installs/default", "cache/uv", "profiles", "cron"):
+        for sub in ("installs/default/locks", "cache/uv", "profiles", "cron"):
             (self.home / sub).mkdir(parents=True)
         (self.home / "config.yaml").write_text("model: {}\n", encoding="utf-8")
         write_fake_getent(self.fake, self.home)
@@ -79,7 +95,9 @@ class _Boot:
         return sum(1 for argv in calls(self.log, "python") if any(marker in a for a in argv))
 
     def walked(self, sub: str) -> bool:
-        return any(str(self.home / sub) in argv for argv in calls(self.log, "find"))
+        """Whether a ``find`` without a depth bound walked ``sub``."""
+        return any(str(self.home / sub) in argv and "-maxdepth" not in argv
+                   for argv in calls(self.log, "find"))
 
 
 MIGRATE, REFRESH, PLUGINS = "docker_config_migrate.py", "refresh_dependencies", "hermes_cli.default_plugins"
@@ -120,3 +138,26 @@ def test_root_start_walks_the_trees_and_runs_every_step_through_the_drop(tmp_pat
     dropped = [argv for argv in calls(boot.log, "s6-setuidgid") if str(boot.install) in " ".join(argv)]
     assert len(dropped) == len(calls(boot.log, "python")), "a python step ran without the drop"
     assert "Non-root start" not in proc.stdout
+
+
+@pytest.mark.platforms("linux")
+def test_nonroot_start_with_a_hermes_owned_volume_warns_about_nothing(tmp_path: Path) -> None:
+    boot = _Boot(tmp_path)
+    (boot.home / "installs" / "default" / "locks" / "install.lock").touch()
+    assert "cannot re-own" not in boot.run(HERMES_UID).stdout
+
+
+@pytest.mark.platforms("linux")
+def test_nonroot_start_names_a_misowned_install_lock_without_walking(tmp_path: Path) -> None:
+    """Files the runner owns stand in for root-owned ones: the hook is told hermes has another
+    UID (and the start runs as that UID, the only non-root start the hook accepts)."""
+    boot = _Boot(tmp_path)
+    lock = boot.home / "installs" / "default" / "locks" / "install.lock"
+    lock.touch()
+    other = str(os.getuid() + 1)
+    proc = boot.run(other, HERMES_FAKE_ID=other)
+
+    warning = [line for line in proc.stdout.splitlines() if "cannot re-own" in line]
+    assert len(warning) == 1 and str(lock.parent) in warning[0], proc.stdout
+    assert f"{os.getuid()}:{os.getgid()}" in warning[0], warning
+    assert not boot.walked("installs") and not boot.walked("cache/uv")

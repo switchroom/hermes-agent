@@ -47,8 +47,8 @@ drop_to_hermes() {
     fi
     /command/s6-setuidgid hermes /usr/bin/env PATH="$hermes_path" /bin/sh -c 'exec "$@"' sh "$@"
 }
-# drop_to_hermes, but skip the drop when already non-root.
-as_hermes() { [ "$(/usr/bin/id -u)" = 0 ] || { (PATH="$hermes_path"; exec "$@"); return; }; drop_to_hermes "$@"; }
+# The older name for drop_to_hermes, which now skips the drop itself when already non-root.
+as_hermes() { drop_to_hermes "$@"; }
 
 # --- Reject the unsupported `docker run --user <uid>:<gid>` start ---
 # Detect the case where the container was launched with `--user` pinned to an
@@ -377,14 +377,25 @@ fi
 #   platforms/pairing  0600 root-owned approvals leave approved users unauthorized (#10270)
 #   pairing            the legacy pairing location
 # A correctly owned tree costs one read-only walk; rootless containers warn and continue.
-# A non-root start skips the walk: it cannot re-own another user's files, and on a volume with a
-# large installs/ or cache/uv tree the walk alone costs tens of seconds on every boot.
+# A non-root start cannot re-own another user's files, and on a volume with a large installs/ or
+# cache/uv tree the full walk alone costs tens of seconds on every boot. There it only looks one
+# level into each tree and the install locks (a root-owned install.lock is the restart loop above)
+# and names the first entry hermes does not own, so the operator can re-own it.
 if [ "$cur_uid" = 0 ]; then
     for sub in profiles cron installs cache/uv platforms/pairing pairing; do
         if [ -d "$HERMES_HOME/$sub" ] && tree_has_non_hermes_owner "$HERMES_HOME/$sub"; then
             chown_hermes_tree "$HERMES_HOME/$sub"
         fi
     done
+else
+    _misowned=$(find "$HERMES_HOME"/installs/locks "$HERMES_HOME"/installs/*/locks \
+        "$HERMES_HOME"/profiles "$HERMES_HOME"/cron "$HERMES_HOME"/installs "$HERMES_HOME"/cache/uv \
+        "$HERMES_HOME"/platforms/pairing "$HERMES_HOME"/pairing -maxdepth 1 \
+        \( ! -user "$actual_hermes_uid" -o ! -group "$(/usr/bin/id -g hermes)" \) -print -quit 2>/dev/null) || true
+    if [ -n "$_misowned" ]; then
+        echo "[stage2] Warning: $_misowned is owned by $(stat -c %u:%g "$_misowned" 2>/dev/null || echo unknown), not hermes ($actual_hermes_uid); a non-root start cannot re-own it — chown it to hermes from the host"
+    fi
+    unset _misowned
 fi
 
 # Always ensure logs/gateways is hermes-owned (#45258). Formerly healed by
