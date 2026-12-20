@@ -35,6 +35,8 @@ _NOUS_SIZE = "Nous-owned module with a few house lines; splitting or trimming it
 # (path, rule, scope) -> why. ``scope`` is ``MODULE_SCOPE`` for FILE_LINES, else the function's qualname.
 ALLOW: dict[tuple[str, str, str], str] = {
     ("agent/auxiliary_client.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
+    ("agent/tool_executor.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
+    ("approval/gate.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("gateway/run_inbound.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("gateway/run_notifications.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("gateway/session_authority.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
