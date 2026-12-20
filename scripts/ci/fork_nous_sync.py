@@ -12,7 +12,7 @@ cron can read a single result artifact. Statuses:
   ready           clean merge committed locally (try-merge)
   ci_red          the required check failed on the PR head
   ci_timeout      the required check did not finish in time
-  queue_busy      another PR is queued; the merge-method flip was not attempted
+  queue_busy      the queue is not MERGE and another PR is queued; the flip was not attempted
   needs_host_merge  green, but the token cannot edit the ruleset
   merge_timeout   armed but not merged in time; auto-merge disabled, ruleset restored
   error           the merge job failed or produced no usable result
@@ -251,13 +251,21 @@ def other_armed_prs(repo, own):
 
 
 def arm(repo, pr, head, out, merge_timeout_s, busy_timeout_s, sleep=time.sleep):
-    """Flip the queue to MERGE, arm auto-merge on the exact head, wait, always restore."""
-    deadline = time.monotonic() + busy_timeout_s
-    while other_armed_prs(repo, pr):
-        if time.monotonic() > deadline:
-            return write_result(out, status="queue_busy", pr=pr, head=head)
-        sleep(60)
+    """Flip the queue to MERGE, arm auto-merge on the exact head, wait, always restore.
+
+    Other armed or queued PRs only matter when the queue must be flipped: a flip would
+    land them as merge commits too. A queue that already merges with MERGE takes the
+    sync alongside them, so the idle wait (and its queue_busy result) is skipped.
+    """
     rs = find_queue_ruleset(repo)
+    if queue_method(rs) != "MERGE":
+        deadline = time.monotonic() + busy_timeout_s
+        while other_armed_prs(repo, pr):
+            if time.monotonic() > deadline:
+                return write_result(out, status="queue_busy", pr=pr, head=head)
+            sleep(60)
+        # Read again after the wait: the method may have changed meanwhile.
+        rs = find_queue_ruleset(repo)
     original = queue_method(rs)
     flipped = False
     status = "merge_timeout"

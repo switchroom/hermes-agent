@@ -151,7 +151,8 @@ class RulesetTests(unittest.TestCase):
 class ArmGuardTests(unittest.TestCase):
     RS = RulesetTests.RS
 
-    def run_arm(self, queue, put_fails_on=None, others=None):
+    def run_arm(self, queue, put_fails_on=None, others=None, rs=None):
+        rs = rs or self.RS
         g_ = SYNC["arm"].__globals__
         saved = {k: g_[k] for k in ("gh_json", "run", "put_ruleset", "find_queue_ruleset", "queued_prs")}
         puts = []
@@ -168,7 +169,7 @@ class ArmGuardTests(unittest.TestCase):
             return next(views)
 
         g_.update(gh_json=fake_json, run=lambda *a, **k: None, put_ruleset=put,
-                  find_queue_ruleset=lambda repo: self.RS, queued_prs=lambda repo: queue)
+                  find_queue_ruleset=lambda repo: rs, queued_prs=lambda repo: queue)
         out = Path(tempfile.mkdtemp()) / "arm.json"
         try:
             SYNC["arm"]("r/r", 7, "abc", str(out), 1, 0, sleep=lambda s: None)
@@ -185,6 +186,16 @@ class ArmGuardTests(unittest.TestCase):
         res, puts = self.run_arm(queue=[7])
         self.assertEqual(res["status"], "merged")
         self.assertEqual(puts, ["MERGE", "SQUASH"])
+
+    def test_merge_queue_takes_the_sync_while_other_prs_are_queued(self):
+        # The fork queue merges with MERGE: a busy queue is no reason to give up on the sync.
+        merge_rs = SYNC["ruleset_with_method"](self.RS, "MERGE")
+        merge_rs["id"] = 1
+        others = [{"number": 450, "autoMergeRequest": {"enabledAt": "t"}}]
+        res, puts = self.run_arm(queue=[368], others=others, rs=merge_rs)
+        self.assertEqual(res["status"], "merged")
+        self.assertEqual(puts, [], "no ruleset write when the queue already merges with MERGE")
+        self.assertFalse(res["ruleset_restored"])
 
     def test_restore_failure_is_reported_and_result_written(self):
         res, _puts = self.run_arm(queue=[], put_fails_on=2)
