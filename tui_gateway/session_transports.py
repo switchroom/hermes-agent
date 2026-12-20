@@ -104,21 +104,6 @@ def _session_transport_stamps(transport) -> dict:
             "auth_user_id": _transport_auth_user_id(transport)}
 
 
-def _session_attachment_error(rid, session: dict, transport) -> dict | None:
-    """Fail closed for a ticketed transport unless it matches the live session owner.
-
-    Local stdio and legacy transports carry no cloud subject and retain their existing
-    attach behavior.  A legacy live session has no trustworthy owner, so a ticketed
-    transport cannot claim it; persisted ownership needs an explicit schema contract.
-    """
-    requester = _server_verified_transport_owner(transport)
-    if requester is None:
-        return None
-    if session.get("transport_owner") == requester:
-        return None
-    return _err(rid, 4013, "session is owned by another authenticated subject")
-
-
 def _attach_session_transport(session: dict | None, transport) -> bool:
     """Add live peers; flatten captured queued fanouts without nesting authority."""
     if not session or transport is None:
