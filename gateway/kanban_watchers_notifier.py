@@ -344,25 +344,7 @@ class _Collector:
         task = self.kb.get_task(conn, sub["task_id"])
         logger.debug("kanban notifier: claimed %d event(s) for %s on board %s cursor %s→%s",
                      len(events), sub["task_id"], slug, old_cursor, cursor)
-        return {"sub": sub, "old_cursor": old_cursor, "cursor": cursor, "events": events, "task": task, "board": slug,
-                "run_summaries": self._run_summaries(conn, events)}
-
-    def _run_summaries(self, conn: Any, events: list) -> dict:
-        """Full run summary per handoff event id: the event payload keeps only the first line,
-        which for a sectioned summary is just its heading (``**Delivered**``)."""
-        out: dict = {}
-        get_run = getattr(self.kb, "get_run", None)
-        for ev in events:
-            if ev.kind not in _TITLED_KINDS or not getattr(ev, "run_id", None) or get_run is None:
-                continue
-            try:
-                run = get_run(conn, ev.run_id)
-            except Exception as exc:  # health: allow BLE001 -- the payload's first line is the fallback
-                logger.debug("kanban notifier: run %s summary unreadable: %s", ev.run_id, exc)
-                continue
-            if run is not None and getattr(run, "summary", None):
-                out[ev.id] = str(run.summary)
-        return out
+        return {"sub": sub, "old_cursor": old_cursor, "cursor": cursor, "events": events, "task": task, "board": slug}
 
     def collect_board(self, slug: str) -> None:
         """Claim events on one board, appending delivery dicts to ``deliveries``."""
@@ -427,84 +409,21 @@ def _clip(ev: Any, key: str, msg_key: str, limit: int) -> str:
 _NL = "\n{}"
 
 
-# A line that is only a heading: ``# Title``, ``**Delivered**`` or ``__Evidence:__``.
-_HEADING_ONLY = re.compile(r"^\s*(?:#{1,6}\s+\S.*|\*\*[^*\n]+\*\*:?|__[^_\n]+__:?)\s*$")
-HANDOFF_SECTION_CHARS = 600
-
-
-def _first_section(text: str, limit: int = HANDOFF_SECTION_CHARS) -> str:
-    """The summary's first meaningful section: its leading heading lines plus the body up to the
-    next heading, at most ``limit`` characters (cut on a word boundary, ``…`` appended).
-
-    A ``**Delivered**`` first line alone tells the chat nothing; the text under it does.
-    """
-    out: list[str] = []
-    has_body = False
-    for line in text.strip().splitlines():
-        if _HEADING_ONLY.match(line):
-            if has_body:
-                break
-        elif line.strip():
-            has_body = True
-        out.append(line.rstrip())
-    section = "\n".join(out).strip()
-    if len(section) <= limit:
-        return section
-    cut = section[:limit]
-    space = max(cut.rfind(" "), cut.rfind("\n"))
-    if space > limit // 2:
-        cut = cut[:space]
-    return cut.rstrip() + "…"
-
-
-# Pings that name the task by title; only these consult ``kanban_task_link``.
-_TITLED_KINDS = ("completed", "review_requested")
-_LINK_URL_UNSAFE = re.compile(r"[\s()<>\[\]]")
-
-
-def _markdown_link(answer: Any) -> Optional[str]:
-    """``[text](url)`` from one ``kanban_task_link`` answer, or None when it is not a usable link.
-
-    Standard Markdown, so each adapter's own formatter renders it for its platform. Brackets
-    in the text become parentheses: Telegram and Slack end a link's text at the first ``]``.
-    """
-    if not isinstance(answer, dict):
-        return None
-    url, text = answer.get("url"), answer.get("text")
-    if not isinstance(url, str) or not url.startswith("https://") or _LINK_URL_UNSAFE.search(url):
-        return None
-    if not isinstance(text, str):
-        return None
-    text = " ".join(text.replace("[", "(").replace("]", ")").split())[:120]
-    return f"[{text}]({url})" if text else None
-
-
-def _task_link(task: Any, board: Optional[str]) -> Optional[str]:
-    """The first usable ``kanban_task_link`` answer for ``task`` (blocking: plugin stores)."""
-    from hermes_cli.plugins import has_hook, invoke_hook
-
-    if task is None or not has_hook("kanban_task_link"):
-        return None
-    answers = invoke_hook("kanban_task_link", task_id=task.id, board=board or "default",
-                          title=task.title, body=task.body or "")
-    return next((link for link in map(_markdown_link, answers) if link), None)
-
-
-def _handoff_summary(ev, n) -> Optional[str]:
-    """The event's full run summary when the claim read it, else the payload's first line."""
-    return n.run_summaries.get(ev.id) or _payload(ev, "summary")
+def _first_line(text: str, limit: int) -> str:
+    lines = text.strip().splitlines()
+    return lines[0][:limit] if lines else text[:limit]
 
 
 def _fmt_completed(ev, n) -> tuple:
-    # Prefer the run summary; fall back to task.result for legacy rows.
+    # Prefer the run summary from the event payload; fall back to task.result for legacy rows.
     wake_handoff = None
-    payload_summary = _handoff_summary(ev, n)
+    payload_summary = _payload(ev, "summary")
     if payload_summary:
-        wake_handoff = _first_section(str(payload_summary))
+        wake_handoff = _first_line(str(payload_summary), 200)
     elif n.task and n.task.result:
-        wake_handoff = _first_section(n.task.result)
+        wake_handoff = _first_line(n.task.result, 160)
     handoff = f"\n{wake_handoff}" if wake_handoff is not None else ""
-    return t("gateway.kanban.ping.completed", head=n.head, title=n.ping_title, handoff=handoff), wake_handoff, None
+    return t("gateway.kanban.ping.completed", head=n.head, title=n.title, handoff=handoff), wake_handoff, None
 
 
 def _fmt_review_requested(ev, n) -> tuple:
@@ -512,11 +431,12 @@ def _fmt_review_requested(ev, n) -> tuple:
     # into the wake turn like ``completed`` so the reviewer needn't re-read the board.
     handoff = ""
     wake_handoff = None
-    summary = _handoff_summary(ev, n)
+    summary = _payload(ev, "summary")
     if summary:
-        wake_handoff = _first_section(str(summary))
-        handoff = f"\n{wake_handoff}"
-    return t("gateway.kanban.ping.review_requested", head=n.head, title=n.ping_title, handoff=handoff), wake_handoff, None
+        summary = str(summary)
+        handoff = f"\n{summary[:200]}"
+        wake_handoff = _first_line(summary, 200)
+    return t("gateway.kanban.ping.review_requested", head=n.head, title=n.title, handoff=handoff), wake_handoff, None
 
 
 def _fmt_changes_requested(ev, n) -> tuple:
@@ -621,8 +541,6 @@ class _KanbanNotification:
         self.task_id = sub["task_id"]
         self.sub_profile = sub.get("notifier_profile") or ""
         self.title = (task.title if task else sub["task_id"])[:120]
-        # Chat pings may name the task as a plugin-supplied link; the wake turn keeps the plain title.
-        self.ping_title = self.title
         self.board_tag = t("gateway.kanban.ping.board_tag", board=self.board_slug) if self.board_slug else ""
         # Attribute the ping to the worker that did the work.
         tag = t("gateway.kanban.ping.assignee_tag", assignee=task.assignee) if task and task.assignee else ""
@@ -632,7 +550,6 @@ class _KanbanNotification:
         mode = sub.get("delivery_mode") or "notify"
         self.wake_agent = mode in ("notify+wake", "wake")
         self.send_passive = mode != "wake"
-        self.run_summaries: dict = d.get("run_summaries") or {}
         # Worker handoff carried into the synthetic wake turn so the woken
         # creator doesn't re-decompose work already on the board.
         self.wake_handoff = self.wake_review_detail = self.session_key = self.synth = ""
@@ -690,9 +607,8 @@ class _KanbanNotification:
     def build_wake_text(self) -> None:
         """Set ``wake_kinds`` / ``session_key`` / ``synth`` for the wake paths."""
         task, sub = self.task, self.sub
-        waking = [ev for ev in self.d["events"] if ev.kind in _WAKE_KINDS]
-        self.wake_kinds = {ev.kind for ev in waking} if self.wake_agent else set()
-        self.wake_diagnostic = all(diagnostic_event(ev) for ev in waking if ev.kind in self.wake_kinds)
+        self.wake_kinds = {ev.kind for ev in self.d["events"] if ev.kind in _WAKE_KINDS} if self.wake_agent else set()
+        self.wake_diagnostic = all(diagnostic_event(ev) for ev in self.d["events"] if ev.kind in self.wake_kinds)
         if not self.wake_kinds:
             return
         if self.is_push_adapter:
@@ -928,9 +844,6 @@ class _KanbanNotification:
                     "kanban notifier: dropping subscription %s on %s after %d refusals", exc, False)
             return
         async with owner_scope:
-            if self.send_passive and any(ev.kind in _TITLED_KINDS for ev in self.d["events"]):
-                # In the subscriber's scope (to_thread copies it): that profile's plugins answer.
-                self.ping_title = await asyncio.to_thread(_task_link, self.task, self.board_slug) or self.title
             if not await self._send_pings():
                 return
             # All text pings delivered (or skipped for non-push / wake-only).
