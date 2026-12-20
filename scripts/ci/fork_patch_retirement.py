@@ -11,8 +11,6 @@ from pathlib import Path
 UPSTREAM = "NousResearch/hermes-agent"
 # Public PR, local behaviour, paths carrying the fix, regression tests to run on both trees.
 WATCH = (
-    (154878, "Resume interrupted turns", ("gateway/session_authorities.py",),
-     "tests/gateway/test_drain_interrupted_native_turn_resume.py"),
     (126895, "Text before voice", ("gateway/platforms/base.py", "gateway/platforms/auto_tts_delivery.py"),
      "tests/gateway/test_auto_voice_reply_text_first.py"),
     (123873, "Slack thread replay", ("plugins/platforms/slack/adapter.py",),

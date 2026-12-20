@@ -62,8 +62,6 @@ def resumable(runner: Any, entry: Any, window: float, *, recheck: bool = False) 
     # Canonical admissions own restart decisions, including unknown pauses: legacy synthetic resume must
     # not race their restored FIFO.
     if any(holds_admission(authority, entry.session_id) for authority in all_authorities(runner)):
-        logger.info("Skipping auto-resume for %s: an open canonical admission owns its restart",
-                    entry.session_key)
         return None
     # Epoch math: the marker was stamped naive-local by the previous process, possibly on the other side
     # of a DST change; wall-clock subtraction is off by the shift.
