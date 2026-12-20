@@ -25,7 +25,7 @@ from typing import Optional
 
 from agent.i18n import t
 from gateway.config import Platform
-from gateway.run_shutdown import _notice_target_key, _send_error, _send_failed
+from gateway.run_shutdown import _send_error, _send_failed
 
 logger = logging.getLogger("gateway.run")
 
@@ -39,17 +39,6 @@ def _notice_expired(path) -> bool:
         return time.time() - path.stat().st_mtime > _RESTART_NOTICE_TTL_SECONDS
     except OSError:
         return True
-
-
-def _served_notice_target_key(profile: Optional[str], platform_value: str, chat_id, thread_id) -> tuple:
-    """Notice-dedupe key for one SERVED profile's home channel.
-
-    A secondary uses the ``<profile>:<platform>`` key convention the runtime status already
-    stamps in ``gateway_state.json``; the launch profile keeps the bare platform value so a
-    marker written before this change still matches its delivered targets.
-    """
-    return _notice_target_key(
-        platform_value if profile is None else f"{profile}:{platform_value}", chat_id, thread_id)
 
 
 class GatewayRestartNoticeMixin:

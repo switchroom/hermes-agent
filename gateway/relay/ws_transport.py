@@ -352,7 +352,7 @@ async def _await_bounded(aw: Awaitable[Any]) -> None:
     try:
         await asyncio.wait_for(aw, timeout=_TEARDOWN_AWAIT_TIMEOUT_S)
     except (TimeoutError, asyncio.CancelledError, Exception):
-        logger.debug("bounded teardown await failed", exc_info=True)
+        pass
 
 
 # Ceiling on the brokered-suspend redial hold. Must outlast the client's own

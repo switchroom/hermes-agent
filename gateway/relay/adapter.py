@@ -1112,7 +1112,7 @@ class RelayAdapter(RelayAuthLifecycleMixin, RelayDiscordInteractionMixin, BasePl
                     self._revocation_monitor, timeout=_RELAY_REVOCATION_MONITOR_TEARDOWN_TIMEOUT_S
                 )
             except (TimeoutError, asyncio.CancelledError, Exception):
-                logger.debug("relay revocation monitor teardown failed", exc_info=True)
+                pass
             self._revocation_monitor = None
         if self._transport is not None:
             # Ask the connector to flip this instance to buffered-only BEFORE tearing
