@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 import json
 import logging
-import math
 import re
 
 from gateway.config import Platform
@@ -44,19 +43,9 @@ _EXISTING_ONLY = GateRefusal('not_found', field='request_id', detail='no admissi
 
 def producer_identity(runner, event):
     identity = runner._completion_delivery_identity(event)
-    if identity is None or (identity[0] == 'completion' and not _process_start_known(identity[2])):
+    if identity is None:
         raise AuthorityRefusal('invalid_params')
     return encode_completion_identity(identity)
-
-
-def _process_start_known(value):
-    return (type(value) is int and value > 0) or (type(value) is float and math.isfinite(value) and value > 0)
-
-
-def completion_consumed(runner, event):
-    """The running turn (process log/wait) or an explicit kill already consumed this completion."""
-    from terminal_backends.process_registry import process_registry
-    return process_registry.is_completion_consumed(event.get('session_id'))
 
 
 def completion_admission(runner, event, *, route=None):
@@ -148,9 +137,7 @@ async def _admit_folded_completion(authority, adapter, event, evt, identity):
             return await authority.admit_automation(adapter, event, identity, replaces=waiting['admission_id'],
                                                     fold=waiting['_skip'])
         except AuthorityRefusal as exc:
-            # A waiting result the running turn consumed (process log/wait/poll) refuses the batch's
-            # write guard, not this result: queue it alone, whose retry checks only its own identity.
-            if exc.reason not in ('stale_generation', 'process_result_consumed'):
+            if exc.reason != 'stale_generation':
                 raise
             event.text, event.metadata = unfolded
     return await authority.admit_automation(adapter, event, identity)
@@ -789,21 +776,7 @@ async def admit_automation(authority, adapter, event, identity, replaces=None, f
         # Before the write is enqueued: a Stop racing it holds this replacement with the row it replaces.
         session_queue_hold.reserve(authority, ref, replaces, identity, 'automation:' + entry.session_key)
     store, payload = authority_persistence(authority), deepcopy(payload)
-    from persistence.authority.admissions import GateRefusal, QueuedFold
-    descriptor = payload.get('local_automation_v1') or payload['native_text_v1']['automation']
-    completions = [producer for producer in _identities(descriptor.get('identities', [identity]))
-                   if producer[0] == 'completion']
-
-    def producer_gate():
-        # Owner memory only: a malformed completion identity, or a result the running turn (or an
-        # explicit kill) already consumed, refuses this new write.
-        from terminal_backends.process_registry import process_registry
-        for producer in completions:
-            if len(producer) != 3 or not _process_start_known(producer[2]):
-                return GateRefusal('invalid_params')
-            if process_registry.is_completion_consumed(producer[1]):
-                return GateRefusal('process_result_consumed')
-        return authority.gate_refusal()
+    from persistence.authority.admissions import QueuedFold
 
     def admit():
         # A replaced tick is cancelled in this admission's own transaction; one claimed or settled first
@@ -820,7 +793,7 @@ async def admit_automation(authority, adapter, event, identity, replaces=None, f
                 if replay is not None:
                     replay.created = False
                 return admission_row(waiting)
-        gate = producer_gate()
+        gate = authority.gate_refusal()
         if gate is None and replay is not None and replay.existing_only:
             gate = _EXISTING_ONLY
         decision = AdmissionHold()

@@ -940,8 +940,6 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
             )
             return None
         platform_name = source.platform.value if hasattr(source.platform, "value") else str(source.platform)
-        if source.platform is Platform.LOCAL and await _fork.local_watch_session_missing(self, source, evt):
-            return None
         adapter = self._resolve_injection_adapter(platform_name, source)
         if not adapter and platform_name == Platform.API_SERVER.value and getattr(source, "profile", None):
             # A route-only served profile owns no adapter map; the shared listener wakes exactly the
@@ -1239,8 +1237,6 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
         and supervised watchers start in launch scope, where a served profile's session looks gone."""
         from gateway.run import _async_profile_runtime_scope
         from hermes_constants import get_hermes_home_override
-        if not getattr(getattr(self, "config", None), "multiplex_profiles", False):
-            return contextlib.nullcontext()
         source = self._build_process_event_source(evt)
         # A detached key names its profile with no live mount (a restart) or chat fields; scope only.
         key = str(evt.get("session_key") or "").strip()
@@ -1307,8 +1303,6 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
             claim = await self._preflight_completion_delivery(evt, claim)
             if not claim.proceed:
                 return claim.early_result
-            if evt.get('type', 'completion') == 'completion' and _fork.completion_consumed(self, evt):
-                return None
             if getattr(self, 'session_authority', None) is not None:
                 from gateway.session_automation import completion_admission
                 if completion_admission(self, evt) is not None:
@@ -1400,7 +1394,6 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
         delivered: Optional[bool] = False
         try:
             await asyncio.sleep(self._completion_notification_batch_window)
-            await _fork.await_completion_preflights(self, key)
             entries = self._completion_notification_batches.pop(key, [])
             # Detach before delivery so a completion arriving mid-flight can schedule the next flush.
             if self._completion_notification_batch_tasks.get(key) is current_task:
@@ -1408,18 +1401,16 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
             if not entries:
                 return
             delivered = None
-            entries_to_deliver = [item for item in entries if not _fork.completion_consumed(self, item[1])]
-            if not entries_to_deliver:
-                return
-            from gateway.session_automation import completion_admission, producer_identity
+            entries_to_deliver = entries
             if getattr(self, 'session_authority', None) is not None:
-                first = entries_to_deliver[0][1]
+                from gateway.session_automation import completion_admission, producer_identity
+                first = entries[0][1]
                 scope = await completion_event_scope_or_refuse(self, first, "process completion batch")
                 if scope is None:
                     return
                 async with scope:
-                    route = await batch_admission_route(self, first, len(entries_to_deliver))
-                    entries_to_deliver = [item for item in entries_to_deliver
+                    route = await batch_admission_route(self, first, len(entries))
+                    entries_to_deliver = [item for item in entries
                                           if completion_admission(self, item[1], route=route) is None]
                 if not entries_to_deliver:
                     delivered = True
@@ -1483,11 +1474,19 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
 
     async def _enqueue_process_completion_notification(self, synth_text: str, evt: dict) -> Optional[bool]:
         """Fan in policy-admitted process completions with compatible pinned owners."""
+        # Filter each event before it can contaminate (or suppress) a foreground batch.
+        # The shared queue may be drained outside the owning profile's runtime scope.
+        scope = await completion_event_scope_or_refuse(self, evt, "process completion")
+        if scope is None:
+            return None
+        async with scope:
+            from agent.completion_notices.rendering import should_surface_notification
+            if not should_surface_notification(evt):
+                return None
         # Lazy defaults: lifecycle tests build GatewayRunner via object.__new__.
         for attr, default in (
             ("_completion_notification_batches", dict), ("_completion_notification_batch_tasks", dict),
             ("_completion_notification_batch_flush_tasks", set),
-            ("_completion_batch_preflights", dict), ("_completion_batch_preflight_ready", dict),
             ("_completion_notification_batch_window", lambda: 0.1),
             ("_completion_notification_batches_stopping", lambda: False), ("_background_tasks", set),
         ):
@@ -1498,10 +1497,6 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
         # A route key alone is not ownership: /new can leave old and new pins
         # in the same queue. Never settle one pin on another pin's acceptance.
         key = self._event_route_key(evt, (*self._COMPLETION_BATCH_KEY_FIELDS, "parent_session_id", "origin_session_id"))
-        if not await _fork.completion_event_surfaces(self, evt, key):
-            return None
-        if self._completion_notification_batches_stopping:
-            return False
         future = asyncio.get_running_loop().create_future()
         self._completion_notification_batches.setdefault(key, []).append((synth_text, evt, future))
         if key not in self._completion_notification_batch_tasks:

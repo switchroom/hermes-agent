@@ -78,42 +78,18 @@ async def test_owned_local_notification_refusal_is_retryable(tmp_path, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_orphan_local_watch_with_an_active_authority_is_terminal(tmp_path, monkeypatch):
+async def test_orphan_local_watch_is_refused_as_stock_refuses_it(tmp_path, monkeypatch):
+    """No fork rule drops it first: stock's admission refuses it for good and the drain counts that."""
     runner, authority, ref, _actor = await _local(tmp_path, monkeypatch)
     try:
         evt = {'type': 'watch_match', 'session_id': 'orphan-process',
                'session_key': 'linear:orphan', 'platform': 'local',
                'chat_type': 'dm', 'chat_id': 'linear:orphan'}
-        assert await runner._inject_watch_notification('orphan watch', evt) is None
+        assert await runner._inject_watch_notification('orphan watch', evt) is False
+        assert evt['_refusal_permanent'] is True  # the drain drops it, with a warning, at its retry cap
         assert _admissions(authority, ref) == []
     finally:
         close_stores_under(authority.persistence.scope.profile_dir)
-
-
-@pytest.mark.asyncio
-async def test_local_notification_never_uses_classic_admission_without_authority(tmp_path, monkeypatch):
-    runner, authority, ref, _actor = await _local(tmp_path, monkeypatch)
-    try:
-        evt = _process_event(authority, ref, _target(runner, authority, ref))
-        monkeypatch.setattr('gateway.session_authorities.active_authority', lambda runner: None)
-
-        async def unexpected(*args):
-            pytest.fail('local notification entered classic admission without an authority')
-        monkeypatch.setattr('gateway.wake.admit_internal_event', unexpected)
-        assert await runner._inject_watch_notification('[finished] RESULT_orphan', evt) is None
-        assert _admissions(authority, ref) == []
-    finally:
-        close_stores_under(authority.persistence.scope.profile_dir)
-
-
-
-
-
-
-
-
-
-
 
 
 async def _restart(tmp_path, monkeypatch, old):
