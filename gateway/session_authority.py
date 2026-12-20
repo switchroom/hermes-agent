@@ -1387,7 +1387,7 @@ class SessionAuthority:
             row = admission_row(await authority_persistence(self).aio.admissions.get(admission_id=requested))
         return self._receipt(row)
 
-    async def interrupt(self, actor, ref, generation, *, hold_queue=False, held=None):
+    async def interrupt(self, actor, ref, generation):
         self.authorize(actor, ref, 'session:control')
         handle = self._handle(ref)
         if handle.execution_generation != generation:
@@ -1421,15 +1421,6 @@ class SessionAuthority:
         wake_background_wait(self, ref, person_input=True)  # a Stop never sits out a plugin turn's grace
         if agent is not None:
             request_hard_interrupt(agent)
-        if hold_queue:  # The released turn can finish and claim its successor as soon as cleanup yields.
-            from gateway.session_queue_hold import hold
-            queued = hold(self, ref, generation)
-            if held is not None:  # the caller stores it (``store_hold``)
-                held.update(queued)
-        # Best effort: the session's own background processes end with its Stop. Nothing is
-        # persisted and a failed kill never gates the next claim, a discard or an auto-settle.
-        from gateway.session_ancillary import stop_session_processes
-        await stop_session_processes(self, ref, agent)
         return self._handle(ref)
 
     async def _classic_turn_holds(self, route):
@@ -1876,10 +1867,6 @@ class SessionAuthority:
             finally:
                 with live.event_stream.lock:
                     self.executing.pop(ref.session_id, None)
-                if self.delivered_stops.get(ref.session_id) == row['generation']:
-                    # A spawn already in flight when the Stop arrived: best effort again at the boundary.
-                    from gateway.session_ancillary import stop_session_processes
-                    await stop_session_processes(self, ref, self.adopted.get(ref.session_id, (None, None))[1])
         except ManagedExecutionUnknown:
             with live.event_stream.lock:
                 live.event_stream.execution = {}
