@@ -1412,7 +1412,7 @@ class SessionAuthority:
     def _runs_own_agent(self, ref):
         """The route's running slot holds a real agent (not the claim's pending sentinel), so the
         Stop above reached the turn's own agent, not a cached one it may still replace."""
-        from gateway.session_state import AGENT_PENDING_SENTINEL as _AGENT_PENDING_SENTINEL
+        from gateway.run import _AGENT_PENDING_SENTINEL
         from gateway.session_detached import running_key
         live = self.sessions[ref.session_id]
         running = getattr(self.runner, '_running_agents', None) or {}

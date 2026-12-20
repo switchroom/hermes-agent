@@ -40,6 +40,7 @@ ALLOW: dict[tuple[str, str, str], str] = {
     ("gateway/session_authority.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("gateway/session_authority.py", "CC", "SessionAuthority._claim_with_retry"):
         "Nous's function plus the house readiness-wake re-check; Nous's own branches stay inline",
+    ("hermes_cli/config_defaults.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("hermes_cli/kanban_db.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("hermes_cli/kanban_db_dispatch.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
 }

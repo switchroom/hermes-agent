@@ -1642,7 +1642,7 @@ export function newBotChat(bot: RosterRow) {
 
   const ownerKey = botWorkspaceOwnerKey(bot)
   setBotsWorkspaceOwner(ownerKey, bot)
-  void host.newChat(route, {
+  host.newChat(route, {
     workspaceMode: 'bots',
     workspaceOwnerKey: ownerKey
   })

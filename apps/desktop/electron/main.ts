@@ -1,4 +1,3 @@
-// health: allow FILE_LINES -- Nous upstream file, restored verbatim from the merged tree (fork extractions reverted)
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 
 import { createGlobalRemoteSessionRoute, probeRemoteAuthMode } from './global-remote-session-route'

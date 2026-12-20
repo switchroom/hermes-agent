@@ -510,7 +510,6 @@ export function useGatewayBoot({
       probe: () => probeGatewayLiveness(gateway)
     })
 
-    // health: allow CC -- Nous upstream code, restored verbatim from the merged tree (fork lint-fit split reverted)
     const attemptReconnect = async (
       manual?: { profile: string; activationEpoch: number },
       source: ReconnectAttemptSource = 'backoff',
