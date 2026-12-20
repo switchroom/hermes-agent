@@ -213,10 +213,6 @@ class _PathReadBudget:
 
     def __init__(self) -> None:
         self.permits = threading.BoundedSemaphore(_READ_POOL_MAX)
-        # Claim projections also have one transient reader when the ordinary pool is unavailable.
-        # The claim worker pool bounds their total concurrency. Contention in a different database
-        # need not deny this path its reader.
-        self.isolated_slot = threading.BoundedSemaphore(1)
         # Reserve reader capacity so long searches do not spill onto the writer.
         self.search_permits = threading.BoundedSemaphore(max(1, _READ_POOL_MAX // 2))
         self._lock = threading.Lock()
