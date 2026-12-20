@@ -263,10 +263,6 @@ def _ensure_supervisor(task_id: str):
 
     supervisor = SUPERVISOR_REGISTRY.get(task_id)
     if supervisor is not None:
-        from tools.browser_session_fence import profile_matches
-        info = getattr(supervisor, "browser_session_info", None)
-        if info is not None and not profile_matches(info):
-            return None
         return supervisor
     from browser.session import session_for_task
     from browser.session_cdp import get_dialog_policy_config, resolve_cdp_override
@@ -351,20 +347,11 @@ def _human_lease_refusal(task_id: str) -> Optional[dict[str, Any]]:
     if active_page() is not None or not _bot_desktop_browser_session(task_id):
         return None
     from bots.desktop import lease as _bd_lease
-    from browser.session import session_for_task
-    from tools.browser_session_fence import owner_home
-    try:  # the lease of the profile that owns this browser, not the launch home's
-        _bd_lease.assert_agent_may_act(owner_home(session_for_task(task_id)))
+    try:
+        _bd_lease.assert_agent_may_act()
     except _bd_lease.HumanHasControl as exc:
         return {"success": False, "error_type": "human_has_control", "error": str(exc)}
-    except RuntimeError as exc:
-        return {"success": False, "error_type": "browser_profile_mismatch", "error": str(exc)}
     return None
-
-
-def _bot_desktop_browser_session(task_id: Optional[str]) -> bool:
-    from browser.session import session_for_task, shares_bot_desktop_browser
-    return shares_bot_desktop_browser(session_for_task(task_id))
 
 
 def _parse_json_result(raw: Any) -> Any:
@@ -1363,6 +1350,11 @@ BROWSER_VAULT_SCHEMA: dict[str, Any] = {
         "required": ["action"],
     },
 }
+
+
+def _bot_desktop_browser_session(task_id: Optional[str]) -> bool:
+    from browser.session import session_for_task, shares_bot_desktop_browser
+    return shares_bot_desktop_browser(session_for_task(task_id))
 
 
 def _fenced_page_op(task_id: Optional[str], fn) -> str:

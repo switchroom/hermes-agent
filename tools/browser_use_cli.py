@@ -533,8 +533,7 @@ def _resolve_real_profile_cdp(env: dict, force_local: bool, cache_key: str = "")
     if cdp and not err:
         from tools.browser_session_fence import remember_session
         from browser.session_real_profile import real_profile_key
-        remember_session(env, {"features": {"local": True}, "cdp_url": cdp,
-                               "launcher_key": real_profile_key()})
+        remember_session(env, {"features": {"local": True}, "launcher_key": real_profile_key()})
         _set_cdp_env(env, cdp)
         env[_BOT_DESKTOP_BROWSER_SENTINEL] = "local"  # the user's real Chromium, whatever browser.engine says
         if cache_key:  # a session record, so teardown and the janitor close this route's tabs
@@ -1156,7 +1155,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
 
     if bot_desktop_browser:
         from browser.session import run_fenced
-        dispatched = run_fenced(local_session, dispatch)
+        dispatched = run_fenced({"features": {"local": True}}, dispatch)
     else:
         dispatched = dispatch()
     _reload_if_republished(env, generation)
