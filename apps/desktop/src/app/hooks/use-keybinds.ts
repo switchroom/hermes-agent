@@ -706,7 +706,6 @@ export function useKeybinds(deps: KeybindRuntimeDeps): void {
   )
 
   useEffect(() => {
-    // health: allow CC -- Nous upstream code, restored verbatim from the merged tree (fork lint-fit split reverted)
     const onKeyDown = (event: KeyboardEvent) => {
       noteSwitcherKeyDown(event.code)
 

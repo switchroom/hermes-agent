@@ -39,7 +39,8 @@ on:
   pull_request:
   # Merge queue (switchroom/hermes-agent only): the queue tests the merged result of main plus the
   # queued PRs and reports the same required check, so branches need not be rebased by hand. There
-  # is no diff base for this event, so the classifier fails open and every applicable lane runs.
+  # is no diff base for this event, so the classifier fails open and every applicable lane runs;
+  # the Python tests alone are skipped when this exact tree already passed them (detect job).
   merge_group:
     types: [checks_requested]
   push:
@@ -79,6 +80,13 @@ jobs:
     # Full-history checkout of a large upstream alignment can exceed one minute
     # on hosted runners before classification even starts.
     timeout-minutes: 10
+    # The workflow's permissions, plus actions: write for the queue step that cancels this PR's
+    # superseded merge_group runs (scripts/ci/fork_queue_supersede.py).
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: write
+      security-events: write
     outputs:
       durations_key: ${{ steps.durations.outputs.cache-matched-key }}
       python: ${{ steps.gate-lanes.outputs.python }}
@@ -119,6 +127,20 @@ jobs:
           # PR merge checkout includes both event SHA parents at depth two.
           persist-credentials: false
           fetch-depth: 2
+      # A rebuilt queue entry cancels its own stale run: GitHub leaves the dropped entry's run
+      # holding runners to the end. Only older unfinished merge_group runs of this PR are touched;
+      # push, release, nightly and PR runs never. Advisory: an API error only warns.
+      - name: Cancel this PR's superseded merge-queue runs
+        if: github.event_name == 'merge_group' && github.repository == 'switchroom/hermes-agent'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: python3 scripts/ci/fork_queue_supersede.py
       # These guards are unconditional. Share detect's checkout in the fork
       # rather than queueing two more machines for seconds of Python work.
       - name: Reject case-colliding filenames
@@ -187,10 +209,24 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: python3 scripts/ci/fork_push_reuse.py
+      # A merge-queue commit whose exact tree already passed the Python tests (in the PR's own run
+      # when main has not moved, or in an earlier queue run) does not run those sixteen shards
+      # again. Every other lane still runs; any doubt runs the tests. See
+      # scripts/ci/fork_queue_reuse.py.
+      - name: Reuse the Python test proof of this exact tree
+        id: queue-reuse
+        if: github.event_name == 'merge_group' && github.repository == 'switchroom/hermes-agent'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: python3 scripts/ci/fork_queue_reuse.py
       - name: Select applicable jobs
         id: select-jobs
         env:
           REUSED: ${{ steps.reuse.outputs.reused }}
+          TESTS_REUSED: ${{ steps.queue-reuse.outputs.tests_reused }}
           LANES: ${{ toJSON(steps.gate-lanes.outputs) }}
           REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}

@@ -89,13 +89,6 @@ def _warn_foreign_login(session: dict, transport) -> None:
                        session.get("session_key"), creator or "(none)", attaching)
 
 
-def _session_transport_stamps(transport) -> dict:
-    """The transport-derived fields every live-session record carries, stamped from the creating
-    (or resuming) socket. One builder so no record site can miss one."""
-    return {"transport": transport or _stdio_transport,
-            "auth_user_id": _transport_auth_user_id(transport)}
-
-
 def _attach_session_transport(session: dict | None, transport) -> bool:
     """Add live peers; flatten captured queued fanouts without nesting authority."""
     if not session or transport is None:
