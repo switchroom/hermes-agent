@@ -6,16 +6,14 @@ reconciles only the requesting profile's MCP servers; ``file.attach`` stages for
 """
 import asyncio
 from functools import partial
-import logging
 from pathlib import Path
 import sys
 
 from gateway.session_busy_controls import authorize
-from gateway.session_persistence import authority_persistence
 from gateway.session_contract import SUBSCRIPTION_REQUIRED
 from persistence.core.errors import AuthorityRefusal
 
-logger = logging.getLogger(__name__)
+
 _SUBAGENT_FIELDS = (
     'subagent_id', 'parent_id', 'depth', 'goal', 'delegation_id', 'model',
     'started_at', 'status', 'tool_count', 'last_tool', 'accepting_steer',
@@ -394,7 +392,13 @@ async def _owned_targets(connection, ref, params, *, select):
     def targets(lineage, target):
         _require_current_route(authority, ref, target=target)
         agent, records = _owner_objects(authority, ref)
-        return _process_targets(authority, ref, agent, records, lineage, select=select)
+        module = sys.modules.get('terminal_backends.process_registry')
+        if module is None:
+            return None, []
+        registry = module.process_registry
+        keys, owners = _ownership(authority, ref, agent, records, lineage)
+        with registry._lock:
+            return registry, [p.id for p in _owned_locked(registry, keys, owners) if select(p)]
 
     def lookup():
         return _while_live(
@@ -402,49 +406,6 @@ async def _owned_targets(connection, ref, params, *, select):
             lambda: locked_projection(authority, live, ref, partial(
                 targets, _process_lineage(authority, ref, live), physical_target(authority, ref))))
     return await asyncio.to_thread(lookup)
-
-
-def _process_targets(authority, ref, agent, records, lineage, *, select):
-    module = sys.modules.get('terminal_backends.process_registry')
-    if module is None:
-        return None, []
-    registry = module.process_registry
-    keys, owners, parents = _ownership(authority, ref, agent, records, lineage)
-    with registry._lock:
-        return registry, [p.id for p in _owned_locked(registry, keys, owners, parents) if select(p)]
-
-
-def _kill_each(registry, targets, session_id):
-    """Kill every target; one refusal is logged and never skips the rest."""
-    for pid in targets:
-        try:
-            registry.kill_process(pid, source='session.interrupt', consume_output=True)
-        except Exception:
-            logger.warning('Stop of session %s could not kill process %s', session_id, pid, exc_info=True)
-
-
-async def stop_session_processes(authority, ref, agent=None):
-    """Best-effort kill of this session's own background processes after a native Stop.
-
-    The target selection is ``process.stop``'s plus exited processes whose completion would still
-    wake the stopped chat; ``consume_output`` suppresses that wake. Nothing is persisted: a failure
-    is logged and never raised, so it cannot gate a claim, a discard or an unattended auto-settle.
-    """
-    try:
-        live = authority.sessions[ref.session_id]
-        if agent is None:
-            lookup = (getattr(authority.runner, '_resident_agent_for', None)
-                      or getattr(authority.runner, '_cached_agent_for', None))
-            agent = lookup(live.route) if lookup is not None else None
-        lineage = await asyncio.to_thread(_process_lineage, authority, ref, live)
-        registry, targets = _process_targets(authority, ref, agent, subagent_records(agent), lineage,
-                                             select=lambda p: not p.exited or p._scope_stop_pending
-                                             or p.notify_on_complete)
-        if targets:
-            await asyncio.to_thread(_kill_each, registry, targets, ref.session_id)
-    except Exception:
-        logger.warning('Stop of session %s left its background processes unconfirmed', ref.session_id,
-                       exc_info=True)
 
 
 async def kill_process(connection, ref, params):
@@ -818,40 +779,33 @@ def _process_lineage(authority, ref, live):
     """The session's compression lineage (``_compression_lineage``, as ``subagent.list`` reads it): a
     process names the stored id it was spawned under, so a rotating compression would otherwise hide every
     process started before it. Read without the event lock; a session popped meanwhile is not_found."""
+    from gateway.session_persistence import authority_persistence
     try:
         target = physical_target(authority, ref)
     except KeyError:
         if authority.sessions.get(ref.session_id) is not live:
             raise AuthorityRefusal('not_found') from None
         raise
-    store = authority_persistence(authority)
-    tip = store.lineage.tip(target) if store is not None else None  # no storage handle: nothing to walk
-    return {target, *_compression_lineage(store, tip or target)}
+    return _compression_lineage(authority_persistence(authority), target)
 
 
 def _ownership(authority, ref, agent, records, lineage):
-    """``(routing keys, owners, parents)`` a registry process must match to belong to this session: its
-    routing key AND, for a native-parented job, a parent in the session's compression *lineage*, its agent
-    and its subagents; legacy unparented jobs retain raw-owner matching."""
-    keys, owners = {authority.sessions[ref.session_id].route, *lineage}, {ref.session_id, *lineage}
-    parents = set(owners)
+    """``(routing keys, owners)`` a registry process must match to belong to this session: its
+    routing key AND an owner among the session's compression *lineage*, its agent and its subagents."""
+    keys, owners = {authority.sessions[ref.session_id].route, *lineage}, set(lineage)
     if agent is not None:
         owners.add(getattr(agent, 'session_id', None))
-        parents.add(getattr(agent, 'session_id', None))
-        owners.update(getattr(agent, '_process_owner_task_ids', ()))
     owners.update(r.get('subagent_id') for r in records)
-    parents.update(r.get('subagent_id') for r in records)
     owners.discard(None)
     owners.discard('')
-    return keys, owners, parents - {None, ''}
+    return keys, owners
 
 
-def _owned_locked(registry, keys, owners, parents):
+def _owned_locked(registry, keys, owners):
     """Matching process objects; the caller holds ``registry._lock``. Read directly:
     ``list_sessions`` refreshes recovered processes and writes checkpoints."""
     return [p for p in (*registry._running.values(), *registry._finished.values())
-            if p.session_key in keys and (p.parent_session_id in parents if p.parent_session_id
-                                         else (p.owner_task_id or p.task_id) in owners)]
+            if p.session_key in keys and (p.owner_task_id or p.task_id) in owners]
 
 
 def process_snapshot(authority, ref, agent, records, lineage):
@@ -859,7 +813,7 @@ def process_snapshot(authority, ref, agent, records, lineage):
     if module is None:
         return []
     registry = module.process_registry
-    keys, owners, parents = _ownership(authority, ref, agent, records, lineage)
+    keys, owners = _ownership(authority, ref, agent, records, lineage)
     # Keep ownership and output together.
     with registry._lock:
         return [{'session_id': p.id, 'command': p.command[:200],
@@ -867,4 +821,4 @@ def process_snapshot(authority, ref, agent, records, lineage):
                  # The classic CLI dock's elapsed / exit-age / verdict and its 32k tail view.
                  'started_epoch': p.started_at, 'exited_at': p.exited_at or None,
                  'completion_reason': p.completion_reason if p.exited else None,
-                 'output_tail': p.output_buffer[-_PROCESS_TAIL_CHARS:]} for p in _owned_locked(registry, keys, owners, parents)]
+                 'output_tail': p.output_buffer[-_PROCESS_TAIL_CHARS:]} for p in _owned_locked(registry, keys, owners)]
