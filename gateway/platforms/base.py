@@ -3963,14 +3963,17 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
             and not event.voice_reply_consumed
             and not self._streaming_tts_turn_completed(session_key, generation, event=event))
 
+    def _tts_caption(self, text_content: str) -> Optional[str]:
+        """The reply text when it fits the first voice file's caption (Telegram, ≤1024 code points)."""
+        fits = self.platform == Platform.TELEGRAM and text_content and text_content[:1024] == text_content
+        return text_content if fits else None
+
     async def _play_tts_file(
         self, event: MessageEvent, text_content: str, tts_path: str, first: bool,
         metadata: dict[str, Any], record_delivery: Callable) -> bool:
         """Play one synthesized TTS file. Returns True when the ORIGINAL reply text rode
         along as a Telegram caption (first file, ≤1024 chars) so the text send is skipped."""
-        caption = None
-        if first and self.platform == Platform.TELEGRAM and text_content and text_content[:1024] == text_content:
-            caption = text_content
+        caption = self._tts_caption(text_content) if first else None
         tts_result = await self.play_tts(
             chat_id=event.source.chat_id, audio_path=tts_path, caption=caption, metadata=metadata)
         record_delivery(tts_result)
@@ -4290,23 +4293,14 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                 text_content, media_files = extracted.text_content, extracted.media_files
                 # Final content gets notify=True; typing metadata stays unmarked (thread-strict).
                 _final_thread_metadata = _mark_notify_metadata(_thread_metadata)
-                _tts_paths, _tts_requested_path = [], None
-                if self._wants_auto_tts(
-                        event, session_key, interrupt_event, text_content, media_files):
-                    _tts_paths, _tts_requested_path = await self._synthesize_auto_tts(text_content, event.source)
-                # TTS plays before text; generated files are removed afterwards.
-                _tts_caption_delivered = False
-                for _tts_index, _tts_path in enumerate(_tts_paths):
-                    try:
-                        _tts_caption_delivered |= await self._play_tts_file(
-                            event, text_content, _tts_path, _tts_index == 0, _final_thread_metadata,
-                            _record_delivery)
-                    finally:
-                        with contextlib.suppress(OSError):
-                            os.remove(_tts_path)
-                if not _tts_paths and _tts_requested_path is not None:
-                    with contextlib.suppress(OSError):
-                        os.remove(_tts_requested_path)
+                # The text goes out before the voice reply, so speech synthesis never delays it. Only
+                # a reply that rides on the audio as its caption (Telegram) is played first.
+                from gateway.platforms.base_auto_tts import play_auto_tts
+                _tts_wanted = self._wants_auto_tts(
+                    event, session_key, interrupt_event, text_content, media_files)
+                _tts_first = _tts_wanted and self._tts_caption(text_content) is not None
+                _tts_caption_delivered = _tts_first and await play_auto_tts(
+                    self, event, text_content, _final_thread_metadata, _record_delivery)
                 # Suspend the typing refresh before the first delivery attempt, not just in
                 # the turn's finally (#117300): if the final send stalls (platform accepted it
                 # but the HTTP ack never returns), control never reaches the finally, and
@@ -4317,7 +4311,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                 # turn. No new await on the delivery path (a fire-and-forget stop task was
                 # measured to have no effect).
                 if text_content or extracted.images or extracted.media_files or extracted.local_files \
-                        or _tts_paths or _tts_caption_delivered:
+                        or _tts_caption_delivered:
                     self.pause_typing_for_chat(event.source.chat_id)
                 if text_content and not _tts_caption_delivered and not voice_only:
                     await self._send_final_text(
@@ -4327,6 +4321,9 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                     event, extracted, _final_thread_metadata,
                     anything_sent=delivery_attempted or _tts_caption_delivered or voice_only,
                     record_delivery=_record_delivery)
+                if _tts_wanted and not _tts_first:
+                    await play_auto_tts(
+                        self, event, text_content, _final_thread_metadata, _record_delivery)
             await self._release_turn_marker(event)
             processing_ok = delivery_succeeded if delivery_attempted else (not response or voice_only)
             # Clean up the per-turn streaming-TTS flag.

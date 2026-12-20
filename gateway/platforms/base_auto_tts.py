@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -76,6 +77,28 @@ async def synthesize_auto_tts(adapter, text_content: str, source, output_path_fo
     except Exception as scope_err:  # entering the routed scope failed: same contract, never raised
         logger.warning("[%s] Auto-TTS failed: %s", adapter.name, scope_err, exc_info=True)
     return paths, requested_path
+
+
+async def play_auto_tts(adapter, event, text_content: str, metadata: dict, record_delivery) -> bool:
+    """Synthesize the voice reply to ``event`` and play each file, removing it afterwards. True when
+    the reply text rode along as the first file's caption, so the text send is skipped. Never raises:
+    the voice reply is best-effort, and a failed upload must not fail the turn whose text reply is
+    already out (or lose the one that still has to go out)."""
+    caption_delivered = False
+    paths, requested_path = await adapter._synthesize_auto_tts(text_content, event.source)
+    for index, path in enumerate(paths):
+        try:
+            caption_delivered |= await adapter._play_tts_file(
+                event, text_content, path, index == 0, metadata, record_delivery)
+        except Exception as play_err:
+            logger.warning("[%s] Auto-TTS playback failed: %s", adapter.name, play_err, exc_info=True)
+        finally:
+            with contextlib.suppress(OSError):
+                os.remove(path)
+    if not paths and requested_path is not None:
+        with contextlib.suppress(OSError):
+            os.remove(requested_path)
+    return caption_delivered
 
 
 async def report_voice_reply(adapter, source, error: Optional[str]) -> None:
