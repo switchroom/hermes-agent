@@ -5260,7 +5260,6 @@ export interface CommandObserveResult {
 }
 export interface CanonicalSessionInfoParams {
   session_id: string
-  execution_only?: boolean
 }
 /** ``gateway/session_local_inventory.py::snapshot_info``: ``local_session_info`` + the inventory. */
 export interface CanonicalSessionInfo {
@@ -5287,7 +5286,6 @@ export interface CanonicalSessionInfo {
   profile_id: string
   desktop_protocol: string
   profile_name: string
-  execution_progress?: ExecutionProgress | null
   cwd?: string | null
   edit_approval_policy?: 'ask' | 'workspace_session' | 'session' | null
   launch_request?: Record<string, unknown> | null
@@ -5307,11 +5305,6 @@ export interface CanonicalSessionInfo {
   credential_hint?: string | null
   config_warning?: string | null
   [key: string]: unknown
-}
-export interface ExecutionProgress {
-  execution_generation: number
-  tool: string
-  progress_at: number
 }
 /** The client a session's creator declared itself as (``session.create`` ``client``); ``kind`` only when it named one this owner knows. */
 export interface CanonicalClientLabel {
@@ -5632,20 +5625,6 @@ export interface CanonicalGroupsPeerRegisterParams {
   grant: string
   catalog: Record<string, unknown>
 }
-export interface CanonicalSessionParams {
-  profile?: string | null
-  session_id: string
-}
-export interface DeliveryHandleResult {
-  session_id: string
-  stored_session_id: string
-  profile_id: string
-  instance_id: string
-  authority_epoch: number
-  revision: number
-  execution_generation: number
-  execution_state: 'idle' | 'running' | 'waiting' | 'terminal'
-}
 export interface CanonicalCreateParams {
   profile?: string | null
   request_id?: string | null
@@ -5952,6 +5931,10 @@ export interface CanonicalSteerQueuedParams {
   profile?: string | null
   session_id: string
   admission_id: string
+}
+export interface CanonicalSessionParams {
+  profile?: string | null
+  session_id: string
 }
 export interface CanonicalSessionHandle {
   ref: CanonicalSessionRef
@@ -7912,14 +7895,12 @@ export interface CanonicalRpcMethods {
   /** The classic CLI's /goal, /subgoal, /loop, /heartbeat manager calls (state writes, the goal judge, quality gates), run by the owner on the session's row. */
   'session.automation': { params: SessionAutomationParams; result: SessionAutomationResult }
   'session.create': { params: CanonicalCreateParams; result: CanonicalSnapshot }
-  /** Read an already mounted local owner without adoption, attach or policy refresh. */
-  'session.delivery_handle': { params: CanonicalSessionParams; result: DeliveryHandleResult }
   /** Drop this connection's subscription; a stale subscription id answers detached=false. end_reason (snake_case): the viewer is closing the conversation; the last viewer leaving an idle local session ends its row with that reason. */
   'session.detach': { params: SessionDetachParams; result: SessionDetachResult }
   'session.events.since': { params: CanonicalEventsParams; result: CanonicalEventsResult }
   /** The /save transcript rendered for the client to write (the gateway writes nothing). */
   'session.export': { params: SessionExportParams; result: SessionExportResult }
-  /** Frozen launch policy projection of one local session. execution_only skips inventory and returns a minimal session envelope with the current execution's tool summary. */
+  /** Frozen launch policy projection of one local session. */
   'session.info': { params: CanonicalSessionInfoParams; result: CanonicalSessionInfo }
   'session.interrupt': { params: CanonicalInterruptParams; result: CanonicalInterruptResult }
   'session.list': { params: CanonicalListParams; result: CanonicalListResult }
@@ -7992,7 +7973,6 @@ export const CANONICAL_RPC_METHODS = [
   'session.account_usage',
   'session.automation',
   'session.create',
-  'session.delivery_handle',
   'session.detach',
   'session.events.since',
   'session.export',
