@@ -268,14 +268,21 @@ def admission_owner(authority, session_id):
     return authority_persistence(authority).bindings.lineage_owner(sid)
 
 
+# The admissions the canonical FIFO still owns across a restart: queued input it runs, a started row
+# boot recovery fences ``unknown``, an ``unknown`` pause. A terminal row is history.
+_OPEN_ADMISSION_STATUSES = frozenset({'queued', 'started', 'unknown'})
+
+
 def holds_admission(authority, session_id) -> bool:
-    """Whether *authority*'s store holds a canonical admission for *session_id*. A parked profile's
+    """Whether *authority*'s store holds an open canonical admission (queued, started or unknown) for
+    *session_id*. A terminal row does not count: a turn a stop settled ``interrupted`` leaves the FIFO
+    nothing to run, so startup auto-resume is all that can pick it up (#159325). A parked profile's
     retained (retiring) store that cannot answer counts as holding one: startup auto-resume fails
     closed for that entry instead of stopping the boot or resuming a turn that FIFO may own."""
     from gateway.session_persistence import authority_persistence
     try:
         return authority_persistence(authority).admissions.has_pending(
-            session_ids=(session_id, admission_owner(authority, session_id)))
+            session_ids=(session_id, admission_owner(authority, session_id)), statuses=_OPEN_ADMISSION_STATUSES)
     except Exception as exc:
         if not getattr(authority, 'retiring', False):
             raise

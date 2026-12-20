@@ -293,8 +293,8 @@ def list_unknown(holder):
 
 def has_pending(holder, *, session_ids=(), statuses=None):
     """Whether a row targets one of ``session_ids`` (any target when empty) with a status in ``statuses`` (any when
-    ``None``). The gateway's idle exit asks for any queued or started row, its session authorities for any row on a
-    session or its lineage owner."""
+    ``None``). The gateway's idle exit asks for any queued or started row, its session authorities for an open (queued,
+    started or unknown) row on a session or its lineage owner."""
     clauses, params = [], []
     if session_ids:
         clauses.append(f"target_session_id IN ({','.join('?' * len(session_ids))})")
