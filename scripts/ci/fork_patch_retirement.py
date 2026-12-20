@@ -23,9 +23,6 @@ WATCH = (
      "tests/pm/test_publication_readonly_config.py tests/pm/test_publication_unwritable_config.py"),
     (133468, "PTY output drain", ("terminal_backends/process_registry.py",),
      "tests/terminal_backends/test_process_registry_reader_fixes.py"),
-    # Issues #101868, #128987, #149942, #124885; #101924 was closed unmerged, so #128989 is the live PR.
-    (128989, "Intent-ack nudge waits on user", ("agent/agent_runtime_helpers.py", "agent/turn_final_response.py"),
-     "tests/agent/test_fork_intent_ack_waiting_on_user.py"),
 )
 
 
