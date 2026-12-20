@@ -347,11 +347,11 @@ def _explicit_session_token_session():
     )
 
 
-# Routes that may also authenticate via ``?token=`` (download links opened by
-# the OS shell / a new tab, where no header can be set). Kept narrow.
 # Routes that may also authenticate via ``?token=`` for Electron's remote
 # "open externally" download link. Browser pages use path-bound file tickets
-# instead, so session credentials never land in browser download URLs.
+# instead (``web_server_file_tickets``), so the session token never lands in
+# their download history or a copyable media URL. The OAuth gate still requires
+# its session cookie; query credentials are only accepted by the loopback gate.
 _QUERY_TOKEN_API_PATHS: frozenset[str] = frozenset({"/api/files/download"})
 
 

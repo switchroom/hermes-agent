@@ -1,4 +1,7 @@
-"""Real-network regression coverage for stock Desktop's reusable ``?token=`` WS URL."""
+"""Real-network coverage for stock Desktop's reusable ``?token=`` WS URL.
+
+The deployment session token is admitted natively by the ``session-token`` dashboard-auth
+provider; this pins that path over real Uvicorn and that the token never reaches the logs."""
 from __future__ import annotations
 
 import json
@@ -12,6 +15,8 @@ from websockets.sync.client import connect
 from websockets.typing import Origin
 
 from hermes_cli import web_server
+from hermes_cli.dashboard_auth import clear_providers, register_provider
+import plugins.dashboard_auth.session_token as session_token_plugin
 
 
 def _wait_until(predicate, timeout: float = 10.0) -> None:
@@ -34,14 +39,15 @@ def _ping(ws, request_id: str) -> None:
 
 @pytest.mark.timeout(30)
 @pytest.mark.parametrize("log_level", [logging.INFO, logging.DEBUG])
-def test_explicit_token_standard_url_connects_reconnects_and_redacts_protocol_logs(
+def test_session_token_standard_url_connects_reconnects_and_redacts_protocol_logs(
     monkeypatch, tmp_path, caplog, capfd, log_level
 ):
     """Exercise actual Uvicorn + /api/ws JSON-RPC rather than TestClient."""
     token = secrets.token_urlsafe(32)
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     monkeypatch.setattr(web_server, "_SESSION_TOKEN", token)
-    monkeypatch.setattr(web_server, "_SESSION_TOKEN_IS_EXPLICIT", True)
+    clear_providers()
+    register_provider(session_token_plugin.SessionTokenProvider(token=token))
     monkeypatch.setattr(web_server.app.state, "auth_required", True, raising=False)
     monkeypatch.setattr(web_server.app.state, "bound_host", "127.0.0.1", raising=False)
     monkeypatch.setattr(web_server.app.state, "trusted_public_hosts", frozenset(), raising=False)
@@ -65,8 +71,6 @@ def test_explicit_token_standard_url_connects_reconnects_and_redacts_protocol_lo
         for rejected_url, rejected_origin in (
             (f"ws://127.0.0.1:{port}/api/ws", origin),
             (f"ws://127.0.0.1:{port}/api/ws?token=other-gateway-test-only", origin),
-            (f"{url}&token={token}", origin),
-            (f"{url}&ticket=", origin),
             (url, "https://untrusted-origin.invalid"),
         ):
             from websockets.exceptions import InvalidStatus
@@ -74,14 +78,10 @@ def test_explicit_token_standard_url_connects_reconnects_and_redacts_protocol_lo
                 with connect(rejected_url, origin=Origin(rejected_origin), open_timeout=10):
                     pytest.fail("invalid credential/origin was accepted")
             assert rejected.value.response.status_code == 403
-        monkeypatch.setattr(web_server, "_SESSION_TOKEN_IS_EXPLICIT", False)
-        with pytest.raises(InvalidStatus) as generated:
-            with connect(url, origin=origin, open_timeout=10):
-                pytest.fail("generated process token authenticated gated gateway")
-        assert generated.value.response.status_code == 403
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+        clear_providers()
 
     assert not thread.is_alive()
     captured = capfd.readouterr()
