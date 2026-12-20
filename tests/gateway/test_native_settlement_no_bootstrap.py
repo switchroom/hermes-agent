@@ -3,7 +3,8 @@
 The finite runner/agent settings and actual SQLite admission fixture never run a
 model. The existing guard rejects gateway.run/run_agent imports and activation.
 """
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 
 from persistence.conversation.messages import ConversationRequest, NewMessage
 import unittest
@@ -14,9 +15,19 @@ no_bootstrap = fixtures.no_bootstrap
 
 
 class NativeSettlementNoBootstrapTests(unittest.IsolatedAsyncioTestCase):
-    asyncSetUp = fixtures.NativeInboundRetryTests.asyncSetUp
     event = fixtures.NativeInboundRetryTests.event
     start = fixtures.NativeInboundRetryTests.start
+
+    async def asyncSetUp(self):
+        # The shared setup first proves the real gateway.run is not loaded.
+        await fixtures.NativeInboundRetryTests.asyncSetUp(self)
+        # Stock Nous reads the two stop reasons from gateway.run. A stand-in holding only those two
+        # names serves that read while the guard keeps refusing the real bootstrap.
+        stand_in = ModuleType('gateway.run')
+        stand_in._INTERRUPT_REASON_GATEWAY_RESTART = 'Gateway restarting'
+        stand_in._INTERRUPT_REASON_GATEWAY_SHUTDOWN = 'Gateway shutting down'
+        sys.modules['gateway.run'] = stand_in
+        self.addCleanup(sys.modules.pop, 'gateway.run', None)
 
     async def test_completed_finish_result_commits_and_reuses_exact_reply_without_bootstrap(self):
         from gateway.session_results import admission_result, finish_result
