@@ -1000,44 +1000,6 @@ async def start_gateway(config: Optional[GatewayConfig] = None, replace: bool = 
         return await _start_gateway_runtime(config, replace, verbosity, force, idle_exit, sessions_only)
 
 
-async def _start_gateway_claim_instance(replace: bool, force: bool, profile_homes: list):
-    """Duplicate-instance guard, profile reservation and PID-file claim. Returns the supervised
-    dashboard hold to release once the runner is up, or None when this launch must not start."""
-    from gateway.run import os
-    # Duplicate-instance guard scoped to HERMES_HOME (the host record is absent or unusable here).
-    from gateway.status import get_running_pid
-    from gateway.session_db_writers import (
-        fail_closed_if_deleted_holders,
-        quiesce_session_db_writers_for_replace,
-        release_supervised_dashboard,
-    )
-    from hermes_constants import get_hermes_home
-    held_dashboard = []
-    if replace:
-        held_dashboard = quiesce_session_db_writers_for_replace(get_hermes_home())
-    existing_pid = get_running_pid()
-    if (existing_pid is not None and existing_pid != os.getpid()
-            and not await _start_gateway_replace_existing_instance(existing_pid, replace)):
-        release_supervised_dashboard(held_dashboard)
-        return None
-    if replace and not fail_closed_if_deleted_holders(get_hermes_home()):
-        return None  # Deleted-sidecar refusal leaves the dashboard held down.
-
-    from gateway.status import release_gateway_runtime_lock
-    if not _start_gateway_reserve_profiles(profile_homes):
-        release_supervised_dashboard(held_dashboard)
-        return None
-    # PID file BEFORE adapters: of two concurrent `run --replace`, only the O_EXCL winner opens sockets.
-    # Only --force skips the host-lock refusal. Every generated unit carries --replace, so reading it as
-    # --force there disabled the one arbiter of the two-units-at-once race; a replace that took the
-    # owner over already freed the lock with that process.
-    if not _start_gateway_claim_pid_file(force=force):
-        release_supervised_dashboard(held_dashboard)
-        release_gateway_runtime_lock()
-        return None
-    return held_dashboard
-
-
 async def _boot_platform_baseline(config: Optional[GatewayConfig]):
     """The launch home's platform files just before the start reads its config (none for a caller-supplied
     config, which the platform watcher never reconciles): the runner's watcher compares against these,
@@ -1112,14 +1074,26 @@ async def _start_gateway_runtime(config: Optional[GatewayConfig] = None, replace
     if _host_decision is not None:
         return _host_decision
 
-    held_dashboard = await _start_gateway_claim_instance(replace, force, profile_homes)
-    if held_dashboard is None:
+    # Duplicate-instance guard scoped to HERMES_HOME (the host record is absent or unusable here).
+    from gateway.status import get_running_pid
+    existing_pid = get_running_pid()
+    if (existing_pid is not None and existing_pid != os.getpid()
+            and not await _start_gateway_replace_existing_instance(existing_pid, replace)):
         return False
-    from gateway.session_db_writers import release_supervised_dashboard
-    from gateway.status import release_gateway_runtime_lock, remove_pid_file
+
+    from gateway.status import remove_pid_file, release_gateway_runtime_lock
+    if not _start_gateway_reserve_profiles(profile_homes):
+        return False
     # Freeze discovery: later profile additions must restart and reserve before opening stores.
     if profile_homes:
         resolved_config._runtime_profile_homes = tuple(profile_homes)
+    # PID file BEFORE adapters: of two concurrent `run --replace`, only the O_EXCL winner opens sockets.
+    # Only --force skips the host-lock refusal. Every generated unit carries --replace, so reading it as
+    # --force there disabled the one arbiter of the two-units-at-once race; a replace that took the
+    # owner over already freed the lock with that process.
+    if not _start_gateway_claim_pid_file(force=force):
+        release_gateway_runtime_lock()
+        return False
 
     _control_server = None
     runner = None
@@ -1202,8 +1176,6 @@ async def _start_gateway_runtime(config: Optional[GatewayConfig] = None, replace
         from gateway.run_api import await_session_socket_preload
         _early_verdict, ws_preload, _unclean_exit = await _start_gateway_listener_and_runner(
             runner, _signal_initiated_shutdown, idle_exit=idle_exit)
-        release_supervised_dashboard(held_dashboard)
-        held_dashboard = []
         start_recovered_platforms(runner, _plugin_recovery)
         if _early_verdict is not None:
             await await_session_socket_preload(ws_preload)  # never left unawaited on the way out
@@ -1242,7 +1214,6 @@ async def _start_gateway_runtime(config: Optional[GatewayConfig] = None, replace
 
     finally:
         exiting = sys.exc_info()[1]  # a verdict the shutdown tail already raised (SystemExit 75), if any
-        release_supervised_dashboard(held_dashboard)
         try:
             if runner is not None:
                 from gateway.run_runtime import drain_gateway_runtime
