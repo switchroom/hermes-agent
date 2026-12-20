@@ -35,7 +35,10 @@ def _run(rid: int, **over: Any) -> dict[str, Any]:
 
 
 def _env(**over: str) -> dict[str, str]:
-    env = {"REPO": REPO, "RUN_ID": str(OWN_ID), "HEAD_REF": OWN_REF, "HEAD_SHA": OWN_SHA}
+    env = {
+        "REPO": REPO, "RUN_ID": str(OWN_ID), "HEAD_REF": OWN_REF, "HEAD_SHA": OWN_SHA,
+        "GITHUB_WORKFLOW_REF": f"{REPO}/.github/workflows/fork-ci.yml@{OWN_REF}",
+    }
     env.update(over)
     return env
 
@@ -152,3 +155,42 @@ def test_a_cancelled_stale_run_cannot_pass_the_required_gate() -> None:
         needs = {name: {"result": "success" if on else "skipped"} for name, on in selected.items()}
         needs[cancelled] = {"result": "cancelled"}
         assert ci_policy.evaluate_needs(needs, selected).failed == [cancelled]
+
+
+def test_the_linear_lanes_workflow_cancels_only_its_own_stale_runs() -> None:
+    lanes = ".github/workflows/fork-linear-lanes.yml"
+    runs = [_run(401, path=lanes), _run(402)]  # 402 is a Fork CI run of the same entry
+    listed: list[str] = []
+    cancelled: list[int] = []
+
+    def api(path: str, method: str) -> Any:
+        if method == "GET":
+            listed.append(path)
+            status = path.split("status=", 1)[1].split("&", 1)[0]
+            return {"workflow_runs": [r for r in runs if r["status"] == status]}
+        cancelled.append(int(path.split("/runs/", 1)[1].split("/", 1)[0]))
+        return None
+
+    env = _env(GITHUB_WORKFLOW_REF=f"{REPO}/.github/workflows/fork-linear-lanes.yml@{OWN_REF}")
+    assert sup.main(env, api, lambda _line: None) == 0
+    assert cancelled == [401]
+    assert listed and all(p.startswith(f"repos/{REPO}/actions/workflows/fork-linear-lanes.yml/runs?") for p in listed)
+
+
+@pytest.mark.parametrize(
+    "workflow_ref",
+    [
+        f"{REPO}/.github/workflows/docker.yml@{OWN_REF}",  # the step copied into another workflow
+        "",  # not running on Actions
+        "fork-linear-lanes.yml",  # not a workflow ref
+    ],
+)
+def test_a_step_outside_the_served_workflows_cancels_nothing(workflow_ref: str) -> None:
+    def boom(path: str, method: str) -> Any:
+        raise AssertionError(f"no API call expected: {method} {path}")
+
+    logs: list[str] = []
+    # An explicit WORKFLOW input is ignored: only the runner's own workflow ref counts.
+    env = _env(GITHUB_WORKFLOW_REF=workflow_ref, WORKFLOW="fork-ci.yml")
+    assert sup.main(env, boom, logs.append) == 0
+    assert logs and logs[0].startswith("::warning::")
