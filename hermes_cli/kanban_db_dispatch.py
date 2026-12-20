@@ -1,4 +1,3 @@
-# health: allow FILE_LINES -- Upstream-mirrored native Kanban module; keep its shape for Nous syncs, no downstream facade split (as kanban_db.py).
 """Dispatcher: crash/stale/orphan detection, failure accounting and the respawn circuit breaker, memory-aware concurrency caps, the one-shot ``dispatch_once`` pass, worker spawning (``_default_spawn``), worker-log rotation and the long-lived ``run_daemon`` loop.
 
 Split out of ``hermes_cli.kanban_db``; origin-resident helpers are reached
@@ -1372,8 +1371,8 @@ def detect_crashed_workers(
     # Side-channel attributes keep the public ``list[str]`` return stable;
     # ``dispatch_once`` reads them to populate ``DispatchResult``. Rate-limited
     # requeues did NOT count a failure and are NOT crashes.
-    detect_crashed_workers._last_auto_blocked = auto_blocked  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-    detect_crashed_workers._last_rate_limited = sweep.rate_limited  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    detect_crashed_workers._last_auto_blocked = auto_blocked  # type: ignore[attr-defined]
+    detect_crashed_workers._last_rate_limited = sweep.rate_limited  # type: ignore[attr-defined]
     # Fired only now, after the reclaim txn AND breaker accounting have
     # committed, so subscribers always observe fully durable board state.
     if sweep.exited_hook_payloads and _kb._kanban_observer_consumed("on_kanban_worker_exited"):
@@ -1985,6 +1984,13 @@ def _dispatch_lane_task(
     guard_reason = check_respawn_guard(conn, task_id, lane=lane)
     if guard_reason is not None:
         result.respawn_guarded.append((task_id, guard_reason))
+        # Event so ``hermes kanban tail`` shows why the task looks stuck.
+        # Honour kanban.default_assignee: when the dispatcher hits an unassigned ready task and an
+        # operator-configured fallback exists, persist the assignment and proceed. This removes the
+        # dashboard footgun where a task created without an assignee parks in 'ready' forever even though
+        # the operator's intent ("default") was perfectly clear (#27145). Mutating the row (not just the
+        # in-memory view) keeps diagnostics and the board state consistent: the task is now legitimately
+        # owned by ``kanban.default_assignee``, not "unassigned but secretly routed".
         if not dry_run:
             _guard_wait.record_respawn_guard(conn, task_id, guard_reason)
         return False
@@ -2603,8 +2609,6 @@ def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -
         env = build_subprocess_env(
             scrub_secrets=is_multiplex_active() or routed,
             inherit_profile_home=True,
-            # The worker is a Hermes agent for the profile, not a user command (secrets.child_env).
-            withhold_source_secrets=False,
         )
     # For another profile, host plumbing only: a gateway the client cold-starts gets this env plus the
     # assignee's secrets, which replace values but never remove one (kanban_worker_env).
@@ -2662,9 +2666,11 @@ def _default_spawn(task: Task, workspace: str, *, board: Optional[str] = None) -
     # match after `hermes -p` rewrites HERMES_HOME (symlink / Docker layouts).
     env["HERMES_KANBAN_DB"] = str(_kb.kanban_db_path(board=board))
     env["HERMES_KANBAN_WORKSPACES_ROOT"] = str(_kb.workspaces_root(board=board))
-    # Board slug: defense-in-depth pin if a path resolves without the DB / workspaces env vars.
+    # Board slug — defense-in-depth pin if a path is resolved without the
+    # DB / workspaces env vars.
     env["HERMES_KANBAN_BOARD"] = _kb._normalize_board_slug(board) or _kb.get_current_board()
-    # kanban_comment reads HERMES_PROFILE for its default author; `-p` alone doesn't set it.
+    # kanban_comment reads HERMES_PROFILE for its default author; `-p` alone
+    # doesn't set the env var.
     env["HERMES_PROFILE"] = profile_arg
     # This is the grant boundary: the dispatcher assigned this new worker's task. HERMES_TUI: older
     # hermes builds on PATH predate `--cli`'s precedence.

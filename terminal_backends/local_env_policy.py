@@ -12,7 +12,6 @@ from typing import Any, Iterable, Optional
 
 from agent.secret_sources.registry import bootstrap_token_names
 from gateway.bridged_env import BRIDGED_ENV_MARKER_PREFIX
-from hermes_cli.managed_scope import load_managed_config
 from hermes_cli.config import FailedConfigRead, read_raw_config_readonly
 from hermes_constants import hermes_home_key
 
@@ -503,74 +502,6 @@ def _is_hermes_internal_secret(key: str) -> bool:
             upper.startswith(("HERMES_CUSTOM_", "HERMES_PROVIDER_")) and upper.endswith("_API_KEY")):
         return True
     return upper.startswith("GATEWAY_RELAY_") and upper.endswith(("_SECRET", "_KEY", "_TOKEN"))
-
-
-# ``secrets.child_env``: what a spawned child sees of the names an external secret source
-# (``secrets.onepassword.env``, Bitwarden, a ``command`` or plugin source) supplied. Those names are
-# arbitrary operator choices (``CLOUDFLARE_API_TOKEN``, ``POSTIZ_API_KEY``, ...) that no static
-# blocklist can enumerate, so with inherit-all every terminal command, background job, cron script
-# and browser started with every vault secret in its environment: one ``env`` dump in a probe copied
-# them into tool logs, a coding CLI's shell snapshot and a Chromium crash report.
-# ``"inherit"`` (default, the native behaviour) passes them through like any other inherited name.
-# ``"declared"`` (opt-in) withholds them unless declared — ``terminal.env_passthrough`` or a loaded
-# skill's ``required_environment_variables`` — on the terminal-family spawns, and unconditionally on
-# the non-terminal helper spawns (browser, TTS, LSP, ACP agents), which have no passthrough contract.
-# An administrator pins it in the managed config (``/etc/hermes/config.yaml``), which wins over the
-# profile's own config.yaml. A set value other than ``"inherit"`` is ``"declared"``: fail closed.
-SOURCE_CHILD_ENV_DECLARED = "declared"
-SOURCE_CHILD_ENV_INHERIT = "inherit"
-
-
-def _configured_child_env(doc: Any) -> Any:
-    secrets = doc.get("secrets") if isinstance(doc, dict) else None
-    return secrets.get("child_env") if isinstance(secrets, dict) else None
-
-
-def source_secret_child_env_mode() -> str:
-    """The bound profile's ``secrets.child_env`` (see above): the managed config's pin, else the raw
-    config.yaml via the read-only reader (cached on the file signature, so cheap per spawn and
-    current after an edit; an unparseable file falls back to the newest ``good`` backup). Unset is
-    ``inherit``; an unreadable config.yaml with no managed pin fails closed to ``declared``."""
-    value = _configured_child_env(load_managed_config())
-    if value is None:
-        try:
-            value = _configured_child_env(_raw_config_behind_effective())
-        except OSError:  # unreadable config: fail closed
-            return SOURCE_CHILD_ENV_DECLARED
-    if value is None or (isinstance(value, str) and value.strip().lower() == SOURCE_CHILD_ENV_INHERIT):
-        return SOURCE_CHILD_ENV_INHERIT
-    return SOURCE_CHILD_ENV_DECLARED
-
-
-def withheld_source_secret_names() -> frozenset:
-    """Upper-folded env names an external secret source supplied in this process (applied, or lost
-    to a pre-existing value: ``env_loader.source_supplied_names``), which a child does not get by
-    inheritance under ``secrets.child_env: declared``. Empty under ``inherit``. Names only; the
-    caller decides whether a declaration lets one through."""
-    if source_secret_child_env_mode() == SOURCE_CHILD_ENV_INHERIT:
-        return frozenset()
-    return frozenset(name.upper() for name in _known_source_supplied_names())
-
-
-def _known_source_supplied_names() -> frozenset:
-    """This process's own source provenance plus the names its launching parent carried in: a worker
-    whose own fetch failed records nothing itself, yet its environ holds the parent's source values."""
-    from hermes_cli.env_loader import inherited_source_supplied_names, source_supplied_names
-    return frozenset(source_supplied_names()) | inherited_source_supplied_names()
-
-
-def carry_source_supplied_names(env: dict) -> dict:
-    """Stamp *env* (a child env, in place) with every source-supplied name this process knows, so a
-    child that inherits the values also inherits where they came from (see
-    ``env_loader.SOURCE_SUPPLIED_NAMES_ENV``). Names only. Over-inclusion only widens what the
-    child withholds from its own children, the fail-closed direction. Returns *env*."""
-    from hermes_cli.env_loader import SOURCE_SUPPLIED_NAMES_ENV
-    names = _known_source_supplied_names()
-    if names:
-        env[SOURCE_SUPPLIED_NAMES_ENV] = ",".join(sorted(names))
-    else:
-        env.pop(SOURCE_SUPPLIED_NAMES_ENV, None)
-    return env
 
 
 # A field naming the env var a credential is read from: ``key_env``, ``api_key_env``, ``secret_env``

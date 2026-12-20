@@ -174,9 +174,6 @@ class HeartbeatState:
     @classmethod
     def from_json(cls, raw: str) -> HeartbeatState:
         data = json.loads(raw)
-        if (data.get("origin") or "user") != "user":
-            # Retired house managed active-work check (HF-803): a rotated row stays cleared, never a user heartbeat.
-            data["status"] = "cleared"
         return cls(**{name: coerce(data.get(name) or default) for name, (coerce, default) in _STATE_FIELDS.items()})
 
 

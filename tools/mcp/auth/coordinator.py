@@ -22,22 +22,8 @@ import anyio
 
 from tools.mcp.auth import flows as _auth_flows
 from tools.mcp.auth import storage as _auth_storage
-from tools.mcp.auth.flows import (
-    OAuthNonInteractiveError,
-    _is_interactive,
-    force_interactive_oauth,
-    get_dashboard_oauth_flow,
-)
-from tools.mcp.auth.storage import (
-    HermesTokenStorage,
-    _get_token_dir,
-    _model_json,
-    _safe_filename,
-    _write_json,
-    acquire_refresh_fence,
-    release_refresh_fence,
-    remove_oauth_tokens,
-)
+from tools.mcp.auth.flows import OAuthNonInteractiveError, _is_interactive, force_interactive_oauth
+from tools.mcp.auth.storage import HermesTokenStorage, _get_token_dir, _model_json, _safe_filename, _write_json, remove_oauth_tokens
 from tools.mcp.models import _sanitize_error
 
 logger = logging.getLogger(__name__)
@@ -675,6 +661,7 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         grants = getattr(info, "grant_types", None) or []
         if (getattr(self, "_hermes_oauth_flow", "browser") == "device"
                 or ("urn:ietf:params:oauth:grant-type:device_code" in grants and "authorization_code" not in grants)):
+            from tools.mcp.auth.flows import OAuthNonInteractiveError
             raise OAuthNonInteractiveError(
                 "MCP device authorization requires `hermes mcp login <server> --flow device`; "
                 "background reconnects cannot start a device login")
@@ -902,6 +889,7 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         if not info:
             return
         from mcp.shared.auth import OAuthClientInformationFull
+        from tools.mcp.auth.storage import HermesTokenStorage
         data = info.model_dump(mode="json", exclude_none=True)
         if HermesTokenStorage._coerce_secret_auth_method(data):
             self.context.client_info = OAuthClientInformationFull.model_validate(data)
@@ -963,6 +951,8 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         be POSTed. A stale fence from an aborted attempt is replaced rather
         than stacked, so a crashed generator cannot leak ownership.
         """
+        from tools.mcp.auth.storage import acquire_refresh_fence
+
         await self._hermes_release_refresh_fence()
         storage = self.context.storage
         tokens_path = getattr(storage, "_tokens_path", None)
@@ -972,6 +962,8 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
 
     async def _hermes_release_refresh_fence(self) -> None:
         """Release the fence if held. Idempotent and never raises."""
+        from tools.mcp.auth.flows import release_refresh_fence
+
         fd, self._hermes_fence = self._hermes_fence, None
         if fd is not None:
             release_refresh_fence(fd)
@@ -1450,6 +1442,7 @@ class MCPOAuthManager:
         if _HERMES_PROVIDER_CLS is None:
             logger.warning("MCP OAuth '%s': SDK auth module unavailable", server_name)
             return None
+        from tools.mcp.auth.flows import get_dashboard_oauth_flow
         if not _auth_storage._OAUTH_AVAILABLE:
             return None
         cfg, storage = prepare_oauth_config(server_name, entry.server_url, entry.oauth_config)

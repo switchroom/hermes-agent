@@ -383,12 +383,6 @@ Xauthority, launcher log, per-agent xfconf).
   next successful hand-off rewrites it. Xvnc never pushes the screen's clipboard
   to viewers (`-SendCutText=0`), so watchers do not receive what the person in
   control copies; pasting into the screen still works.
-- **Clipboard read RPC.** The gateway still answers `display.clipboard.read`
-  (the screen's X `CLIPBOARD` text, up to 256 KiB) for the viewer the lease
-  names; watchers and a bot-held screen are refused, and nothing is ever
-  pushed. No bundled client shows a button for it. Text that has to be copied
-  from inside a sandbox is read there with the sandbox's own `python3`; the
-  desktop package list gains nothing (no `xclip`/`xsel`).
 - **Display binding.** The launcher publishes `DISPLAY`, `XAUTHORITY` and the
   D-Bus address; every cua-driver and headed-browser spawn for that agent
   inherits them, so the agent never acts on a display a human is sitting at.

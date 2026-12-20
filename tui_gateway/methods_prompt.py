@@ -949,8 +949,6 @@ def _(rid, params: dict) -> dict:
         # Refused HERE — before the busy queue, db row and agent build — so a refusal
         # leaves the session untouched.  The reason travels as machine-readable data.
         return _slot_refusal(rid, sid, session, text, params, limit_message, internal_hosted_submit)
-    if (ownership_error := _session_attachment_error(rid, session, current_transport())) is not None:
-        return ownership_error
     return _submit_admitted_prompt(
         rid, params, sid, session, text, raw_text, display_kind, display_metadata,
         raw_author, turn_author, hosted_task, hosted_terminal_callback, internal_hosted_submit, hosted_images)
@@ -959,7 +957,7 @@ def _(rid, params: dict) -> dict:
 def _submit_admitted_prompt(
     rid, params, sid, session, text, raw_text, display_kind, display_metadata,
     raw_author, turn_author, hosted_task, hosted_terminal_callback, internal_hosted_submit, hosted_images):
-    """``prompt.submit`` after the slot and attachment checks: busy handling, history cut and dispatch."""
+    """``prompt.submit`` after the slot check: busy handling, history cut and dispatch."""
     # Rewritten every submit: a session alternates app window / HUD / live voice; a stale value misinforms.
     session["client_surface"] = params.get("surface") if params.get("surface") in _CLIENT_SURFACES else ""
     # Live-voice delegations carry the recent spoken transcript for the MODEL INPUT only (the persisted

@@ -33,36 +33,6 @@ def _reset_contextvars():
         var.set(_UNSET)
 
 
-def test_multiplex_default_profile_is_bound_from_resolved_identity(monkeypatch):
-    """A multiplexed primary source keeps profile=None on the wire but tools need its identity."""
-    from pathlib import Path
-
-    from gateway.session_identity import resolve_identity
-
-    runner = object.__new__(GatewayRunner)
-    runner.config = GatewayConfig(multiplex_profiles=True)
-    runner._primary_profile_name = "default"
-    runner._active_profile_name = lambda: "default"
-    runner._transport_owner = lambda _source: (None, None)
-    runner._profile_name_for_source = lambda _source: None
-
-    source = SessionSource(platform=Platform.TELEGRAM, chat_id="chat-1")
-    identity = resolve_identity(
-        source, runner=runner, primary_home=Path("/safe/default-home")
-    )
-    context = SessionContext(source=source, connected_platforms=[], home_channels={})
-
-    assert identity.runtime_profile == "default"
-    assert source.profile is None  # serialized primary identity remains unchanged
-    tokens = runner._set_session_env(context)
-    try:
-        assert get_session_env("HERMES_SESSION_PROFILE") == "default"
-    finally:
-        runner._clear_session_env(tokens)
-
-
-
-
 def test_set_session_env_exports_durable_session_id():
     """Gateway child tools receive the durable identity of the owning turn."""
     runner = object.__new__(GatewayRunner)
@@ -90,11 +60,18 @@ def test_set_session_env_exports_durable_session_id():
 
 
 
-def test_set_session_env_uses_launch_profile_after_environment_mutation(monkeypatch):
-    """A dedicated gateway retains its validated launch identity per turn."""
-    monkeypatch.setenv("HERMES_PROFILE", "OverLord")
+@pytest.mark.parametrize("multiplex", [False, True])
+def test_set_session_env_exports_only_the_source_profile(monkeypatch, multiplex):
+    """Stock contract: ``HERMES_SESSION_PROFILE`` is the source's own profile and nothing else.
+
+    A launch pin (``HERMES_PROFILE``) names the process, not the chat, so an unrouted chat
+    exports an empty session profile exactly as upstream does; readers fall back to the home.
+    """
+    monkeypatch.setenv("HERMES_PROFILE", "overlord")
     monkeypatch.delenv("HERMES_AGENT_PROFILE", raising=False)
-    runner = GatewayRunner(GatewayConfig(multiplex_profiles=False))
+    runner = GatewayRunner(GatewayConfig(multiplex_profiles=multiplex))
+    assert not hasattr(runner, "_configured_runtime_profile_name")
+    assert not hasattr(runner, "_standalone_transport_profile")
     source = SessionSource(
         platform=Platform.TELEGRAM,
         chat_id="8248703757",
@@ -102,11 +79,10 @@ def test_set_session_env_uses_launch_profile_after_environment_mutation(monkeypa
         user_id="8248703757",
     )
     context = SessionContext(source=source, connected_platforms=[], home_channels={})
-    monkeypatch.setenv("HERMES_PROFILE", "rebound")
 
     tokens = runner._set_session_env(context)
     try:
-        assert get_session_env("HERMES_SESSION_PROFILE") == "overlord"
+        assert get_session_env("HERMES_SESSION_PROFILE") == ""
     finally:
         runner._clear_session_env(tokens)
 

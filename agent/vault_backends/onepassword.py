@@ -150,7 +150,7 @@ class OnePasswordLoginBackend(LoginBackend):
         # `--otp` mints the current TOTP from the item's one-time-password field; items without one error out.
         try:
             code = self._run("item", "get", *self._item_selector(handle), "--otp").strip()
-        except Exception:  # health: allow BLE001 -- any op refusal means no automatic code; the user is asked
+        except Exception:
             return None
         return code if code.isdigit() else None
 

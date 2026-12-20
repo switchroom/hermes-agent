@@ -22,7 +22,6 @@ from hermes_cli.auth_xai import apply_xai_grok_proxy_headers
 from agent.message_sanitization import _FULL_ARGS_LOG_BOUND, coerce_tool_name
 from session_rules.turns import coalesce_tool_call_id, tool_call_id_variants, tool_result_id_variants
 from agent.cache_bounds import publish_lru
-from agent.fork_intent_ack import ack_reply_not_actionable, trailing_intent_is_waiting
 from agent.agent_init_session import agent_interface
 from agent.voice_turn_route import spoken_steer_row
 from agent.tool_dispatch_helpers import _trajectory_normalize_msg, make_tool_result_message
@@ -1407,10 +1406,8 @@ def anthropic_prompt_cache_policy(
 
 
 def _provider_supplied_client(agent, client_kwargs: dict) -> Any | None:
-    """Ask the registered ProviderProfile for a custom client, if any. Resolves by provider name,
-    then by ``base_url`` prefix so a URL-only runtime (``acp://…``) still reaches its profile.
-    Custom transport initialization errors propagate: only an explicit None opts
-    into the standard client path, which may use an incompatible wire protocol."""
+    """Ask the registered ProviderProfile for a custom client: by provider name, then by ``base_url``
+    prefix (``acp://…``). A raising HTTP profile is skipped; a process profile's error propagates (#139807)."""
     try:
         from providers import get_provider_profile
     except Exception:
@@ -1428,7 +1425,16 @@ def _provider_supplied_client(agent, client_kwargs: dict) -> Any | None:
             profile = _profile_for_base_url(base_url)
     if profile is None:
         return None
-    return profile.create_client(**client_kwargs)
+    try:
+        return profile.create_client(**client_kwargs)
+    except Exception:
+        if getattr(profile, "auth_type", "") == "external_process" or getattr(profile, "strict_client", False):
+            raise
+        _ra().logger.warning(
+            "Provider profile %r failed to create a client; falling back to the standard client path",
+            getattr(profile, "name", provider_name) or "?", exc_info=True,
+        )
+        return None
 
 
 def _profile_for_base_url(base_url: str) -> Any | None:
@@ -2746,7 +2752,9 @@ def looks_like_codex_intermediate_ack(
             break
     if not (_ACK_FUTURE_RE.search(assistant_text) or has_pronounless_action):
         return False
-    if ack_reply_not_actionable(assistant_text, has_pronounless_action=has_pronounless_action):
+    if not has_pronounless_action and not any(
+        marker in assistant_text for marker in _ACK_ACTION_MARKERS
+    ):
         return False
     # Opted-in (all-api_mode) path: future-ack + action verb + no prior tool call suffices.
     if not require_workspace:
@@ -2832,7 +2840,7 @@ def trailing_continue_intent(text: str) -> bool:
     t = (text or "").strip()
     if not t or len(t) > _TRAILING_CONTINUE_INTENT_MAX_CHARS:
         return False
-    return bool(_TRAILING_CONTINUE_INTENT_RE.search(t[-160:])) and not trailing_intent_is_waiting(t)
+    return bool(_TRAILING_CONTINUE_INTENT_RE.search(t[-160:]))
 
 
 # Broader tail detector for PROMOTED REASONING only (reasoning-only clean stop with tools offered

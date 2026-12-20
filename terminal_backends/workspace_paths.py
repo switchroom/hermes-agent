@@ -191,10 +191,9 @@ def _registered_task_cwd_override(task_id: str = "default") -> str | None:
 def _authoritative_workspace_root(task_id: str = "default") -> str | None:
     """Best-effort absolute workspace root, or ``None`` when no reliable anchor exists.
 
-    Order: (1) the session's recorded cwd, resolved across the gateway session
-    key and the Hermes session id so one profile's ``cd`` is visible to file
-    tools; (2) a registered raw-keyed cwd override (TUI/Desktop/ACP); (3) a
-    sentinel-free absolute ``$TERMINAL_CWD``.
+    Order: (1) the session's own cwd record (per-session, so one session's
+    ``cd`` never leaks into another); (2) a registered raw-keyed cwd override
+    (TUI/Desktop/ACP); (3) a sentinel-free absolute ``$TERMINAL_CWD``.
     """
     try:
         from tools.terminal_tool import tool_session_cwd  # health: allow PLC0415 -- lazy like every tools.* import here
