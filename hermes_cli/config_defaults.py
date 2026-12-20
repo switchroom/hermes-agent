@@ -2390,9 +2390,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         },
     },
     "secrets": {
-        # Optional ordering of enabled sources (e.g. [onepassword, bitwarden]); default registration order.
-        # Mapped (VAR→ref) beat bulk sources (BSM dumps); first claim wins, later ones warn. "sources": [],
-        "child_env": "inherit",  # "declared" = source-hydrated names reach children only if declared
+        # Optional ordering of enabled sources (e.g. [onepassword, bitwarden]); default registration
+        # order. Mapped sources (explicit VAR→ref) always beat bulk sources (BSM project dumps);
+        # first claim on a var wins, later ones warn. "sources": [],
         "bitwarden": {
             "enabled": False,  # When false, BSM is never contacted and bws is never auto-installed.
             # Env var holding the machine-account token — the one bootstrap secret; lives in

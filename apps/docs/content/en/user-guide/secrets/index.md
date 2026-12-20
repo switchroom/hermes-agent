@@ -53,19 +53,6 @@ The local terminal filters variables by name, not by source. A value from `.env`
 
 A declared variable is forwarded with the **owning agent's** value — from that agent's `.env` or its secret sources — even when the agent is served by a multi-agent gateway or the Desktop/dashboard backend and its secrets never entered the process environment. An agent's declared value never reaches another agent's children, and the launch agent's `.env` credentials are dropped from children that run for a served agent. Standard passthrough refuses provider credentials.
 
-By default (`secrets.child_env: inherit`) every other name a secret source hydrates (`CLOUDFLARE_API_TOKEN`, `POSTIZ_API_KEY`, ...) is inherited by child processes like any other environment variable, so tools such as `gh` or a cloud CLI that read it from the shell keep working.
-
-Set `secrets.child_env: declared` to hold those names back too. A hydrated name then reaches a terminal command, background job or script only when it is declared as above, and never reaches the browser or other helper processes, so a single `env` in a command no longer prints every vault secret. Hermes itself still reads every hydrated value. A tool that needs one from the shell gets it by declaration:
-
-```yaml
-terminal:
-  env_passthrough: [CLOUDFLARE_API_TOKEN]
-```
-
-Under `declared`, a Hermes worker process (Kanban, cron, session worker) inherits the hydrated values together with their names, in `HERMES_SOURCE_SUPPLIED_NAMES` (names only, never values). Its terminal and browser children still do not get those values, even when the worker's own secret-source fetch fails.
-
-An administrator can pin the mode for every profile in the managed config (`/etc/hermes/config.yaml`); a pinned value wins over the profile's own `config.yaml`.
-
 ## Adding your own backend
 
 Third-party secret managers ship as standalone plugins, not core PRs. A backend subclasses `agent.secret_sources.base.SecretSource` (one required method: `fetch(cfg, home_path) -> FetchResult`) and registers via `ctx.register_secret_source(MySource())` in the plugin's `register(ctx)`. The orchestrator owns precedence, conflict handling, timeouts, and provenance — your source only fetches. Full guide with the contract rules, subprocess-safety helper, and conformance kit: [Building a Secret Source Plugin](../../developer-guide/secret-source-plugin.md).
