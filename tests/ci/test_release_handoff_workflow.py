@@ -80,7 +80,7 @@ class ReleaseHandoffWorkflowTests(unittest.TestCase):
         pin, watch = jobs()["pin-fleet"], jobs()["watch-pin"]
         # 25 minutes for an older pin in the merge queue; 12 for this pin's merge, in its own job.
         self.assertEqual(pin["timeout-minutes"], 32)
-        self.assertEqual(watch["timeout-minutes"], 18)
+        self.assertEqual(watch["timeout-minutes"], 20)
         self.assertEqual(pin["outputs"], {"pr-url": "${{ steps.pin.outputs.pr-url }}"})
         opener = next(step for step in pin["steps"] if step.get("id") == "pin")["run"]
         self.assertIn("--phase open", opener)

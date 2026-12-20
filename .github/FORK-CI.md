@@ -76,7 +76,8 @@ which always runs in full).
 
 Release Handoff starts about 1 s after the image run completes. Its writer job (`pin-fleet`,
 `open-agent-pin-pr.py --phase open`) now returns once the pin is armed, after closing an older open pin
-the new revision contains unless that pin is queued or armed and green; the 12-minute wait for the Fleet
+the new revision contains unless that pin is queued (an armed green pin gets a bounded wait and a
+merge nudge, then is superseded); the 12-minute wait for the Fleet
 merge runs in `watch-pin`, outside the one-writer group, so the next release no longer queues behind it.
 
 ## Fork copies of upstream CI files

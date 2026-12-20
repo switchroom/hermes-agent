@@ -53,20 +53,13 @@ class FakeGitHub:
         self.run_jobs: dict[int, list[dict[str, Any]]] = {}
         self.pin_revisions: dict[str, str] = {}  # pin PR head sha -> the Agent revision it pins
         self.queued: set[int] = set()
-        self.armed: dict[int, str] = {}  # pin number -> merge state, for pins armed for auto-merge
         self.graphql_calls: list[str] = []
 
     def graphql(self, query: str) -> Any:
         self.graphql_calls.append(query)
         number = int(query.split("pullRequest(number:", 1)[1].split(")", 1)[0])
         assert 'repository(owner:"switchroom",name:"switchroom")' in query
-        assert "isInMergeQueue mergeStateStatus autoMergeRequest{enabledAt}" in query
-        armed = number in self.armed
-        return {"data": {"repository": {"pullRequest": {
-            "isInMergeQueue": number in self.queued,
-            "mergeStateStatus": self.armed.get(number, "BLOCKED"),
-            "autoMergeRequest": {"enabledAt": "then"} if armed else None,
-        }}}}
+        return {"data": {"repository": {"pullRequest": {"isInMergeQueue": number in self.queued}}}}
 
     def __call__(self, path: str) -> Any:
         self.calls.append(path)
@@ -161,14 +154,15 @@ def test_catch_up_never_hands_off_past_a_pin_in_the_merge_queue(gh: FakeGitHub) 
     assert not any("/compare/" in path and path.startswith(f"repos/{REPO}/compare/{NEW}") for path in gh.calls)
 
 
-@pytest.mark.parametrize("state,blocks", [("CLEAN", True), ("UNSTABLE", True), ("UNKNOWN", True),
-                                          ("BLOCKED", False), ("DIRTY", False)])
-def test_catch_up_waits_for_an_armed_green_pin_but_not_a_running_or_failed_one(
-        gh: FakeGitHub, state: str, blocks: bool) -> None:
-    # The opener supersedes an armed pin only while its checks run or failed (or it conflicts).
-    gh.pulls, gh.pin_revisions, gh.armed = [pin_pr(684, NEW)], {OPEN_PIN_HEAD: NEW}, {684: state}
+def test_catch_up_does_not_sit_behind_an_armed_green_pin_that_never_queues(gh: FakeGitHub) -> None:
+    # Armed and CLEAN (or UNSTABLE) outside the queue: the selector cannot see the difference and
+    # need not. It hands off; the opener nudges that pin, waits a bounded time, then supersedes it.
+    gh.pulls, gh.pin_revisions = [pin_pr(684, NEW)], {OPEN_PIN_HEAD: NEW}
     gh.image_runs, gh.manifests = [image_run(13, NEWER)], {13}
-    assert select(catch_up_env(), gh)["found"] == ("false" if blocks else "true")
+    for _ in range(3):  # every 10-minute check, not only the first
+        assert select(catch_up_env(), gh)["sha"] == NEWER
+    # Only the queue state is read: an armed pin's merge state never blocks catch-up.
+    assert all("{isInMergeQueue}" in query for query in gh.graphql_calls)
 
 
 @pytest.mark.parametrize("status", ["identical", "behind"])

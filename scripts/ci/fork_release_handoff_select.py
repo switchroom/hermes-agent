@@ -24,8 +24,9 @@ nothing (``found=false``, success) when:
 
 * another Release Handoff run is active and its ``pin-fleet`` job is not listed as finished
   (a run that is only watching its own pin merge does not count);
-* an open Agent pin PR is in the merge queue or armed with its checks green (it is about to
-  land; the next check retries), or already carries that revision or a descendant of it;
+* an open Agent pin PR is in the merge queue (it is about to land; the next check retries),
+  or already carries that revision or a descendant of it. An armed pin outside the queue does
+  not block: the opener nudges it, waits a bounded time, and supersedes it if it never queues;
 * Fleet main already pins that revision or a descendant of it.
 
 A pin, open or on main, that diverges from fork main, or any unreadable answer, fails
@@ -152,25 +153,20 @@ def pinned_revision(api: Api, fleet: str, ref: str = "main") -> str:
     return revision
 
 
-# The opener supersedes an armed pin only in these merge states (checks running or failed, or a
-# conflict); an armed pin in any other state is about to enter the merge queue and is waited for.
-SUPERSEDABLE_ARMED_STATES = {"BLOCKED", "DIRTY"}
+def in_merge_queue(graphql: GraphQL, fleet: str, number: int) -> bool:
+    """Whether the pin is in the merge queue, the only open pin the opener always waits for.
 
-
-def about_to_land(graphql: GraphQL, fleet: str, number: int) -> str | None:
-    """Why the opener would wait for this pin rather than supersede it: queued, or armed and green."""
+    An armed pin outside the queue does not block catch-up: the opener nudges it into the queue,
+    waits a bounded time and supersedes it if it never enters, so catch-up never sits behind it.
+    """
     owner, _, name = fleet.partition("/")
     query = (f"{{repository(owner:{json.dumps(owner)},name:{json.dumps(name)})"
-             f"{{pullRequest(number:{int(number)}){{isInMergeQueue mergeStateStatus autoMergeRequest{{enabledAt}}}}}}}}")
+             f"{{pullRequest(number:{int(number)}){{isInMergeQueue}}}}}}")
     payload = graphql(query)
     pull = (((payload or {}).get("data") or {}).get("repository") or {}).get("pullRequest") if isinstance(payload, Mapping) else None
     if not isinstance(pull, Mapping) or not isinstance(pull.get("isInMergeQueue"), bool):
         raise ValueError(f"cannot read the merge-queue state of {fleet}#{number}")
-    if pull["isInMergeQueue"]:
-        return "is in the merge queue"
-    if pull.get("autoMergeRequest") and pull.get("mergeStateStatus") not in SUPERSEDABLE_ARMED_STATES:
-        return f"is armed and {str(pull.get('mergeStateStatus')).lower()}, about to enter the merge queue"
-    return None
+    return pull["isInMergeQueue"]
 
 
 def relation(api: Api, repo: str, base: str, head: str) -> Any:
@@ -185,9 +181,8 @@ def open_pin_blocks(api: Api, graphql: GraphQL, repo: str, fleet: str, sha: str)
         head_sha = str((row.get("head") or {}).get("sha", ""))
         if not SHA_RE.match(head_sha):
             raise ValueError(f"Agent pin #{number} in {fleet} has no readable head commit")
-        landing = about_to_land(graphql, fleet, number)
-        if landing is not None:
-            return f"Agent pin #{number} {landing} in {fleet}; the next catch-up check runs after it lands."
+        if in_merge_queue(graphql, fleet, number):
+            return f"Agent pin #{number} is in the merge queue in {fleet}; the next catch-up check runs after it lands."
         pin = pinned_revision(api, fleet, head_sha)
         status = relation(api, repo, pin, sha)
         if status in ("identical", "behind"):

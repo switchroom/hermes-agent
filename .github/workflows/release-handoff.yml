@@ -161,7 +161,7 @@ jobs:
     runs-on: ubuntu-latest
     # The opener's 12-minute merge wait plus setup and API calls. Not in the writer group:
     # the next release's pin job runs beside it and may supersede this pin.
-    timeout-minutes: 18
+    timeout-minutes: 20
     permissions:
       actions: read
       contents: read
