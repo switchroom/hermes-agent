@@ -158,8 +158,8 @@ def _has_reply_target(display_metadata: object) -> bool:
 
 
 def _enqueue_prompt(session: dict, text: Any, transport: Any, image_paths: list[str] | None = None,
-                    turn_author: dict | None = None, display_metadata: dict | None = None,
-                    approval_origin=None, automatic: bool = False) -> dict | None:
+                    turn_author: dict | None = None,
+                    display_metadata: dict | None = None, automatic: bool = False) -> dict | None:
     """Queue a message for the next turn. Text-only arrivals share a slot and merge losslessly (like the
     consecutive-user merge in ``repair_message_sequence``); image-bearing, authored and quote-reply ones stay
     separate envelopes so attachment chronology, the sender and the reply target survive. ``transport`` is
@@ -179,12 +179,11 @@ def _enqueue_prompt(session: dict, text: Any, transport: Any, image_paths: list[
     queued = {"text": text, "transport": transport, **({"image_paths": image_paths} if image_paths else {}),
               **({"_automatic": True} if automatic else {}),
               **({"turn_author": turn_author} if turn_author else {}),
-              **({"approval_origin": approval_origin} if approval_origin else {}),
               **({"_queued_display_metadata": dict(display_metadata)} if display_metadata else {})}
     existing = session.get("queued_prompt")
-    if (existing and text_only and not turn_author and not display_metadata and not approval_origin
+    if (existing and text_only and not turn_author and not display_metadata
             and bool(existing.get("_automatic")) == automatic
-            and not existing.get("_queued_display_metadata") and not existing.get("approval_origin")
+            and not existing.get("_queued_display_metadata")
             and isinstance(existing.get("text"), str)
             and not existing.get("image_paths") and not existing.get("turn_author")
             and not session.get("queued_prompts")):
@@ -448,9 +447,8 @@ def _ac_claim_batch(session: dict) -> list[dict]:
         batch = entries[:1]
     else:
         author = entries[0].get("turn_author") if entries else None
-        origin = entries[0].get("approval_origin") if entries else None  # one command authority per turn
         cut = next((i for i, e in enumerate(entries)
-                    if e.get("turn_author") != author or e.get("approval_origin") != origin
+                    if e.get("turn_author") != author
                     or _has_reply_target(e.get("_queued_display_metadata"))), len(entries))
         batch = entries[:cut]
     _ac_set_queue(session, entries[len(batch):])
@@ -496,7 +494,7 @@ def _replace_batch_user_rows(session: dict, batch: list[dict], text: Any, displa
 
 def _handle_busy_submit(rid, sid: str, session: dict, text: Any, transport: Any, queued: bool = False,
                         turn_author: dict | None = None, display_kind: str | None = None,
-                        display_metadata: dict | None = None, approval_origin=None) -> dict | None:
+                        display_metadata: dict | None = None) -> dict | None:
     """Apply ``display.busy_input_mode`` to a mid-turn prompt instead of rejecting it (rejection made clients busy-retry
     and drop sends): ``interrupt`` (default) → redirect, falling back to hard interrupt + queue; ``queue`` → queue only;
     ``steer`` → inject after the current atomic action. ``queued=True`` (client queue drain) forces queue mode: a "run
@@ -549,8 +547,7 @@ def _handle_busy_submit(rid, sid: str, session: dict, text: Any, transport: Any,
                 session["attached_media"] = claimed_media + list(session.get("attached_media") or [])
             return None
         envelope = _enqueue_prompt(session, text, transport, image_paths=image_paths, turn_author=turn_author,
-                                   display_metadata=display_metadata, approval_origin=approval_origin,
-                                   automatic=bool(display_kind))
+                                   display_metadata=display_metadata, automatic=bool(display_kind))
         # Durable AT ACCEPT (not when the turn runs): a cold resume sees the queued message and a
         # backend restart cannot lose it. Lives on the envelope, never the shared session slot.
         if envelope is not None:
@@ -642,11 +639,8 @@ def _drain_queued_prompt(rid, sid: str, session: dict) -> bool:
     dispatch_failed = accepted = False
     try:
         if not use_compute_host:
-            accepted = _run_prompt_submit(rid, sid, session, text, **kwargs, **author_kwargs,
-                                          approval_origin=batch[0].get("approval_origin"))
-        elif (resp := _submit_prompt_to_compute_host(
-                rid, sid, session, text, chat_instruction_origin=batch[0].get("approval_origin"),
-                **kwargs)).get("error"):
+            accepted = _run_prompt_submit(rid, sid, session, text, **kwargs, **author_kwargs)
+        elif (resp := _submit_prompt_to_compute_host(rid, sid, session, text, **kwargs)).get("error"):
             with session["history_lock"]:
                 session["running"] = False
                 _clear_inflight_turn(session)

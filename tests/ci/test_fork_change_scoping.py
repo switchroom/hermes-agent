@@ -296,7 +296,7 @@ def test_consolidated_hygiene_guards_run_without_a_binary_lane(files):
     assert policy.image_selected_jobs(selected)["repo-guards"]
     call = _yaml(".github/workflows/fork-ci.yml")["jobs"]["repo-guards"]
     assert call["needs"] == "detect"
-    assert call["uses"] == "./.github/workflows/repo-guards.yml"
+    assert call["uses"] == "./.github/workflows/fork-repo-guards.yml"
     ctx = {
         "needs": {"detect": {"outputs": {**lanes, "selected_jobs": json.dumps(selected)}}},
         "__status__": {"success": True, "cancelled": False},
@@ -318,7 +318,7 @@ def test_consolidated_hygiene_guards_run_without_a_binary_lane(files):
 @pytest.mark.parametrize("python,catalog", [(False, False), (True, False), (False, True)])
 @pytest.mark.parametrize("repository", [FORK, UPSTREAM])
 def test_consolidated_contributor_guard_keeps_its_lane_gates(python, catalog, repository):
-    guards = _yaml(".github/workflows/repo-guards.yml")["jobs"]["guards"]
+    guards = _yaml(".github/workflows/fork-repo-guards.yml")["jobs"]["guards"]
     step = next(step for step in guards["steps"] if step.get("id") == "check-emails")
     ctx = {
         "inputs": {"python": python, "catalog": catalog},
@@ -331,14 +331,14 @@ def test_consolidated_contributor_guard_keeps_its_lane_gates(python, catalog, re
 
 def test_detect_declares_every_lane_the_fork_gates_read():
     ci = _yaml(".github/workflows/fork-ci.yml")
-    action = _yaml(".github/actions/detect-changes/action.yml")
+    action = _yaml(".github/actions/fork-detect-changes/action.yml")
     for lane in ("os_tests", "upgrade"):
         assert lane in ci["jobs"]["detect"]["outputs"]
         assert lane in action["outputs"]
 
 
 def test_detect_changes_scopes_fork_pushes_only():
-    text = (ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+    text = (ROOT / ".github/actions/fork-detect-changes/action.yml").read_text(encoding="utf-8")
     run = yaml.safe_load(text)["runs"]["steps"][0]
     assert run["env"]["PUSH_BEFORE"] == "${{ github.event.before }}"
     assert run["env"]["PUSH_AFTER"] == "${{ github.sha }}"
@@ -358,7 +358,7 @@ def test_fork_image_workflow_gates_build_and_publish_on_the_docker_lane():
     assert detect["if"] == "github.repository == 'switchroom/hermes-agent'"
     assert detect["outputs"] == {"docker": "${{ steps.classify.outputs.docker }}"}
     assert detect["permissions"] == {"contents": "read"}
-    assert [s.get("uses") for s in detect["steps"]][1] == "./.github/actions/detect-changes"
+    assert [s.get("uses") for s in detect["steps"]][1] == "./.github/actions/fork-detect-changes"
     for job in ("preflight", "publish"):
         assert wf["jobs"][job]["needs"] == "detect"
         assert wf["jobs"][job]["if"].lstrip().startswith("needs.detect.outputs.docker == 'true' &&")
@@ -370,7 +370,7 @@ def test_fork_image_workflow_gates_build_and_publish_on_the_docker_lane():
 
 
 def test_fork_python_lane_defaults_to_sixteen_slices():
-    text = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+    text = (ROOT / ".github/workflows/fork-tests.yml").read_text(encoding="utf-8")
     line = next(x for x in text.splitlines() if x.strip().startswith("matrix:"))
     fork = json.loads(re.findall(r"'(\{.*?\})'", line)[0])
     assert fork == {"slice": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "slices": [16]}

@@ -279,7 +279,7 @@ def test_composite_action_fails_open_on_unavailable_exact_range(tmp_path: Path) 
     from ruamel.yaml import YAML
 
     action = YAML(typ="base").load(
-        (ROOT / ".github/actions/detect-changes/action.yml").read_text()
+        (ROOT / ".github/actions/fork-detect-changes/action.yml").read_text()
     )
     output = tmp_path / "github-output"
     same_sha = "a" * 40

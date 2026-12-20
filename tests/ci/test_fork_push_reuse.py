@@ -312,7 +312,7 @@ def test_the_nightly_run_and_durations_merge_keep_main_caches_fresh() -> None:
     merge = _wf("test-durations-merge.yml")
     assert merge[True]["workflow_run"]["workflows"] == ["Fork CI"]
     assert "'schedule'" in merge["jobs"]["merge"]["if"]
-    tests = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8-sig")
+    tests = (ROOT / ".github/workflows/fork-tests.yml").read_text(encoding="utf-8-sig")
     assert "github.event_name == 'push' && github.ref == 'refs/heads/main'" not in tests
     assert "(github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'" in tests
 
@@ -325,6 +325,6 @@ def test_the_lint_baseline_is_saved_even_when_a_push_skips_the_lint_lane() -> No
     assert "lint_baseline.py key" in text and "lint_baseline.py generate" in text
     assert "actions/cache/save@" in text
     # Same key function lint.yml uses, so PR lint restores exactly this entry.
-    lint = (ROOT / ".github/workflows/lint.yml").read_text(encoding="utf-8-sig")
+    lint = (ROOT / ".github/workflows/fork-lint.yml").read_text(encoding="utf-8-sig")
     assert 'lint_baseline.py key --base-sha "$(git rev-parse HEAD)"' in lint
     assert 'lint_baseline.py key --base-sha "$(git rev-parse HEAD)"' in "\n".join(str(s.get("run", "")) for s in steps)

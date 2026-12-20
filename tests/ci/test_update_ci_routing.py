@@ -115,13 +115,13 @@ def _detect_outputs(lanes: dict[str, bool], event_name: str = "workflow_dispatch
     release run (pull requests and main pushes force them off), and the routing tests below check
     that a set lane reaches its suites."""
     raw = {k: gha.to_string(v) for k, v in lanes.items()}
-    action = _yaml(".github/actions/detect-changes/action.yml")
+    action = _yaml(".github/actions/fork-detect-changes/action.yml")
     action_out = {k: gha.render(v["value"], {"steps": {"classify": {"outputs": raw}}})
                   for k, v in action["outputs"].items()}
     detect = _yaml(".github/workflows/fork-ci.yml")["jobs"]["detect"]
     gate = next(s for s in detect["steps"] if s.get("id") == "gate-lanes")
     classify = next(s for s in detect["steps"] if s.get("id") == "classify")
-    assert classify["uses"] == "./.github/actions/detect-changes"
+    assert classify["uses"] == "./.github/actions/fork-detect-changes"
     steps = {"classify": {"outputs": action_out}}
     ctx = {
         "steps": steps,
@@ -546,10 +546,10 @@ def test_native_windows_lane_selects_the_replay_and_its_controls():
 
 _REQUIRED_STEP_CASES = (
     ("e2e_desktop_update", ".github/workflows/e2e-desktop-update.yml", "update", "Run the update suite under xvfb"),
-    ("e2e_upgrade", ".github/workflows/tests.yml", "e2e-upgrade", "Run upgrade e2e tests"),
+    ("e2e_upgrade", ".github/workflows/fork-tests.yml", "e2e-upgrade", "Run upgrade e2e tests"),
     ("e2e_upgrade", ".github/workflows/windows-install-update-e2e.yml", "install-update", "Run Windows install + update E2E"),
     ("desktop_updater", ".github/workflows/tests-os.yml", "os-tests", "Run ${{ matrix.marker }} tests"),
-    ("e2e", ".github/workflows/tests.yml", "e2e", "Run e2e tests"),
+    ("e2e", ".github/workflows/fork-tests.yml", "e2e", "Run e2e tests"),
     ("e2e", ".github/workflows/tests-os.yml", "e2e-windows", "Run Windows E2E suite"),
 )
 
@@ -594,7 +594,7 @@ def test_replay_rejects_ineffective_required_step(monkeypatch, lane, rel, job, n
 
 
 def test_selection_receipt_does_not_require_the_native_jobs_venv(tmp_path):
-    workflow = _yaml(".github/workflows/tests.yml")
+    workflow = _yaml(".github/workflows/fork-tests.yml")
     step = next(s for s in workflow["jobs"]["e2e-upgrade"]["steps"]
                 if s.get("name", "").startswith("Run upgrade e2e tests"))
     rel = "tests/e2e/core/upgrade/test_owned.py"
@@ -872,8 +872,8 @@ def test_desktop_build_scripts_start_the_desktop_update_suite():
 # -- strict acceptance: the dispatch input reaches every E2E suite's environment ------------
 
 _STRICT_STEPS = (
-    (("tests", "e2e"), ".github/workflows/tests.yml", "e2e", "Run e2e tests"),
-    (("tests", "e2e-upgrade"), ".github/workflows/tests.yml", "e2e-upgrade", "Run upgrade e2e tests"),
+    (("tests", "e2e"), ".github/workflows/fork-tests.yml", "e2e", "Run e2e tests"),
+    (("tests", "e2e-upgrade"), ".github/workflows/fork-tests.yml", "e2e-upgrade", "Run upgrade e2e tests"),
     (("tests-os", "e2e-windows"), ".github/workflows/tests-os.yml", "e2e-windows", "Run Windows E2E suite"),
     (("tests-os", "install-update-e2e", "install-update"), ".github/workflows/windows-install-update-e2e.yml",
      "install-update", "Run Windows install + update E2E"),

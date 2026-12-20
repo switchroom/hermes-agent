@@ -1,0 +1,13 @@
+{
+  "copies": {
+    ".github/actions/detect-changes/action.yml": ".github/actions/fork-detect-changes/action.yml",
+    ".github/scripts/run-workspace-checks.mjs": ".github/scripts/fork-run-workspace-checks.mjs",
+    ".github/workflows/catalog-tests.yml": ".github/workflows/fork-catalog-tests.yml",
+    ".github/workflows/js-tests.yml": ".github/workflows/fork-js-tests.yml",
+    ".github/workflows/lint.yml": ".github/workflows/fork-lint.yml",
+    ".github/workflows/osv-scanner.yml": ".github/workflows/fork-osv-scanner.yml",
+    ".github/workflows/remote-backends.yml": ".github/workflows/fork-remote-backends.yml",
+    ".github/workflows/repo-guards.yml": ".github/workflows/fork-repo-guards.yml",
+    ".github/workflows/tests.yml": ".github/workflows/fork-tests.yml"
+  }
+}

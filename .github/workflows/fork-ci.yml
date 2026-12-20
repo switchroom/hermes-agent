@@ -10,7 +10,9 @@ name: Fork CI
 # Sub-workflows are triggered via ``workflow_call`` and keep their own job
 # definitions, matrices, and concurrency settings. They no longer have
 # ``push:`` / ``pull_request:`` triggers of their own — everything flows
-# through this file.
+# through this file. Where the fork needs its own runners, shards or outputs it calls a
+# fork-only copy (``fork-tests.yml``, ``fork-lint.yml``, ...; pairs in
+# scripts/ci/fork_ci_copies.json) and never the Nous file, which stays byte-identical.
 #
 # SECURITY: this workflow runs PR-controlled actions, workflows, and code.
 # Do not add ``secrets: inherit`` or GitHub App credentials here. Trusted
@@ -143,7 +145,7 @@ jobs:
           lookup-only: true
       - name: Detect affected areas
         id: classify
-        uses: ./.github/actions/detect-changes
+        uses: ./.github/actions/fork-detect-changes
         with:
           github-token: ${{ github.token }}
       - name: Force all lanes on release; E2E only on release or dispatch
@@ -204,7 +206,7 @@ jobs:
     # Fork applicability lives in selected_jobs. Do not also gate this call on
     # upstream e2e_upgrade; the fork upgrade suite is inputs.upgrade alone.
     if: ${{ fromJSON(needs.detect.outputs.selected_jobs).tests }}
-    uses: ./.github/workflows/tests.yml
+    uses: ./.github/workflows/fork-tests.yml
     with:
       durations_key: ${{ needs.detect.outputs.durations_key }}
       commit: ${{ inputs.commit }}
@@ -218,7 +220,7 @@ jobs:
     name: Native install tests
     needs: detect
     if: ${{ fromJSON(needs.detect.outputs.selected_jobs).native-install-tests }}
-    uses: ./.github/workflows/tests.yml
+    uses: ./.github/workflows/fork-tests.yml
     with:
       commit: ${{ inputs.commit }}
       unit: false
@@ -246,7 +248,7 @@ jobs:
     name: Python lints
     needs: detect
     if: ${{ fromJSON(needs.detect.outputs.selected_jobs).lint }}
-    uses: ./.github/workflows/lint.yml
+    uses: ./.github/workflows/fork-lint.yml
     with:
       commit: ${{ inputs.commit }}
       event_name: ${{ needs.detect.outputs.event_name }}
@@ -256,7 +258,7 @@ jobs:
     name: JS & TS checks
     needs: detect
     if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['js-tests'] }}
-    uses: ./.github/workflows/js-tests.yml
+    uses: ./.github/workflows/fork-js-tests.yml
     with:
       commit: ${{ inputs.commit }}
       base_sha: ${{ github.event_name == 'push' && inputs.commit == '' && github.event.before || '' }}
@@ -287,7 +289,7 @@ jobs:
     # Python suite (the classifier turns `python` off for it); required whenever
     # detect selects it.
     if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['catalog-tests'] }}
-    uses: ./.github/workflows/catalog-tests.yml
+    uses: ./.github/workflows/fork-catalog-tests.yml
     with:
       commit: ${{ inputs.commit }}
 
@@ -299,7 +301,7 @@ jobs:
     # their real tests start it (and every push to main); it runs in parallel with
     # the other lanes and is required whenever detect selects it.
     if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['remote-backends'] }}
-    uses: ./.github/workflows/remote-backends.yml
+    uses: ./.github/workflows/fork-remote-backends.yml
     with:
       commit: ${{ inputs.commit }}
 
@@ -352,7 +354,7 @@ jobs:
     needs: detect
     # Always selected.
     if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['repo-guards'] }}
-    uses: ./.github/workflows/repo-guards.yml
+    uses: ./.github/workflows/fork-repo-guards.yml
     with:
       commit: ${{ inputs.commit }}
       event_name: ${{ needs.detect.outputs.event_name }}
@@ -383,7 +385,7 @@ jobs:
     # gain a CVE from a diff that does not touch it; osv-scanner.yml's weekly
     # schedule still covers newly published advisories against main.
     if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['osv-scanner'] }}
-    uses: ./.github/workflows/osv-scanner.yml
+    uses: ./.github/workflows/fork-osv-scanner.yml
     with:
       commit: ${{ inputs.commit }}
 

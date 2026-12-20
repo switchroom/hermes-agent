@@ -61,14 +61,32 @@ build, scan, attestation or publish steps changed.
 Release Handoff starts about 1 s after the image run completes. Its 13 minutes are the pin-PR wait for
 the Fleet merge (`open-agent-pin-pr.py`), which is not on the path to the Fleet image, so it is left alone.
 
-## Upstream files still edited in place
+## Fork copies of upstream CI files
 
-| File | Why it stays |
-|---|---|
-| `workflows/tests.yml` | Fork slice matrix, duration-cache slicing, per-runner worker counts woven through many hunks. A fork copy is the next step (FS-2d). Also carries the nightly cache refresh. |
-| `workflows/js-tests.yml` | Fork `ui` shard matrix and 4-core concurrency cap. Same follow-up. |
-| `workflows/lint.yml` | Hosted runner, and the ratchet step runs `python scripts/check` with `CI_PR_HEAD_REPOSITORY` so same-repo PRs are told apart. |
-| `workflows/repo-guards.yml` | Exposes the critical-findings output the fork review gate reads. |
-| `workflows/osv-scanner.yml` | Adds `workflow_call` so `fork-ci.yml` can run it on dependency PRs. |
-| `workflows/catalog-tests.yml`, `remote-backends.yml`, `catalog-dead-repos.yml` | One-line hosted-runner swaps; these run on the fork and Blacksmith labels never start there. |
-| `actions/detect-changes/action.yml`, `scripts/run-workspace-checks.mjs` | Fork lane outputs and the shard helper `js-tests.yml` calls. |
+No upstream workflow, action or `.github/scripts` file is edited in place. Where the fork needs its
+own runners, shards, outputs or steps, it runs a fork-only copy and `fork-ci.yml` calls the copy. The
+upstream file stays byte-identical to Nous, so a Nous sync cannot conflict in it. Pairs live in
+`scripts/ci/fork_ci_copies.json`:
+
+| Upstream file (untouched) | Fork copy (what runs here) | What the copy carries |
+|---|---|---|
+| `workflows/tests.yml` | `workflows/fork-tests.yml` | Hosted runners, 16 slices, duration-cache slicing, upgrade partitions, nightly cache refresh. |
+| `workflows/js-tests.yml` | `workflows/fork-js-tests.yml` | `checks` + three `ui` shards on 4-core runners, two-process cap, Nous-sync lint base. |
+| `workflows/lint.yml` | `workflows/fork-lint.yml` | Hosted runner; the ratchet runs `python scripts/check` with `CI_PR_HEAD_REPOSITORY`. |
+| `workflows/repo-guards.yml` | `workflows/fork-repo-guards.yml` | Hosted runner, `critical_findings` output for the review gate, install-hook scan, instruction-file guard. |
+| `workflows/osv-scanner.yml` | `workflows/fork-osv-scanner.yml` | `workflow_call` only, for dependency PRs. The upstream file keeps the weekly schedule. |
+| `workflows/catalog-tests.yml`, `remote-backends.yml` | `workflows/fork-catalog-tests.yml`, `fork-remote-backends.yml` | Hosted runner (and a longer file timeout for catalog tests). |
+| `actions/detect-changes/action.yml` | `actions/fork-detect-changes/action.yml` | Fork lane outputs and the fork changed-file helpers. |
+| `scripts/run-workspace-checks.mjs` | `scripts/fork-run-workspace-checks.mjs` | `--skip` and `WORKSPACE_CHECK_CONCURRENCY`, used by `fork-js-tests.yml`. |
+
+The upstream reusable workflows above have no caller on the fork, so they never start here.
+`catalog-dead-repos.yml` is upstream-only (its job is gated on the Nous repository) and is in the
+disabled list.
+
+Job ids and job names in a copy must stay the same as upstream's: check names are
+`<Fork CI job> / <called job>`, and the selection policy, CI budgets and push-reuse proof read them.
+
+**When Nous changes one of these files** the sync merges clean, and the change does not reach the
+fork until it is ported to the copy. The sync reports the copies to look at
+(`fork_copies_to_review` in the result and a line in the sync PR body). It is a follow-up, never a
+blocker.
