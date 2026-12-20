@@ -443,45 +443,6 @@ def record_notify_ping(
         )
 
 
-def begin_checkpoint_ping(
-    conn: sqlite3.Connection, *, task_id: str, platform: str, chat_id: str,
-    thread_id: Optional[str] = None, event_id: int,
-) -> bool:
-    """Persist uncertainty before invoking an external checkpoint transport."""
-    key = _sub_key(task_id, platform, chat_id, thread_id)
-    with _kb.write_txn(conn):
-        row = conn.execute("SELECT checkpoint_pending_event_ids, last_ping_event_id "
-                           "FROM kanban_notify_subs " + _SUB_KEY_WHERE, key).fetchone()
-        if row is None or int(row["last_ping_event_id"]) >= event_id:
-            return False
-        pending = json.loads(row["checkpoint_pending_event_ids"] or "[]")
-        if event_id in pending:
-            return False
-        pending.append(event_id)
-        conn.execute("UPDATE kanban_notify_subs SET checkpoint_pending_event_ids = ? " + _SUB_KEY_WHERE,
-                     (json.dumps(pending), *key))
-        return True
-
-
-def settle_checkpoint_ping(
-    conn: sqlite3.Connection, *, task_id: str, platform: str, chat_id: str,
-    thread_id: Optional[str] = None, event_id: int, delivered: bool,
-) -> None:
-    """Clear a witness only after confirmation or proof that send was not attempted."""
-    key = _sub_key(task_id, platform, chat_id, thread_id)
-    with _kb.write_txn(conn):
-        row = conn.execute("SELECT checkpoint_pending_event_ids FROM kanban_notify_subs "
-                           + _SUB_KEY_WHERE, key).fetchone()
-        if row is None:
-            return
-        pending = json.loads(row["checkpoint_pending_event_ids"] or "[]")
-        pending = [item for item in pending if item != event_id]
-        conn.execute("UPDATE kanban_notify_subs SET checkpoint_pending_event_ids = ?, "
-                     "last_ping_event_id = CASE WHEN ? THEN MAX(last_ping_event_id, ?) ELSE last_ping_event_id END "
-                     + _SUB_KEY_WHERE,
-                     (json.dumps(pending), int(delivered), event_id, *key))
-
-
 def rewind_notify_cursor(
     conn: sqlite3.Connection,
     *,

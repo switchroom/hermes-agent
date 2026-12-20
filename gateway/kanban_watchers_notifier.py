@@ -17,6 +17,7 @@ from typing import Any, Callable, Optional
 
 from agent.i18n import t
 
+from gateway.kanban_watchers_checkpoints import abandon_stale_checkpoints, send_checkpoint, uncertain_checkpoint_events
 from gateway.kanban_watchers_common import _list_boards, _to_thread_process_service, logger
 from gateway.wake import session_owned_by_profile
 
@@ -340,6 +341,7 @@ class _Collector:
             conn, task_id=sub["task_id"], platform=sub["platform"], chat_id=sub["chat_id"],
             thread_id=sub.get("thread_id") or "", kinds=TERMINAL_KINDS,
         )
+        events = uncertain_checkpoint_events(conn, sub, events) + events
         if not events:
             return None
         task = self.kb.get_task(conn, sub["task_id"])
@@ -383,6 +385,7 @@ class _Collector:
             subs = _kbn().list_notify_subs(conn, notifier_profiles=self.notifier_profiles, include_unowned=self.include_unowned)
             if not subs:
                 logger.debug("kanban notifier: board %s has no subscriptions", slug)
+            abandon_stale_checkpoints(conn, slug, subs)
             for sub in subs:
                 try:
                     claimed = self._claim_for_sub(conn, slug, sub)
@@ -902,7 +905,11 @@ class _KanbanNotification:
                     "on wake self-post instead", self.platform_str, self.task_id,
                 )
                 continue
-            if not self.send_passive and ev.kind != "checkpoint":
+            if ev.kind == "checkpoint":  # House: at least once, bounded (kanban_watchers_checkpoints).
+                if not await send_checkpoint(self, ev, msg):
+                    return False
+                continue
+            if not self.send_passive:
                 # Wake-only: the wake path is the sole text delivery and resolves the
                 # counter. A handoff's files are not text, so they still upload once.
                 if ev.kind in _ARTIFACT_KINDS and ev.id > self.sub.get("last_ping_event_id", 0):
@@ -913,37 +920,15 @@ class _KanbanNotification:
                 continue
             if ev.id <= self.sub.get("last_ping_event_id", 0):
                 continue
-            if ev.kind == "checkpoint":
-                fresh = await _to_thread_process_service(partial(
-                    self.runner._kanban_sub_op, self.board_slug, "begin_checkpoint_ping", self.sub,
-                    event_id=ev.id,
-                ))
-                if not fresh:
-                    continue  # An earlier send is uncertain; a human can reconcile it.
             try:
                 if await self._send_event(ev, msg) is False:
-                    if ev.kind == "checkpoint":
-                        await _to_thread_process_service(partial(
-                            self.runner._kanban_sub_op, self.board_slug, "settle_checkpoint_ping", self.sub,
-                            event_id=ev.id, delivered=False,
-                        ))
-                        await self.rewind()
-                        return False
                     continue
                 await _to_thread_process_service(partial(
-                    self.runner._kanban_sub_op, self.board_slug,
-                    "settle_checkpoint_ping" if ev.kind == "checkpoint" else "record_notify_ping",
-                    self.sub, event_id=ev.id,
-                    **({"delivered": True} if ev.kind == "checkpoint" else {}),
+                    self.runner._kanban_sub_op, self.board_slug, "record_notify_ping", self.sub,
+                    event_id=ev.id,
                 ))
                 self.clear_failures()
             except Exception as exc:
-                if ev.kind == "checkpoint":
-                    logger.warning("kanban notifier: checkpoint send uncertain for %s on %s; retained for reconciliation: %s",
-                                   self.task_id, self.platform_str, exc)
-                    self.clear_failures()
-                    await self.rewind()
-                    return False
                 await self.delivery_failed(
                     "kanban notifier: send failed for %s on %s (attempt %d/%d): %s", (self.task_id, self.platform_str),
                     "kanban notifier: dropping subscription %s on %s after %d consecutive send failures", exc, False,
