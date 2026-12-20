@@ -387,6 +387,51 @@ jobs:
     with:
       commit: ${{ inputs.commit }}
 
+  # A Nous sync must land as a true merge so NousResearch main stays an ancestor (#412 was
+  # squashed by the merge queue and lost it). In the queue: fail an entry that would drop
+  # upstream ancestry. On main: fail when the latest sync's upstream commit is not an ancestor,
+  # which also holds the image gate and so the release hand-off. scripts/ci/upstream_ancestry_guard.py
+  upstream-ancestry:
+    name: Nous upstream ancestry
+    needs: detect
+    if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['upstream-ancestry'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read # merge_group: look up the queued PR's head
+    steps:
+      # Commit graph only (tree:0): ancestry needs no trees or blobs.
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          filter: tree:0
+      - name: Fetch NousResearch main (commit graph only)
+        run: |
+          git fetch --no-tags --filter=tree:0 --quiet \
+            https://github.com/NousResearch/hermes-agent.git \
+            +refs/heads/main:refs/remotes/upstream/main
+      - name: Queue entry keeps upstream ancestry
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          QUEUE_SHA: ${{ github.event.merge_group.head_sha }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          set -euo pipefail
+          pr=$(python3 scripts/ci/upstream_ancestry_guard.py pr-number --ref "$QUEUE_REF")
+          pr_head=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)
+          git fetch --no-tags --filter=tree:0 --quiet origin "$pr_head"
+          python3 scripts/ci/upstream_ancestry_guard.py queue \
+            --base "$BASE_SHA" --queue-head "$QUEUE_SHA" --pr-head "$pr_head" --pr "$pr"
+      - name: Main keeps the latest sync's upstream ancestry
+        if: github.event_name != 'merge_group'
+        run: python3 scripts/ci/upstream_ancestry_guard.py main --head HEAD
+
   all-checks-pass:
     name: All required checks pass
     needs:
@@ -407,6 +452,7 @@ jobs:
       - repo-guards
       - osv-scanner
       - review-labels
+      - upstream-ancestry
       # OSV findings are advisory, but dependency-manifest PRs aggregate its
       # execution result; osv-scanner.yml's weekly schedule covers new CVEs
       # discovered on main. The fork scopes this lane to dependency changes.
@@ -607,6 +653,7 @@ jobs:
       - osv-scanner
       - review-labels
       - remote-backends
+      - upstream-ancestry
     if: always() && github.repository == 'switchroom/hermes-agent' && inputs.release != true
     runs-on: ubuntu-latest
     permissions:

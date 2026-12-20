@@ -444,3 +444,31 @@ def test_unknown_file_list_keeps_the_label_for_same_repo_prs() -> None:
     lanes = {k: str(v).lower() for k, v in classify([], fork=True).items()} | {"ci_review_files": "[]"}
     assert lanes["ci_review"] == "true"
     assert _mod.selected_jobs(lanes, _mod.FORK, "pull_request", head_repository=_mod.FORK)["review-labels"] is True
+
+
+@pytest.mark.parametrize(
+    ("repository", "event", "expected"),
+    [
+        (_mod.FORK, "merge_group", True),
+        (_mod.FORK, "push", True),
+        (_mod.FORK, "schedule", True),
+        (_mod.FORK, "workflow_dispatch", True),
+        (_mod.FORK, "pull_request", False),
+        ("NousResearch/hermes-agent", "merge_group", False),
+        ("NousResearch/hermes-agent", "push", False),
+    ],
+)
+def test_upstream_ancestry_guard_runs_where_fork_commits_land(repository, event, expected) -> None:
+    selected = _mod.selected_jobs({}, repository, event)
+    assert selected["upstream-ancestry"] is expected
+    # It gates the image too, so a squashed sync on main holds the release hand-off.
+    assert _mod.image_selected_jobs(selected)["upstream-ancestry"] is expected
+
+
+def test_reused_main_push_still_checks_upstream_ancestry() -> None:
+    selected = _mod.image_selected_jobs(_mod.selected_jobs({}, _mod.FORK, "push", reused=True))
+    assert selected["upstream-ancestry"] is True
+    needs = {name: {"result": "success" if on else "skipped"} for name, on in selected.items()}
+    assert not _mod.evaluate_needs(needs, selected).failed
+    needs["upstream-ancestry"] = {"result": "failure"}
+    assert _mod.evaluate_needs(needs, selected).failed == ["upstream-ancestry"]
