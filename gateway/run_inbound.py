@@ -674,7 +674,7 @@ class GatewayInboundMixin(
         if (adapter := self._intake_adapter_for(event.source)) is not None:
             adapter._discard_text_debounce(adapter._event_session_key(event))
 
-    async def _hm_stop_owner_turn(self, _quick_key: str, *, arrival: Optional[int] = None, processes: bool = False) -> None:
+    async def _hm_stop_owner_turn(self, _quick_key: str, *, arrival: Optional[int] = None) -> None:
         """Messaging /stop and /new (busy, idle or confirmed) act on the authority's turn, as main
         cancelled the adapter task that ran it and dropped its pending slot. Cancels the still-queued
         ``messaging:*`` rows and their goal reminders first (other automation, LOCAL/API input
@@ -723,13 +723,8 @@ class GatewayInboundMixin(
         handle = authority._handle(ref)
         if handle.execution_state == 'running':
             # Settled meanwhile (stale_generation): there is no claimed turn left to stop.
-            # The interrupt also kills the session's own background processes (best effort).
             with suppress(AuthorityRefusal):
                 await authority.interrupt(actor, ref, handle.execution_generation)
-        elif processes:
-            # An idle /stop still ends this conversation's background processes, best effort.
-            from gateway.session_ancillary import stop_session_processes
-            await stop_session_processes(authority, ref)
 
     def _hm_in_telegram_grace(self, event: MessageEvent, source: SessionSource, _quick_key: str) -> bool:
         """A Telegram text or voice follow-up inside the post-start grace window (it waits, never interrupts).

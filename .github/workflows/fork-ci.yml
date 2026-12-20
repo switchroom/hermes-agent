@@ -39,7 +39,8 @@ on:
   pull_request:
   # Merge queue (switchroom/hermes-agent only): the queue tests the merged result of main plus the
   # queued PRs and reports the same required check, so branches need not be rebased by hand. There
-  # is no diff base for this event, so the classifier fails open and every applicable lane runs.
+  # is no diff base for this event, so the classifier fails open and every applicable lane runs;
+  # the Python tests alone are skipped when this exact tree already passed them (detect job).
   merge_group:
     types: [checks_requested]
   push:
@@ -187,10 +188,24 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: python3 scripts/ci/fork_push_reuse.py
+      # A merge-queue commit whose exact tree already passed the Python tests (in the PR's own run
+      # when main has not moved, or in an earlier queue run) does not run those sixteen shards
+      # again. Every other lane still runs; any doubt runs the tests. See
+      # scripts/ci/fork_queue_reuse.py.
+      - name: Reuse the Python test proof of this exact tree
+        id: queue-reuse
+        if: github.event_name == 'merge_group' && github.repository == 'switchroom/hermes-agent'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: python3 scripts/ci/fork_queue_reuse.py
       - name: Select applicable jobs
         id: select-jobs
         env:
           REUSED: ${{ steps.reuse.outputs.reused }}
+          TESTS_REUSED: ${{ steps.queue-reuse.outputs.tests_reused }}
           LANES: ${{ toJSON(steps.gate-lanes.outputs) }}
           REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}

@@ -41,12 +41,9 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-# Consolidated repo-guards always runs. Only the PR review lane and the fork's
-# separate PR-only native installation lane may skip in a strict release run.
-PR_ONLY_JOBS = ("review-labels",)
 # Deferred jobs excluded from strict release mode (none currently).
 DEFERRED_JOBS: tuple[str, ...] = ()
-EXCLUDED_JOBS = frozenset((*PR_ONLY_JOBS, *DEFERRED_JOBS, "native-install-tests"))
+EXCLUDED_JOBS = frozenset(DEFERRED_JOBS)
 
 NEEDS_JSON_OUTPUT = "needs-json"
 

@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from scripts.code_health import fork_allow
-from scripts.code_health.cli import run
+from scripts.code_health.fork_cli import run
 from scripts.code_health.model import MODULE_SCOPE
 from tests.scripts.test_code_health import _LEGACY, _SWALLOW, _commit, _repo
 

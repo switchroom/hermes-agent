@@ -147,10 +147,8 @@ def test_wake_only_completion_still_uploads_artifacts_once(tmp_path, monkeypatch
 
 # --- A busy destination chat changes nothing: the subscription's delivery mode decides ---
 
-_SUMMARY = (
-    "**Delivered**\nThe notifier sends the plain notice at once.\n\n"
-    "**Evidence**\nPR and CI links.\n\n**Remaining**\nNothing"
-)
+_BODY = "The notifier sends the plain notice at once."
+_SUMMARY = f"**Delivered**\n{_BODY}\n\n**Evidence**\nPR and CI links.\n\n**Remaining**\nNothing"
 
 
 def _mark_destination_busy(monkeypatch, runner):
@@ -165,8 +163,8 @@ def _mark_destination_busy(monkeypatch, runner):
 
 
 def test_notify_wake_busy_destination_gets_notice_now_and_a_plain_wake(tmp_path, monkeypatch):
-    """The stock chat default: the plain notice (with the summary's first section) goes out at
-    once, whatever the chat is doing, and the wake is queued with the stock prompt."""
+    """The stock chat default: the plain notice (stock text: the summary's first line) goes out
+    at once, whatever the chat is doing, and the wake is queued with the stock prompt."""
     monkeypatch.setenv("HERMES_KANBAN_DB", str(tmp_path / "notify-wake-busy.db"))
     kb.init_db()
     tid = _make_completed_task("notify+wake", summary=_SUMMARY)
@@ -179,8 +177,8 @@ def test_notify_wake_busy_destination_gets_notice_now_and_a_plain_wake(tmp_path,
     assert len(adapter.sent) == 1, "the plain notice is sent immediately"
     text = adapter.sent[0]["text"]
     assert tid in text
-    assert "The notifier sends the plain notice at once." in text
-    assert "**Evidence**" not in text, "only the first section, not the whole summary"
+    assert "**Delivered**" in text
+    assert _BODY not in text, "stock notice: the summary's first line, not the text under it"
     assert len(adapter.handled) == 1, "the wake is still delivered (queued behind the turn)"
     assert "already got the plain notice" not in adapter.handled[0].text
     assert _unseen_terminal_events(tid) == []
@@ -191,7 +189,7 @@ def test_wake_only_busy_destination_still_sends_no_ping(tmp_path, monkeypatch):
     probe turns it into a ping, and the wake prompt is not told one was sent."""
     monkeypatch.setenv("HERMES_KANBAN_DB", str(tmp_path / "wake-busy.db"))
     kb.init_db()
-    _make_completed_task("wake", summary=_SUMMARY)
+    tid = _make_completed_task("wake", summary=_SUMMARY)
 
     adapter = RecordingAdapter()
     runner = _make_runner(adapter)
@@ -201,26 +199,37 @@ def test_wake_only_busy_destination_still_sends_no_ping(tmp_path, monkeypatch):
     assert adapter.sent == [], "wake-only mode must not send a text ping"
     assert len(adapter.handled) == 1
     assert "already got the plain notice" not in adapter.handled[0].text
-    assert "The notifier sends the plain notice at once." in adapter.handled[0].text
+    assert tid in adapter.handled[0].text
 
 
-def test_first_section_takes_heading_and_its_body():
-    from gateway.kanban_watchers_notifier import _first_section
+# --- The completed and review notices carry stock text: the task's own title, no plugin link ---
 
-    assert _first_section(_SUMMARY) == (
-        "**Delivered**\nThe notifier sends the plain notice at once.")
-    assert _first_section("# Done\n\nAll good.\n## Next\nmore") == "# Done\n\nAll good."
-    assert _first_section("plain one-liner") == "plain one-liner"
-    assert _first_section("**Delivered**") == "**Delivered**"
-    # A bold lead-in followed by text on the same line is content, not a heading.
-    assert _first_section("**UAT passed.** Release is live.\n**Evidence**\nx") == "**UAT passed.** Release is live."
+def _stored_link_callback(monkeypatch):
+    """A callback stored under the retired ``kanban_task_link`` name, as an older plugin leaves it."""
+    from hermes_cli.plugins import get_plugin_manager
+
+    calls = []
+
+    def callback(**kwargs):
+        calls.append(kwargs)
+        return {"url": "https://tracker.example/team/issue/HF-123/fix", "text": "HF-123 Fix"}
+
+    mgr = get_plugin_manager()
+    monkeypatch.setattr(mgr, "_hooks", {**mgr._hooks, "kanban_task_link": [callback]})
+    return calls
 
 
-def test_first_section_caps_at_600_on_a_word_boundary():
-    from gateway.kanban_watchers_notifier import HANDOFF_SECTION_CHARS, _first_section
+def test_completed_notice_keeps_the_plain_title_when_a_plugin_offers_a_link(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_KANBAN_DB", str(tmp_path / "plain-title.db"))
+    kb.init_db()
+    _make_completed_task("notify", summary="shipped")
+    calls = _stored_link_callback(monkeypatch)
 
-    body = "**Delivered**\n" + " ".join(["word"] * 400)
-    out = _first_section(body)
-    assert HANDOFF_SECTION_CHARS == 600
-    assert out.endswith("…") and len(out) <= 601
-    assert out[:-1].endswith("word")
+    adapter = RecordingAdapter()
+    asyncio.run(_run_one_notifier_tick(monkeypatch, _make_runner(adapter)))
+
+    assert len(adapter.sent) == 1
+    text = adapter.sent[0]["text"]
+    assert "wake ordering task" in text and "shipped" in text
+    assert "](" not in text, "the title is plain text, not a Markdown link"
+    assert calls == [], "the notifier consults no plugin for the notice title"
