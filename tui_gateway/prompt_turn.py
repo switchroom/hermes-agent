@@ -745,7 +745,7 @@ def _sync_agent_daybreak(agent) -> None:
 
 
 def _prepare_turn_input(sid: str, session: dict, st: _TurnRun, text: Any, images: list[str],
-                        display_metadata: dict | None = None, isolated_browser_owner=None):
+                        display_metadata: dict | None = None):
     """Bind scopes, sync the agent, snapshot history, build the run message; returns
     ``(prompt, run_message, persist_run_message, cols, streamer)`` or None when @-expansion was
     refused. ``persist_run_message`` is the same message without the model-only reply framing.
@@ -757,8 +757,7 @@ def _prepare_turn_input(sid: str, session: dict, st: _TurnRun, text: Any, images
     from approval.context import set_current_session_key
     scopes = st.scopes
     scopes.approval = set_current_session_key(session["session_key"])
-    scopes.session_tokens = _set_session_context(session["session_key"], ui_session_id=sid,
-                                                 isolated_browser_owner=isolated_browser_owner)
+    scopes.session_tokens = _set_session_context(session["session_key"], ui_session_id=sid)
     # Profile turn: that profile's home + secrets + terminal policy. Launch-profile turn: unscoped in a
     # single-profile process; once multiplexing is active (#68559 / #107422 residual) its OWN scope,
     # built from the env frozen at activation — get_secret() fails closed then, so an unscoped default
@@ -1306,9 +1305,7 @@ def _run_prompt_submit(
     display_metadata: dict | None = None, image_paths: list[str] | None = None,
     queued_prompt_generation: int | None = None,
     terminal_callback: Callable[[dict[str, Any]], None] | None = None,
-    turn_author: dict | None = None, approval_origin=None,
-    authenticated_isolated_browser_owner=None,
-    report_ownership_refusal: bool = True, goal_reply: Any = None) -> bool:
+    turn_author: dict | None = None, report_ownership_refusal: bool = True, goal_reply: Any = None) -> bool:
     # Every dispatch binds the session's own row (session_key, real source) before the turn writes:
     # the synthesized turns that enter here directly (crash auto-continue, queued-prompt drain,
     # wake-ups) bypass prompt.submit's persist, and a row-less turn is otherwise materialized by
@@ -1363,9 +1360,7 @@ def _run_prompt_submit(
             notification_category=(display_metadata or {}).get("notification_category"))
         goal_followup = None
         try:
-            prepared = _prepare_turn_input(
-                sid, session, st, text, images, display_metadata,
-                isolated_browser_owner=authenticated_isolated_browser_owner)
+            prepared = _prepare_turn_input(sid, session, st, text, images, display_metadata)
             if prepared is None:
                 if st.terminal_callback is not None and not st.receipt_attempted:
                     st.receipt_attempted = True
