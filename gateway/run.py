@@ -3651,14 +3651,7 @@ class GatewayRunner(
         # Can async tools wake a later turn here? Default True (CLI/unknown); api_server declares False.
         _adapter = (getattr(self, "adapters", None) or {}).get(source.platform)
         _async_delivery = getattr(_adapter, "supports_async_delivery", True)
-        source_profile = str(getattr(context.source, "profile", "") or "").strip()
-        multiplex = bool(getattr(getattr(self, "config", None), "multiplex_profiles", False))
-        if not source_profile and multiplex:
-            from gateway.session_identity import identity_of
-            identity = identity_of(context.source)
-            source_profile = identity.runtime_profile if identity is not None else ""
-        if not source_profile and not multiplex:
-            source_profile = getattr(self, "_configured_runtime_profile_name", None) or ""
+        # #98619: an admitted API turn carries its session-id provenance; other platforms leave it unset.
         from gateway.session_api_turn import api_session_vars
         _history_delivery = api_session_vars().get("session_history_delivery")
         from gateway.session_policy import policy_for_source
@@ -3681,8 +3674,8 @@ class GatewayRunner(
             # (and a command it yields to the background) must still see its own session.
             session_id=context.session_id or "",
             message_id=str(source.message_id) if source.message_id else "",
-            profile=source_profile, async_delivery=_async_delivery, cron_session="",
-            session_history_delivery=_history_delivery)
+            profile=getattr(source, "profile", "") or "",
+            async_delivery=_async_delivery, cron_session="", session_history_delivery=_history_delivery)
 
     def _clear_session_env(self, tokens: list) -> None:
         """Restore session context variables to their pre-handler values."""
