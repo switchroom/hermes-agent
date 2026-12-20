@@ -1,6 +1,5 @@
 """Authority-local subscription ordering over the existing bounded transports/replay."""
 import asyncio
-from collections.abc import Mapping
 from copy import deepcopy
 import logging
 import threading
@@ -26,10 +25,6 @@ class Overtaken(Exception):
     """Durable frames kept landing during every ``read_then_lock`` read."""
 
 
-# Idle policy snapshots also carry execution_generation (publish_local_session_info); only queue fields invalidate.
-_PENDING_INFO_FIELDS = frozenset({'pending', 'running'})
-
-
 class SessionEvents:
     def __init__(self):
         self.lock = MemoryLock('session_events', threading.RLock())  # in-memory only: the loop takes it
@@ -42,8 +37,6 @@ class SessionEvents:
         weakref.finalize(self, event_replay.release_key, self._key, blocking=False).atexit = False
         self.epoch = uuid.uuid4().hex
         self.sequence = 0
-        self.pending_version = 0
-        self.viewer_revision = 0
         # The seq of the newest frame that is not a display-only token (``durable_watermark``).
         self.durable_sequence = 0
         self._public_id = None
@@ -184,14 +177,6 @@ class SessionEvents:
             self.sequence = frame['params']['seq']
             if event_type not in event_replay.STREAMING_EVENT_TYPES:
                 self.durable_sequence = self.sequence
-            if event_type in {'session.info', 'session.updated'} and isinstance(payload, Mapping):
-                revision = payload.get('revision')
-                if type(revision) is int:
-                    self.viewer_revision = max(self.viewer_revision, revision)
-            # A metadata edit can advance the CAS revision without invalidating the queue.
-            if event_type == 'message.complete' or (event_type == 'session.info' and isinstance(payload, Mapping)
-                    and not _PENDING_INFO_FIELDS.isdisjoint(payload)):
-                self.pending_version += 1
 
             def overflow(transport):
                 # The peer's socket is healthy; only its event subscription ended. Same

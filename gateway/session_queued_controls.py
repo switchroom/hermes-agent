@@ -41,13 +41,11 @@ def handlers(connection):
             'prompt.resume_queue': partial(resume_queue, connection)}
 
 
-def _interactive(authority, session_id, *, launch_source=None):
+def _interactive(authority, session_id):
     """The session's frozen launch source (a local session's row records it) names a local surface.
     One plain read per session, cached (``get_session`` flushes token counts, a write), done by the
     readers of ``read_then_lock`` outside the stream lock. Read into a local: a retirement may drop the
     cached entry meanwhile."""
-    if launch_source is not None:  # the session.info projection already read the row
-        return launch_source in _INTERACTIVE_SOURCES
     sources = authority.launch_sources
     source = sources.get(session_id, _UNREAD)
     if source is _UNREAD:
@@ -66,7 +64,7 @@ def _interactive(authority, session_id, *, launch_source=None):
     return source in _INTERACTIVE_SOURCES
 
 
-def queued_controls(authority, row, *, launch_source=None):
+def queued_controls(authority, row):
     """The queued-row verbs this owner serves for ``row``: a client shows only these (an older owner
     lists none, so its clients show none)."""
     payload = row.get('payload') or {}
@@ -77,7 +75,7 @@ def queued_controls(authority, row, *, launch_source=None):
     if (row.get('status') != 'queued' or set(payload) - _TEXT_ONLY - {'cli_turn_v1'}
             or cli not in ({}, {'clarify_batch': True}) or not isinstance(text, str) or not text.strip()
             or (payload.get('display_v1') or {}).get('kind') == 'hidden'
-            or not _interactive(authority, row['target_session_id'], launch_source=launch_source)):
+            or not _interactive(authority, row['target_session_id'])):
         return []
     # A quoted row cannot be steered as plain text: the transfer carries no display metadata, so the
     # quote (and the reply header the eventual turn persists) would be dropped. Editing it preserves.
@@ -115,12 +113,6 @@ def pending_rows(authority, ref):
             rows[admission_id] = admission_row(row)
     from gateway.session_queue_hold import queue_order
     return sorted(rows.values(), key=queue_order)
-
-
-def steering_admissions(authority, ref):
-    """Snapshot the IDs of transfers while holding the stream lock."""
-    entry = authority.steer_transfers.get(ref.session_id)
-    return tuple(entry[1]) if entry is not None else ()
 
 
 async def _queued(connection, ref, admission_id):
