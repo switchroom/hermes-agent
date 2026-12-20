@@ -1,0 +1,74 @@
+name: Fork Agent Image cache
+
+# Fork-only. Keeps main's Docker layer cache (type=gha, scope fork-agent-amd64)
+# current for the merge-queue image build.
+#
+# fork-agent-image.yml builds each image in the merge queue and only promotes it
+# on the push, so a normal merge no longer builds on main. A queue build can read
+# main's cache but its own writes are visible to its gh-readonly-queue ref alone,
+# so without this workflow main's cache would stop moving and every queue build
+# after a dependency change would rebuild the dependency stages from scratch.
+# This build runs beside the promotion, publishes nothing and gates nothing.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Only the newest main commit's layers are worth caching.
+  group: fork-agent-image-cache
+  cancel-in-progress: true
+
+jobs:
+  detect:
+    name: Detect image inputs
+    if: github.repository == 'switchroom/hermes-agent' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      docker: ${{ steps.classify.outputs.docker }}
+    steps:
+      - name: Checkout exact workflow revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Classify changed files
+        id: classify
+        uses: ./.github/actions/fork-detect-changes
+        with:
+          github-token: ${{ github.token }}
+
+  warm:
+    name: Refresh the Agent image build cache
+    needs: detect
+    if: needs.detect.outputs.docker == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact pushed commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      # The same build inputs as the queue and publish builds, so the cached
+      # dependency stages match theirs. No install stamp: it only changes the
+      # final source layer, which differs per commit anyway.
+      - name: Build into the cache only
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: false
+          build-args: |
+            HERMES_GIT_SHA=${{ github.sha }}
+            HERMES_IMAGE_IDENTITY=ghcr.io/switchroom/hermes-agent
+          cache-from: type=gha,scope=fork-agent-amd64
+          cache-to: type=gha,mode=min,scope=fork-agent-amd64,ignore-error=true
