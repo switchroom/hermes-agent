@@ -178,6 +178,7 @@ async def claim_ready(authority, store, ref, live, prepared, batch):
     """Claim precisely the validated snapshot, or ask the pump to retry."""
     from gateway.session_authority import admission_row
     from gateway.session_runtime_workers import tracked_write
+    live.rescan = False  # a _schedule from here on may not be visible to this claim's read
     # The row these checks validated, never whichever is first when the write runs: a
     # cancellation commits from a worker thread and can advance the FIFO at any point.
     head = prepared['admission_id'] if prepared is not None else None
@@ -202,12 +203,7 @@ async def claim_ready(authority, store, ref, live, prepared, batch):
             row.update(payload=prepared['payload'], batch_ids=followers, goal_reply=prepared['goal_reply'],
                        batch_rows=[admission_row(member) for member in claimed.batch],
                        submission_ids=prepared['submission_ids'])
-        from gateway.session_authority import _DEFER_PENDING_PUBLISH
-        token = _DEFER_PENDING_PUBLISH.set(True)  # the viewer refresh is published off the loop after the claim
-        try:
-            return authority._stamp_claim(ref, live, row)
-        finally:
-            _DEFER_PENDING_PUBLISH.reset(token)
+        return authority._stamp_claim(ref, live, row)
     followers = (prepared or {}).get('batch_ids', ())
     return await tracked_write(authority, lambda: store.admissions.claim(
         epoch=authority.epoch, session_id=ref.session_id, gate=authority.gate_refusal(), head=head,

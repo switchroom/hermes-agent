@@ -26,7 +26,6 @@ from gateway.session_events import READ_THEN_LOCK_READS, Overtaken, SessionEvent
 from gateway import session_queue_hold
 from gateway.session_live_listing import masked_pending, shown_before_read
 from gateway.session_pending_controls import PendingControls
-from gateway.session_claim_publish import ClaimRefresh, publish_pending_off_loop
 from gateway.reply_delivery import reconcile_local_replies
 from gateway.session_persistence import authority_persistence
 from gateway.session_busy_controls import accept_person_input
@@ -52,8 +51,6 @@ native_write_started = ContextVar('native_write_started', default=False)
 # released once the input queues behind an earlier one of its chat, so a serial reader moves on
 # while acceptance itself still waits for the commit.
 messaging_admission: ContextVar[bool | asyncio.Future | None] = ContextVar('messaging_admission', default=None)
-# The drain publishes this stamp's viewer refresh after releasing its claim gates.
-_DEFER_PENDING_PUBLISH = ContextVar('defer_pending_publish', default=False)
 
 
 # The reader doesn't yet know which profile (and hence route epoch) owns a relay frame.
@@ -102,8 +99,6 @@ class LiveSession:
     # (a contended SQLite writer must not stall loop-side lock takers); readers holding that lock
     # still see the claim as started, so no snapshot shows a terminal row without its completion.
     settling: dict = field(default_factory=dict)
-    # The claim gate permits one deferred refresh. An attach or full publish can satisfy its read.
-    claim_refresh: ClaimRefresh | None = None
     # admission_id -> (terminal-looking row, stored result) of a reply a full disk ended unsaved: its
     # claim is still started, but receipt and pending readers see the turn its viewers saw end
     # (``session_settlement_recovery._settle_when_space_returns``) until the settlement commits.
@@ -209,8 +204,6 @@ class SessionAuthority:
         self.persistence = persistence
         self.epoch = epoch
         self.sessions = {}
-        # A busy profile waits here on the loop without using the other profiles' read workers.
-        self._claim_read_lock = asyncio.Lock()
         # gateway.detached_workers: verified survivors waiting for their drain, unverified holds waiting
         # for their first re-check, the running re-check per hold, and the sessions whose worker handshake
         # is in flight (set True by a stop a successor follows: the worker is handed on, not Stopped).
@@ -432,9 +425,7 @@ class SessionAuthority:
         row = authority_persistence(self).sessions.get(ref.session_id)
         if row is None:  # deleted after ``authorize``: the commit lands before the retirement runs
             raise AuthorityRefusal('not_found')
-        return self._handle_from_rows(ref, row, self._pending_rows(ref))
-
-    def _handle_from_rows(self, ref, row, pending):
+        pending = self._pending_rows(ref)
         state = 'unknown' if any(r['status'] == 'unknown' for r in pending) else (
             'running' if any(r['status'] == 'started' for r in pending) else 'idle')
         return SessionHandle(ref, self.instance_id, self.epoch, row.runtime_revision, row.runtime_generation, state)
@@ -532,15 +523,8 @@ class SessionAuthority:
         prompts = (*live.controls.snapshot(ref.session_id, active_generation), *restored)
         live.controls.restored.update((p['prompt_id'], p['execution_generation']) for p in restored)
         epoch, sequence = live.event_stream.watermark()
-        snapshot = SubscriptionSnapshot(subscription, handle, epoch, sequence, history, pending, prompts,
-                                        transcript_target=target)
-        live.event_stream.viewer_revision = max(live.event_stream.viewer_revision, handle.revision)
-        if (refresh := live.claim_refresh) is not None:
-            # A deferred refresh can reuse this already ordered snapshot even through repeated attaches.
-            live.event_stream.pending_version += 1
-            from gateway.session_claim_publish import pending_projection
-            refresh.attachment = pending_projection(self, ref, live), snapshot
-        return snapshot
+        return SubscriptionSnapshot(subscription, handle, epoch, sequence, history, pending, prompts,
+                                    transcript_target=target)
 
     def _retire_overflowed(self, session_id, transport):
         """The fanout dropped this peer's backlog: its subscription is over even though the
@@ -591,7 +575,7 @@ class SessionAuthority:
         return AdmissionReceipt(row['admission_id'], SessionRef(self.profile_id, row['target_session_id']),
                                 row['seq'], status, outcome, row['owner_epoch'] or self.epoch, row['generation'])
 
-    def _pending_receipt(self, row, *, launch_source=None):
+    def _pending_receipt(self, row):
         # Only public input text crosses the viewer boundary, never the
         # private native envelope's routing or authorization provenance.
         payload = row['payload']
@@ -602,8 +586,7 @@ class SessionAuthority:
         # The automation descriptor ``session_automation.admission_display`` reads its card from.
         automation = bool(payload.get('local_automation_v1') or (payload.get('native_text_v1') or {}).get('automation'))
         return PendingAdmission(**vars(self._receipt(row)), input_id=row['request_id'], text=text,
-                                controls=queued_controls(self, row, launch_source=launch_source),
-                                steering=row['outcome'] == STEERING,
+                                controls=queued_controls(self, row), steering=row['outcome'] == STEERING,
                                 client=(payload.get('surface_v1') or {}).get('client'), automation=automation,
                                 display_kind=(payload.get('display_v1') or {}).get('kind'),
                                 detached_hold=row.get('detached_hold'))
@@ -611,11 +594,6 @@ class SessionAuthority:
     def _publish_pending(self, ref):
         from gateway.session_retirement import restore_retired
         restore_retired(self, ref.session_id)  # input committed after its conversation retired
-        self._publish_session_info(ref)
-        from gateway.session_bot_mailbox import wake_bot_receipts
-        wake_bot_receipts(self, ref.session_id)
-
-    def _publish_session_info(self, ref):
         live = self.sessions[ref.session_id]
         events = live.event_stream
         from gateway.session_queued_controls import pending_rows
@@ -644,11 +622,11 @@ class SessionAuthority:
                     'execution_generation': handle.execution_generation,
                     'revision': handle.revision,
                 }, event_type='session.info')
-                if (refresh := live.claim_refresh) is not None:
-                    refresh.published = True
                 break
         else:
             self._schedule_pending_retry(live, ref)
+        from gateway.session_bot_mailbox import wake_bot_receipts
+        wake_bot_receipts(self, ref.session_id)
 
     def _schedule_pending_retry(self, live, ref, *, include_local_info=False):
         """All reads of ``_publish_pending`` or ``publish_local_session_info`` were overtaken by durable
@@ -1577,7 +1555,6 @@ class SessionAuthority:
     async def _claim_next(self, ref, live):
         # False asks the pump to re-read after a queued head changed during preflight.
         async with live.claim_gate, live.mutation_lock:
-            live.rescan = False  # Consume the prior wake; a wake during this attempt (refusal handling included) survives.
             store = authority_persistence(self)
             # Read in a worker (once per turn, on every drain): the claim below only takes the head this
             # read validated (``head=``), so input or a cancel committed meanwhile is re-read, not lost.
@@ -1665,14 +1642,9 @@ class SessionAuthority:
                 return 'classic_busy', first
             self._require_admission_open()
             row = await claim_ready(self, store, ref, live, prepared, batch)
-        # The claim and execution stamp must order with Stop and session mutations. The viewer's
-        # storage reads can wait outside both gates, after Stop can latch this exact generation.
-        if isinstance(row, dict):  # Only a stamped admission row has a generation to refresh.
-            refresh = track_mutation(self, publish_pending_off_loop(self, ref, live, row['generation']))
-            await asyncio.shield(refresh)
-        # Input scheduled while this claim's transaction ran may postdate its read: re-read
-        # instead of letting the drain exit idle over a committed admission.
-        return (False if row is None and live.rescan else row), first
+            # Input scheduled while this claim's transaction ran may postdate its read: re-read
+            # instead of letting the drain exit idle over a committed admission.
+            return (False if row is None and live.rescan else row), first
 
     async def _return_claim(self, store, claimed):
         """Undo a committed claim whose turn never started, retried every second for as long as the
@@ -1704,8 +1676,7 @@ class SessionAuthority:
                 start_payload = stamp_reply_frame(
                     segments, 'message.start', admission_display(row.get('payload') or {}))
                 live.event_stream.publish(ref.session_id, start_payload, event_type='message.start')
-            if not _DEFER_PENDING_PUBLISH.get():
-                self._publish_pending(ref)  # reads storage: after the lock (persistence.core.io_guard)
+            self._publish_pending(ref)  # reads storage: after the lock (persistence.core.io_guard)
         return row
 
     def _drain_stopping(self, ref, live):
@@ -1783,13 +1754,6 @@ class SessionAuthority:
                             refusing = None
                             if refused:
                                 continue
-                    # A readiness wake may arrive while the failed preclaim cleanup is
-                    # being checked. Re-evaluate immediately: the resource can now be
-                    # positively owned even though this attempt observed the refusal.
-                    if live.rescan:
-                        if self._drain_stopping(ref, live):
-                            return None
-                        continue
                     import logging
                     from gateway.session_local_recovery import _refused_check
                     logging.getLogger(__name__).warning('Session %s paused: %s', ref.session_id, _refused_check(exc))
