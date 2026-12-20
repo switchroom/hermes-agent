@@ -4,15 +4,14 @@ The fork used to publish a claim's ``session.info`` from a reader thread after t
 and to consume the drain's wake (``rescan``) at the start of each attempt. Both are gone: the stamp
 publishes inside the claim (``_stamp_claim``), and the wake is consumed right before the claim's
 write, whose head check sends the drain back to re-read when input landed meanwhile. These tests pin
-that behaviour together with the fork's remaining Stop changes (process kill, queue hold): no input
-is lost and none runs twice. Real SessionAuthority + state.db.
+that behaviour together with a stock Stop (the interrupt alone, with or without a queue hold): no
+input is lost and none runs twice. Real SessionAuthority + state.db.
 """
 import asyncio
 import threading
 
 import pytest
 
-from gateway import session_ancillary
 from tests.gateway.test_prompt_queued_controls import _call, _connection, _ledger, interactive
 from tests.gateway.test_session_authority_cancel_settlement import REF, _authority, _submit
 from tests.gateway.test_session_queue_hold import StoppableTurn, _settled
@@ -125,33 +124,16 @@ async def test_a_stop_with_a_queued_follow_up_runs_each_turn_exactly_once(tmp_pa
     interactive(authority.persistence)
     live = authority.sessions['s']
     turn, conn, seen = StoppableTurn(monkeypatch), _connection(authority), _watch(live)
-    entered, release = asyncio.Event(), asyncio.Event()
-    cleanup = session_ancillary.stop_session_processes
-
-    async def slow_cleanup(owner, ref, agent=None):
-        # Only the Stop's own process kill waits; the drain's turn-boundary kill runs straight through.
-        if not entered.is_set():
-            entered.set()
-            await release.wait()
-        await cleanup(owner, ref, agent)
-    monkeypatch.setattr(session_ancillary, 'stop_session_processes', slow_cleanup)
     with db:
         await _submit(authority, 'running')
         await asyncio.wait_for(turn.claimed.wait(), 30)
         await _submit(authority, 'follow-up')  # the pending wake the stopped turn's drain must not lose
         generation = authority._handle(REF).execution_generation
-        stop = asyncio.create_task(_call(conn, 'session.interrupt', execution_generation=generation,
-                                         **({'hold_queue': True} if hold_queue else {})))
-        try:
-            await asyncio.wait_for(entered.wait(), 30)
-            # The Stop is still killing processes. The stopped turn unwinds and its drain goes on.
-            await _settled(authority)
-            assert not stop.done()
-            assert turn.ran == (['running'] if hold_queue else ['running', 'follow-up'])
-        finally:
-            release.set()
-            stopped = await asyncio.wait_for(stop, 30)
+        stopped = await asyncio.wait_for(_call(conn, 'session.interrupt', execution_generation=generation,
+                                               **({'hold_queue': True} if hold_queue else {})), 30)
         assert 'error' not in stopped, stopped
+        await _settled(authority)
+        assert turn.ran == (['running'] if hold_queue else ['running', 'follow-up'])
         if hold_queue:
             assert ('follow-up', 'queued', None) in _ledger(authority.persistence)
             resumed = await _call(conn, 'prompt.resume_queue')
