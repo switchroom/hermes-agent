@@ -232,7 +232,6 @@ app.include_router(_memory_oauth_router)
 # web_server_session_token sibling; it dies with the process unless provisioned. No page carries
 # it: a browser receives it through a one-use launch link (``web_routers.webapp``).
 _SESSION_TOKEN = resolve_session_token()
-_SESSION_TOKEN_IS_EXPLICIT = "HERMES_DASHBOARD_SESSION_TOKEN" in os.environ
 _SESSION_HEADER_NAME = "X-Hermes-Session-Token"
 _SSH_OWNER_NONCE: Optional[str] = None
 _SSH_RUNTIME_PURELIB: Optional[tuple[str, int, int]] = None
@@ -319,32 +318,6 @@ def _has_valid_session_token(request: Request) -> bool:
         return True
     auth = request.headers.get("authorization", "")
     return auth.startswith("Bearer ") and matches_loopback_session_token(auth[7:], _SESSION_TOKEN, state)
-
-
-def _has_valid_explicit_session_token(request: Request) -> bool:
-    """True only when the operator configured the matching dashboard token."""
-    if not _SESSION_TOKEN_IS_EXPLICIT:
-        return False
-    session_header = request.headers.get(_SESSION_HEADER_NAME, "")
-    return bool(session_header) and hmac.compare_digest(
-        session_header.encode(), _SESSION_TOKEN.encode()
-    )
-
-
-def _explicit_session_token_session():
-    """Return the stable synthetic identity for an explicit dashboard token."""
-    from hermes_cli.dashboard_auth.base import Session
-
-    return Session(
-        user_id="dashboard-session-token",
-        email="",
-        display_name="Dashboard session token",
-        org_id="",
-        provider="dashboard-session-token",
-        expires_at=2**63 - 1,
-        access_token="",
-        refresh_token="",
-    )
 
 
 # Routes that may also authenticate via ``?token=`` for Electron's remote
@@ -1115,11 +1088,10 @@ def _configure_auth_gate(
         )
 
     if app.state.auth_required:
-        # A configured administrator token is a valid remote credential; a
-        # generated process token is deliberately not.
+        # No escape hatch serves a gated dashboard without a provider.
         from hermes_cli.dashboard_auth import list_providers
         from hermes_cli.dashboard_auth.registry import list_provider_entries
-        if not list_providers() and not _SESSION_TOKEN_IS_EXPLICIT:
+        if not list_providers():
             gaps = _sign_in_plugin_load_gaps()
             message = _no_auth_provider_message(host)
             if gaps:
@@ -1128,7 +1100,7 @@ def _configure_auth_gate(
         _log.info(
             "Dashboard binding to %s with auth gate enabled. Providers: %s",
             host,
-            ", ".join(entry.name for entry in list_provider_entries()) or "explicit dashboard session token",
+            ", ".join(entry.name for entry in list_provider_entries()),
         )
         from hermes_cli.dashboard_auth.single_owner import multi_account_providers, multi_account_warning
         if multi_account := multi_account_providers():

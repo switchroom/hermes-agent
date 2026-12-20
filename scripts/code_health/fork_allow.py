@@ -43,6 +43,8 @@ ALLOW: dict[tuple[str, str, str], str] = {
     ("hermes_cli/config_defaults.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("hermes_cli/kanban_db.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("hermes_cli/kanban_db_dispatch.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
+    ("tests/hermes_cli/test_web_server.py", "FILE_LINES", MODULE_SCOPE):
+        "Nous-owned test module; Nous's session-token test is back where Nous keeps it",
 }
 
 
