@@ -112,7 +112,7 @@ def test_exact_local_diff_is_complete_past_api_cap(tmp_path: Path) -> None:
 
 
 def _classify(files: list[str], root: Path) -> dict[str, bool]:
-    from scripts.ci.classify_changes import classify
+    from scripts.ci.fork_classify_changes import classify
 
     return classify(files, fork=True, root=root)
 
@@ -263,7 +263,7 @@ def test_composite_action_python_entrypoints_run_from_repo_root() -> None:
     assert detector.stdout == ""
     assert "all lanes run" in detector.stderr
     classifier = subprocess.run(
-        [sys.executable, "-m", "scripts.ci.classify_changes", "--fork"],
+        [sys.executable, "-m", "scripts.ci.fork_classify_changes", "--fork"],
         cwd=ROOT,
         env=env,
         input="hermes_cli/update_cmd.py\n",
