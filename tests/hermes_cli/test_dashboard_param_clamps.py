@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-    monkeypatch.setenv("HERMES_DASHBOARD_SESSION_TOKEN", "clamp-test-token-0123456789abcdef0123456789")
+    monkeypatch.setenv("HERMES_DASHBOARD_SESSION_TOKEN", "clamp-test-token")
     from hermes_cli import web_server
     monkeypatch.setattr(web_server, "_SESSION_TOKEN", "clamp-test-token")
     from persistence_assembly import open_persistence, profile_scope
@@ -31,7 +31,7 @@ def client(tmp_path, monkeypatch):
         seed_session(store, "clamp-session", "cli")
 
     with closing(TestClient(web_server.app, raise_server_exceptions=False)) as c:
-        c.headers["Authorization"] = f"Bearer {web_server._SESSION_TOKEN}"
+        c.headers["Authorization"] = "Bearer clamp-test-token"
         yield c
 
 

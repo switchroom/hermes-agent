@@ -8,7 +8,6 @@ from hermes_cli.dashboard_auth.ws_tickets import INTERNAL_PROVIDER, INTERNAL_USE
 
 _EXCLUDED_IDENTITIES = frozenset({
     (INTERNAL_PROVIDER, INTERNAL_USER_ID),
-    ("dashboard-session-token", "dashboard-session-token"),
     # The deployment session token as the native session-token provider stamps it (Desktop token
     # mode on /api/ws ?token=): a shared operator credential, not a human subject.
     ("session-token", "deployment-token"),

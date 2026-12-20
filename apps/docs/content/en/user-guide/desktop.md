@@ -807,14 +807,6 @@ The gateway serves both the Webapp and your messaging channels (Telegram, Discor
 
 *(Offline/isolated LAN fallback only: if OAuth/OIDC is not available, basic username/password auth is documented under [Webapp Authentication → Username and password](./features/webapp-auth.md#username-password), though it is discouraged and must never be exposed to the public internet.)*
 
-### Persistent session tokens on a trusted network
-
-For an operator-managed backend on a private network or VPN, configure a unique random `HERMES_DASHBOARD_SESSION_TOKEN` of at least 32 characters through the backend's protected environment or secret manager before starting `hermes serve`. Treat it as a full dashboard administrator credential: never commit or share it, and use HTTPS or an encrypted VPN.
-
-The non-loopback authentication gate remains enabled. `/api/status` advertises `dashboard_session_token` in `auth_flows`; a compatible Desktop build then offers the **Session token** field. Desktop sends the configured token in `X-Hermes-Session-Token` for REST and exchanges it for a fresh, 30-second single-use WebSocket ticket on every connection and reconnect. The persistent token is never placed in a WebSocket URL.
-
-The token remains valid across server restarts while its configured value is unchanged. To rotate it, replace the backend secret, restart the backend, and update the saved Desktop token. Automatically generated process-local tokens do not enable this remote mode.
-
 ### In the app
 
 There are two ways in, both under **Settings → Machines**.
@@ -863,7 +855,6 @@ Saved connections belong to the whole app, and switching agents does not change 
 - **Sign-in fails with 401 / "Invalid credentials"** — the username or password doesn't match the backend's configured credentials (`hermes webapp password` or `HERMES_DASHBOARD_BASIC_AUTH_*`). The backend returns the same generic error for an unknown user and a wrong password (no enumeration oracle), so double-check both. Confirm the gate is on with `curl -s http://<host>:9120/api/status | jq '.auth_required, .auth_providers'` — it should report `true` and include `"basic"`.
 - **The sign-in label says “Sign in with your identity provider”** — provider probing failed or the machine advertised no providers. This is a display fallback, not an authentication bypass: the backend still requires sign-in, and the app keeps the generic identity-provider sign-in path instead of guessing that the machine uses password auth. Check the URL and reachability, then retry.
 - **Expected a username/password prompt** — pick **Sign in** (not **Session token**), and check that the entered machine advertises only password-based providers (for the built-in provider, `/api/status` includes `"basic"` in `auth_providers`). The action then stays the generic **Sign in**, which opens the backend's `/login` page in an app window. If any advertised provider is not password-based, the provider-labelled sign-in path is used.
-- **No "Sign in" button — it asks for a session token instead** — this is expected when `/api/status` advertises `dashboard_session_token` in `auth_flows`: use the configured backend secret. If you intended username/password sign-in instead, confirm its credentials are configured and loaded and that no explicit dashboard token is selecting token mode.
 - **Signed out on every restart** — set `HERMES_DASHBOARD_BASIC_AUTH_SECRET` to a stable value (or run `hermes webapp password`, which writes a persistent signing secret to `config.yaml`). Without it the token-signing key is regenerated per boot, invalidating all sessions.
 - **Connection refused / times out** — the backend bound to `127.0.0.1` (the default) or a firewall/VPN is blocking the port. Bind to `0.0.0.0` or the tailscale IP and open the port to your trusted network.
 

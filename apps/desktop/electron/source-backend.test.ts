@@ -93,7 +93,7 @@ test.skipIf(process.platform === 'win32')(
     })
     const python: string = process.env.HERMES_PYTHON || 'python3'
     const fixtureScript: string = path.join(import.meta.dirname, 'fixtures', 'source-backend.py')
-    const token: string = 'desktop-pm-contract-session-token-0123456789'
+    const token: string = 'desktop-pm-contract'
     env.HERMES_DASHBOARD_SESSION_TOKEN = token
     // With the per-spawn token, what Desktop gave the local backend it started: that backend answers
     // RPC in its own process. Without it a standalone serve hands /api/ws to the home's gateway.
