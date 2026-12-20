@@ -398,7 +398,7 @@ async def test_stop_does_not_wait_for_the_isolated_claim_reader(tmp_path, monkey
                 follower, _ = admissions.admit(epoch=authority.epoch, principal_id='messaging:discord',
                                                session_id=REF.session_id, request_id='follower',
                                                payload={'text': 'queued follower'})
-                await asyncio.wait_for(GatewayInboundMixin._hm_stop_owner_turn(runner, 'route', processes=True), 3)
+                await asyncio.wait_for(GatewayInboundMixin._hm_stop_owner_turn(runner, 'route'), 3)
                 cancelled = admissions.get(admission_id=follower.admission_id)
                 assert (cancelled.status, cancelled.outcome) == ('terminal', 'cancelled')
             else:
