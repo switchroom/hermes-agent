@@ -3,7 +3,8 @@ name: Fork Agent Image
 # Every image-affecting commit that lands on main is published; detect skips
 # pushes that cannot change the image.
 #
-# Merge queue (merge_group): queue-build builds and scans the queue commit
+# Merge queue (merge_group): when the entry changes an image input (detect,
+# scoped to the queue range), queue-build builds and scans the queue commit
 # while Fork CI tests it, waits for that commit's queue CI proof, and only then
 # pushes it under a candidate tag (no sha- release tag, no attestation, no
 # manifest). The queue then fast-forwards main to that very commit, so on the
@@ -46,10 +47,12 @@ jobs:
   detect:
     # Classify the diff once so a change that cannot alter the image (docs,
     # tests/, website/, CI workflows — all in .dockerignore) neither builds
-    # nor republishes it. Pushes are scoped to the pushed range and PRs to
-    # the PR diff; a dispatch, a merge-queue entry (no diff base), a forced or
-    # first push, or an unreadable diff fail open (``docker=true``). See
-    # scripts/ci/fork_classify_changes.py.
+    # nor republishes it. Pushes are scoped to the pushed range, merge-queue
+    # entries to merge_group.base_sha...head_sha (merge-group-range) and PRs
+    # to the PR diff; a dispatch, a forced or first push, or an unreadable or
+    # capped diff fail open (``docker=true``). A queue entry that skips the
+    # build leaves no prebuild, so its push (if detect there says the image
+    # changed) builds in publish. See scripts/ci/fork_classify_changes.py.
     name: Detect image inputs
     if: github.repository == 'switchroom/hermes-agent'
     runs-on: ubuntu-latest
@@ -69,6 +72,7 @@ jobs:
         uses: ./.github/actions/fork-detect-changes
         with:
           github-token: ${{ github.token }}
+          merge-group-range: 'true'
 
   preflight:
     # publish=false dispatches only. Publication builds and scans its own candidate.

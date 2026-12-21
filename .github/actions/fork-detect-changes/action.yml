@@ -13,6 +13,14 @@ inputs:
     description: Token for the GitHub API (gh CLI). Pass steps.app-token.outputs.token from the calling workflow.
     required: false
     default: ${{ github.token }}
+  merge-group-range:
+    description: >-
+      "true" scopes a merge_group event in the fork to the queue commit's range
+      (merge_group.base_sha...head_sha) the way a main push is scoped. Fork Agent Image sets it,
+      so a queue entry that changes no image input builds no image. Default "false": a
+      merge_group fails open (every lane), as Fork CI's queue run needs.
+    required: false
+    default: 'false'
 
 outputs:
   python:
@@ -118,6 +126,9 @@ runs:
         PUSH_BEFORE: ${{ github.event.before }}
         PUSH_AFTER: ${{ github.sha }}
         PUSH_FORCED: ${{ github.event.forced }}
+        MERGE_GROUP_RANGE: ${{ inputs.merge-group-range }}
+        QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
       run: |
         set -euo pipefail
 
@@ -134,6 +145,10 @@ runs:
           # so the classifier fails open — on a first or forced push, a
           # non-fast-forward or truncated compare, or an API failure.
           CHANGED="$(python3 scripts/ci/push_changed_files.py)"
+        elif [ "$EVENT_NAME" = "merge_group" ] && [ "$MERGE_GROUP_RANGE" = "true" ] && [ "$REPO" = "switchroom/hermes-agent" ]; then
+          # Fork only, opt-in: the queue commit against its queue base, through the push helper
+          # and its fail-open rules (a non-fast-forward or capped compare, an API failure).
+          CHANGED="$(PUSH_BEFORE="$QUEUE_BASE" PUSH_AFTER="$QUEUE_HEAD" PUSH_FORCED=false python3 scripts/ci/push_changed_files.py)"
         fi
 
         echo "Changed files:"

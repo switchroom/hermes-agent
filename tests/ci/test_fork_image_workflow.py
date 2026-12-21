@@ -439,5 +439,74 @@ class ImageEvidenceStepTests(unittest.TestCase):
                     self.assertEqual(s.get("if"), "steps.gate.outputs.superseded != 'true'", names[i])
 
 
+ACTION = ROOT / ".github/actions/fork-detect-changes/action.yml"
+
+
+class QueueEntryDetectTests(unittest.TestCase):
+    """The detect action on a merge_group event, run as the image workflow runs it."""
+
+    def detect(self, files: list[str], scoped: str = "true", status: str = "ahead") -> dict[str, str]:
+        import os
+        import sys
+
+        import yaml
+
+        with tempfile.TemporaryDirectory() as td:
+            bin_dir, out = Path(td) / "bin", Path(td) / "github-output"
+            bin_dir.mkdir()
+            compare = Path(td) / "compare.json"
+            compare.write_text(json.dumps({"status": status, "files": [{"filename": f} for f in files]}))
+            calls = Path(td) / "gh-calls"
+            # A fake gh: answers only the compare of the queue range and records what it was asked.
+            (bin_dir / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {calls}\ncat {compare}\n")
+            (bin_dir / "python3").symlink_to(sys.executable)
+            (bin_dir / "gh").chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "PUSH_"))}
+            env.update({
+                "PATH": f"{bin_dir}:{env.get('PATH', '')}", "GITHUB_OUTPUT": str(out),
+                "EVENT_NAME": "merge_group", "REPO": "switchroom/hermes-agent",
+                "MERGE_GROUP_RANGE": scoped, "QUEUE_BASE": "a" * 40, "QUEUE_HEAD": "b" * 40,
+            })
+            run = yaml.safe_load(ACTION.read_text(encoding="utf-8"))["runs"]["steps"][0]["run"]
+            subprocess.run(["bash", "-e", "-c", run], cwd=ROOT, env=env, check=True,
+                           capture_output=True, text=True)
+            lanes = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+            lanes["gh"] = calls.read_text() if calls.exists() else ""
+            return lanes
+
+    def test_image_workflow_scopes_queue_entries(self) -> None:
+        import yaml
+
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["detect"]["steps"]
+        detect = next(s for s in steps if s.get("uses") == "./.github/actions/fork-detect-changes")
+        self.assertEqual(detect["with"]["merge-group-range"], "true")
+
+    def test_a_docs_only_queue_entry_builds_no_image(self) -> None:
+        lanes = self.detect(["apps/docs/content/en/guide.md", "README.md", "tests/ci/test_x.py"])
+        self.assertEqual(lanes["docker"], "false")
+        self.assertIn(f"compare/{'a' * 40}...{'b' * 40}", lanes["gh"])
+
+    def test_a_queue_entry_that_changes_an_image_input_builds(self) -> None:
+        self.assertEqual(self.detect(["README.md", "gateway/run.py"])["docker"], "true")
+
+    def test_an_untrusted_queue_range_fails_open(self) -> None:
+        self.assertEqual(self.detect(["README.md"], status="diverged")["docker"], "true")
+        self.assertEqual(self.detect([f"docs/{i}.md" for i in range(300)])["docker"], "true")
+
+    def test_fork_ci_queue_runs_stay_fail_open(self) -> None:
+        # Fork CI uses the same action without the input: its queue run still tests every lane.
+        lanes = self.detect(["README.md"], scoped="false")
+        self.assertEqual((lanes["docker"], lanes["gh"]), ("true", ""))
+
+    def test_a_skipped_queue_build_leaves_the_push_to_build(self) -> None:
+        # The push-side lookup treats a skipped queue build as no prebuild, so publish runs.
+        import runpy
+
+        problem = runpy.run_path(str(ROOT / "scripts/ci/fork_image_prebuild.py"))["_build_job_problem"]
+        job = {"name": "Build Agent image in the merge queue", "run_id": 5, "run_attempt": 1,
+               "head_sha": SHA, "status": "completed", "conclusion": "skipped"}
+        self.assertEqual(problem([job], 5, 1, SHA), "the build job is completed/skipped")
+
+
 if __name__ == "__main__":
     unittest.main()

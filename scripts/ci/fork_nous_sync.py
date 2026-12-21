@@ -28,6 +28,21 @@ Queueing is three steps so no GitHub App token (one hour) outlives its use: ``ar
 job's own token, which lasts the whole job) and ``finalize`` (another fresh App token:
 disable auto-merge unless merged, restore a flipped queue, write arm.json).
 
+``copy-tags`` copies Nous release tags (``v<major>.<minor>.<patch>``) to the fork, because the
+image's version stamp (scripts/releases/distance.py, read by /api/status) counts from the highest
+release tag reachable from the built commit, and the merge brings commits, never tags. A tag is
+copied only when the fork lacks that name and its commit is in fork main's history or the
+cutoff's (what the sync PR brings in). The tag object is pushed as Nous made it, never forced:
+an existing fork tag is never moved, one that differs from Nous is only reported. It runs before
+the sync PR opens, so the queue build of the sync commit already sees the tags.
+
+A tag push runs the workflows of the tagged commit's own tree (the Nous tree), and the App token
+that pushes does start workflows. So before the push every planned tag's tree is read: a workflow
+there that a tag push or tag creation would start holds the tag back (``unsafe``) unless the fork
+has that workflow disabled. A workflow the fork has not registered cannot be disabled, so it
+holds the tag too, and so does any read, parse or API error, and any entry in the workflow
+directory that is not a regular .yml/.yaml file (Markdown aside).
+
 A ready result lists ``needs_ci_reviewed``: why CI will require the ``ci-reviewed`` label
 on the sync PR, worked out by running the merged file list through the CI policy itself
 (fork_classify_changes + ci_policy.selected_jobs). Usual reasons: 300 or more changed
@@ -40,11 +55,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
 import traceback
 from pathlib import Path
+from urllib.parse import quote
 
 REPO_DEFAULT = "switchroom/hermes-agent"
 CHECK_NAME = "All required checks pass"
@@ -234,6 +251,183 @@ def plugin_imports(core, switchroom, private, out, require_private=False):
         status = "plugin_imports_ok"
     write_result(out, status=status, checked=checked, skipped=skipped, problems=problems)
     return 0 if status == "plugin_imports_ok" else 1
+
+
+# Final releases only. Canary, channel and rc tags carry a suffix or build metadata, name no
+# release and stay upstream.
+RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
+# Upstream tags are fetched here, never into refs/tags, so the clone's own tags stay the fork's.
+NOUS_TAG_NS = "refs/nous-tags/"
+
+
+def remote_release_tags(cwd, remote):
+    """{name: (tag object, peeled commit)} for a remote's release tags. Lists refs, fetches nothing."""
+    direct, peeled = {}, {}
+    for line in git(cwd, "ls-remote", "--tags", remote, "refs/tags/v*").splitlines():
+        sha, _, ref = line.partition("\t")
+        name = ref.removeprefix("refs/tags/")
+        if name.endswith("^{}"):
+            peeled[name[:-3]] = sha
+        else:
+            direct[name] = sha
+    return {name: (sha, peeled.get(name, sha)) for name, sha in direct.items()
+            if RELEASE_TAG_RE.match(name)}
+
+
+def _reachable(cwd, commit, roots):
+    return any(run(["git", "merge-base", "--is-ancestor", commit, root], cwd=cwd,
+                   check=False).returncode == 0 for root in roots)
+
+
+def plan_tags(cwd, upstream_tags, fork_tags, roots):
+    """Which Nous release tags to copy. A name the fork has is never copied (``differs`` when
+    its commit is not Nous's); a commit outside every root waits for a later sync (``pending``)."""
+    copy, pending, differs = [], [], []
+    for name in sorted(upstream_tags):
+        _obj, commit = upstream_tags[name]
+        if name in fork_tags:
+            if fork_tags[name][1] != commit:
+                differs.append(name)
+        elif _reachable(cwd, commit, roots):
+            copy.append(name)
+        else:
+            pending.append(name)
+    return copy, pending, differs
+
+
+def fires_on_tags(on):
+    """Whether a workflow's ``on:`` starts it on a tag push or tag creation: push with tags or
+    tags-ignore, a push with no branch filter (that also fires on tags) or ``create``."""
+    if isinstance(on, str):
+        on = [on]
+    if isinstance(on, list):
+        on = dict.fromkeys(on)
+    if not isinstance(on, dict):
+        raise ValueError(f"unreadable on: {on!r}")
+    if "create" in on:
+        return True
+    if "push" not in on:
+        return False
+    push = on["push"]
+    if not isinstance(push, dict):
+        return True
+    # A bare ``branches:`` key (null) filters nothing. A tags key fires whatever its value.
+    branch_filters = {key for key in ("branches", "branches-ignore") if push.get(key) is not None}
+    return "tags" in push or "tags-ignore" in push or not branch_filters
+
+
+_REGULAR_FILE_MODES = ("100644", "100755")
+
+
+def _workflow_entries(cwd, commit):
+    """``[(mode, type, object, name)]`` for ``commit``'s workflow directory, ``[]`` when the tree
+    has none. Raises when the commit or its tree is missing: never read as "no workflows"."""
+    git(cwd, "cat-file", "-e", f"{commit}^{{tree}}")
+    tree = f"{commit}:{WORKFLOW_DIR}"
+    kind = run(["git", "cat-file", "-t", tree], cwd=cwd, check=False)
+    if kind.returncode != 0:
+        return []
+    if kind.stdout.strip() != "tree":
+        raise ValueError(f"{WORKFLOW_DIR} is a {kind.stdout.strip()}, not a directory")
+    # -z: names come raw, never C-quoted (a quoted "caf\303\251.yml" would not end in .yml).
+    listing = run(["git", "ls-tree", "-z", tree], cwd=cwd).stdout
+    entries = []
+    for record in filter(None, listing.split("\0")):
+        meta, _, name = record.partition("\t")
+        mode, kind_, obj = meta.split(" ")
+        entries.append((mode, kind_, obj, name))
+    return entries
+
+
+def tag_triggered_workflows(cwd, commit):
+    """Workflow files in ``commit``'s tree that a tag pointing at it would start. Raises when an
+    entry cannot be read, parsed or ruled out: the caller holds the tag."""
+    import yaml
+
+    firing = []
+    for mode, kind, obj, name in _workflow_entries(cwd, commit):
+        regular = kind == "blob" and mode in _REGULAR_FILE_MODES
+        if regular and name.lower().endswith(".md"):
+            continue  # inert: GitHub reads only .yml and .yaml files as workflows
+        if not regular or not name.lower().endswith((".yml", ".yaml")):
+            raise ValueError(f"{WORKFLOW_DIR}/{name!r} ({mode} {kind}) is not a regular workflow file")
+        data = yaml.safe_load(git(cwd, "cat-file", "blob", obj))
+        if not isinstance(data, dict):
+            raise ValueError(f"{name!r} is not a workflow mapping")
+        # YAML 1.1 reads a bare ``on`` key as True.
+        if fires_on_tags(data[True] if True in data else data.get("on")):
+            firing.append(name)
+    return firing
+
+
+def workflow_state(repo, name):
+    """The fork's state for one workflow file, ``unregistered`` on a 404. Raises on other errors."""
+    res = gh(["api", f"repos/{repo}/actions/workflows/{quote(name, safe='')}"], check=False)
+    if res.returncode != 0:
+        if "HTTP 404" in (res.stderr or ""):
+            return "unregistered"
+        raise RuntimeError((res.stderr or res.stdout or "gh api failed")[-300:])
+    return json.loads(res.stdout)["state"]
+
+
+def unsafe_tags(cwd, repo, upstream_tags, names, state=workflow_state):
+    """{tag: why} for the planned tags whose push would start a workflow on the fork. Only a
+    disabled workflow is safe; a check that fails holds the tag (fail closed)."""
+    held, states = {}, {}
+    for name in names:
+        try:
+            blocking = []
+            for workflow in tag_triggered_workflows(cwd, upstream_tags[name][1]):
+                if workflow not in states:
+                    states[workflow] = state(repo, workflow)
+                if not states[workflow].startswith("disabled_"):
+                    blocking.append(f"{workflow} ({states[workflow]})")
+        except Exception as exc:  # health: allow BLE001 -- fail closed: an unchecked tag is never pushed
+            held[name] = f"could not check its workflows: {_poll_error(exc)}"
+            continue
+        if blocking:
+            held[name] = "would start " + ", ".join(blocking)
+    return held
+
+
+def push_tags(cwd, remote, names):
+    """Push fetched Nous tags as new fork tags. No force: git refuses to replace an existing tag."""
+    if not names:
+        return [], []  # a refspec-less push would push the current branch
+    res = run(["git", "push", "--porcelain", remote,
+               *[f"{NOUS_TAG_NS}{name}:refs/tags/{name}" for name in names]], cwd=cwd, check=False)
+    pushed, rejected = [], []
+    for line in res.stdout.splitlines():
+        flag, _, rest = line.partition("\t")
+        name = rest.split("\t", 1)[0].rpartition(":refs/tags/")[2]
+        if name in names:
+            (rejected if flag == "!" else pushed).append(name)
+    if res.returncode != 0 and not rejected:
+        raise RuntimeError((res.stderr or res.stdout)[-400:])
+    return pushed, rejected
+
+
+def copy_tags(cwd, upstream, remote, roots, out, dry_run=False, repo=REPO_DEFAULT,
+              state=workflow_state):
+    """Copy the Nous release tags fork main (or the sync's cutoff) already contains."""
+    upstream_tags = remote_release_tags(cwd, upstream)
+    planned, pending, differs = plan_tags(cwd, upstream_tags, remote_release_tags(cwd, remote), roots)
+    unsafe = unsafe_tags(cwd, repo, upstream_tags, planned, state)
+    copy = [name for name in planned if name not in unsafe]
+    fields = {"pending": pending, "differs": differs, "planned": planned,
+              "unsafe": [{"tag": name, "reason": why} for name, why in unsafe.items()]}
+    if dry_run or not copy:
+        write_result(out, status="dry_run" if dry_run else ("held" if unsafe else "none"),
+                     copied=[], **fields)
+        return 1 if unsafe and not dry_run else 0
+    git(cwd, "fetch", "--no-tags", "--quiet", upstream,
+        *[f"refs/tags/{name}:{NOUS_TAG_NS}{name}" for name in copy])
+    # Nous moved a tag between the listing and the fetch: copy only what was checked.
+    moved = [name for name in copy if git(cwd, "rev-parse", NOUS_TAG_NS + name) != upstream_tags[name][0]]
+    pushed, rejected = push_tags(cwd, remote, [name for name in copy if name not in moved])
+    status = "rejected" if rejected or moved else ("held" if unsafe else "copied")
+    write_result(out, status=status, copied=pushed, rejected=rejected + moved, **fields)
+    return 0 if status == "copied" else 1
 
 
 def pr_body(result, run_url, repo_url="https://github.com/NousResearch/hermes-agent"):
@@ -494,6 +688,7 @@ def build_result(art, merge_job, plugins_job, publish_job, run_url):
     merge = load_artifact_json(art, "merge.json", required=merge_job == "success")
     plugins = load_artifact_json(art, "plugins.json", required=False)
     publish = load_artifact_json(art, "publish.json", required=False)
+    tags = load_artifact_json(art, "tags.json", required=False)
     status = merge.get("status") or "error"
     if status == "ready":
         if plugins_job != "success":
@@ -506,7 +701,7 @@ def build_result(art, merge_job, plugins_job, publish_job, run_url):
             "new_workflows": merge.get("new_workflows", []),
             "fork_copies_to_review": merge.get("fork_copies_to_review", []),
             "needs_ci_reviewed": merge.get("needs_ci_reviewed", []),
-            "pr": publish.get("pr"), "plugins": plugins}
+            "pr": publish.get("pr"), "plugins": plugins, "tags": tags}
 
 
 def result_summary(result):
@@ -571,6 +766,15 @@ def main(argv=None):
     f.add_argument("--armed", required=True)
     f.add_argument("--waited", required=True)
     f.add_argument("--out", required=True)
+    t = sub.add_parser("copy-tags")
+    t.add_argument("--cwd", default=".")
+    t.add_argument("--upstream", required=True)
+    t.add_argument("--remote", default="origin")
+    t.add_argument("--repo", default=REPO_DEFAULT)
+    t.add_argument("--root", action="append", required=True,
+                   help="a commit whose history may hold a copied tag (repeatable)")
+    t.add_argument("--out", required=True)
+    t.add_argument("--dry-run", action="store_true")
     r = sub.add_parser("build-result")
     r.add_argument("--art", required=True)
     r.add_argument("--merge-job", required=True)
@@ -616,6 +820,16 @@ def _cmd_wait_merge(args):
     return 0
 
 
+def _cmd_copy_tags(args):
+    try:
+        return copy_tags(args.cwd, args.upstream, args.remote, args.root, args.out, args.dry_run,
+                         args.repo)
+    except Exception as exc:  # health: allow BLE001 -- report boundary: the result artifact must say why
+        traceback.print_exc()
+        write_result(args.out, status="error", reason=_poll_error(exc))
+        return 1
+
+
 def _cmd_finalize(args):
     finalize(args.repo, args.pr, args.head, args.armed, args.waited, args.out)
     return 0
@@ -629,6 +843,7 @@ _COMMANDS = {
     "arm": _cmd_arm,
     "wait-merge": _cmd_wait_merge,
     "finalize": _cmd_finalize,
+    "copy-tags": _cmd_copy_tags,
     "build-result": _cmd_build_result,
 }
 
