@@ -952,9 +952,11 @@ def _project_for_display(messages: list, *, home=None, inline_images: bool = Tru
                 return {**message, "content": _coerce_message_text(message["content"], image_urls=False)}
             return message
 
+    from session_rules.voice_transcripts import without_voice_transcript
+
     projected_messages = []
     for message in messages:
-        message = _with_tool_call_labels(message)
+        message = _with_tool_call_labels(without_voice_transcript(message))  # model-only speech stays off display
         if message.get("role") == "session_meta" and message.get("display_kind") == "kanban_checkpoint":
             message = {**message, "role": "system"}
         if coerce is not None:
