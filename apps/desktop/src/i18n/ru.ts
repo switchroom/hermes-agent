@@ -3217,6 +3217,9 @@ export const ruOverrides = {
       goalDoneTurns: turns => `${turns} ходов`,
       goalTurn: turn => `Ход ${turn}`,
       goalActions: 'Действия с целью',
+      copyGoal: 'Копировать цель',
+      editGoal: 'Изменить цель',
+      stopGoal: 'Остановить цель',
       viewDetails: 'Подробнее',
       addCriterion: 'Добавить критерий',
       addCriterionDialogTitle: 'Добавить критерий',
@@ -3974,6 +3977,7 @@ export const ruOverrides = {
     zoneMenuLabel: title => `Параметры зоны для ${title}`,
     lastTabKeptTitle: 'Последняя вкладка остаётся',
     resizePanes: 'Изменить размер панелей',
+    closePane: 'Закрыть панель и сохранить вкладки',
     lastTabKeptBody:
       'В этой зоне нужна хотя бы одна видимая вкладка. Сначала покажите другую вкладку или сверните всю боковую панель.',
     toggleStripTab: title => `Переключить вкладку ${title}`,
@@ -4370,6 +4374,7 @@ export const ruOverrides = {
     editTurnUnavailable: 'Этого хода больше нет в истории сервера (возможно, он был сжат).',
     resumeFailed: 'Возобновление не удалось',
     machineUnreachable: machine => (machine ? `Нет связи с ${machine}` : 'Нет связи с машиной'),
+    chatUpdatesPaused: 'Обновления и отправка приостановлены',
     sessionReconnectFailed: 'Не удалось переподключиться к этому сеансу',
     resumeStrandedTitle: 'Не удалось загрузить этот сеанс',
     resumeStrandedBody:

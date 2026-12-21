@@ -359,9 +359,10 @@ def test_fork_image_workflow_gates_build_and_publish_on_the_docker_lane():
     assert detect["outputs"] == {"docker": "${{ steps.classify.outputs.docker }}"}
     assert detect["permissions"] == {"contents": "read"}
     assert [s.get("uses") for s in detect["steps"]][1] == "./.github/actions/fork-detect-changes"
-    for job in ("preflight", "publish"):
-        assert wf["jobs"][job]["needs"] == "detect"
+    for job in ("preflight", "publish", "queue-build", "prebuilt"):
+        assert "detect" in wf["jobs"][job]["needs"]
         assert wf["jobs"][job]["if"].lstrip().startswith("needs.detect.outputs.docker == 'true' &&")
+    assert "needs.detect.outputs.docker == 'true' &&" in wf["jobs"]["promote"]["if"]
     # detect must not gain registry or attestation rights.
     text = (ROOT / ".github/workflows/fork-agent-image.yml").read_text(encoding="utf-8")
     detect_block = text.split("\n  detect:\n", 1)[1].split("\n  preflight:\n", 1)[0]

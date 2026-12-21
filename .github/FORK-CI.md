@@ -12,7 +12,8 @@ with `python3 scripts/ci/disable_fork_upstream_workflows.py` (needs `gh` admin).
 | `workflows/fork-ci.yml` | The orchestrator (`Fork CI`). Replaces upstream `ci.yaml`. Required checks `All required checks pass` and `Image required checks pass` come from here. |
 | `workflows/fork-label-rerun.yml` | `ci-reviewed` label rerun. Replaces upstream `label-rerun.yml`. |
 | `workflows/fork-lint-baseline.yml` | Saves the main lint baseline cache on every main push (the lint lane may be skipped on a reused push). |
-| `workflows/fork-agent-image.yml` | Build, scan, gate, publish and attest the Agent image. |
+| `workflows/fork-agent-image.yml` | Build, scan, gate, publish and attest the Agent image. The merge queue builds and scans it; the push promotes that digest (`scripts/ci/fork_image_prebuild.py`). |
+| `workflows/fork-agent-image-cache.yml` | Refreshes main's Docker layer cache for the queue build; publishes nothing. |
 | `workflows/release-handoff.yml` | Opens the Fleet pin PR from the published manifest; a 10-minute catch-up re-runs a handoff that gave up. |
 | `workflows/review-labels.yml`, `installer-tests.yml`, `test-durations-merge.yml` | Fork review gate, installer tests, duration cache merge. |
 | `scripts/ci/ci_policy.py`, `fork_push_reuse.py`, ... | Selection policy and the merge-queue proof lookup. |
@@ -74,6 +75,13 @@ under most PRs, 2 of 13 queue runs would have reused. The four entries queued al
 December all had the PR's tree; three changed nothing under `.github/` (the fourth was a Nous sync,
 which always runs in full).
 
+The image is built in the merge queue, beside the queue's Fork CI (`queue-build` in
+`fork-agent-image.yml`). It pushes a candidate tag only after the queue CI proof of its exact
+commit; on the push, `promote` tags, attests and hands off that digest instead of building again.
+Before, the push build took 6 to 16 minutes after the merge (and queued behind the previous
+publish); promotion takes about a minute once the queue build has pushed. Without a green queue
+build the push builds as before.
+
 Release Handoff starts about 1 s after the image run completes. Its writer job (`pin-fleet`,
 `open-agent-pin-pr.py --phase open`) now returns once the pin is armed, after closing an older open pin
 the new revision contains unless that pin is queued (an armed green pin gets a bounded wait and a
@@ -89,7 +97,7 @@ upstream file stays byte-identical to Nous, so a Nous sync cannot conflict in it
 
 | Upstream file (untouched) | Fork copy (what runs here) | What the copy carries |
 |---|---|---|
-| `workflows/tests.yml` | `workflows/fork-tests.yml` | Hosted runners, 16 slices, duration-cache slicing, upgrade partitions, nightly cache refresh. |
+| `workflows/tests.yml` | `workflows/fork-tests.yml` | Hosted runners, 16 slices, duration-cache slicing, upgrade partitions, nightly cache refresh, one quiet re-run of a failed slice's failing files (`scripts/ci/fork_rerun_failed_tests.py`). |
 | `workflows/js-tests.yml` | `workflows/fork-js-tests.yml` | `checks` + three `ui` shards on 4-core runners, two-process cap, Nous-sync lint base. |
 | `workflows/lint.yml` | `workflows/fork-lint.yml` | Hosted runner; the ratchet runs `python scripts/check` with `CI_PR_HEAD_REPOSITORY`. |
 | `workflows/repo-guards.yml` | `workflows/fork-repo-guards.yml` | Hosted runner, `critical_findings` output for the review gate, install-hook scan, instruction-file guard. |
