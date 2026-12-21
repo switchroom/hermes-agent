@@ -119,7 +119,7 @@ def test_hf654_human_steps_after_a_merged_pr_never_park_or_triage(kanban_home, g
     operator unblocks it from triage, and the guard must not re-block it."""
     calls, spawn = _spawned()
     github[1101] = True
-    pr = "https://github.com/mekenthompson/hermes-fleet-private/pull/1101"
+    pr = "https://github.com/example/private-fleet/pull/1101"
     with kbc.connect() as conn:
         tid = kb.create_task(conn, title="move gymbro", assignee="dev")
         kb.claim_task(conn, tid)

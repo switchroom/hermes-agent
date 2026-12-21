@@ -141,7 +141,8 @@ def try_merge(cwd, cutoff, out, message):
         return write_result(out, status="noop", commits=0, **meta)
     commits = int(git(cwd, "rev-list", "--count", f"{base}..{cutoff}"))
     meta["commits"] = commits
-    merged = run(["git", "-c", "user.name=Ken Thompson", "-c", "user.email=me@kenthompson.com.au",
+    merged = run(["git", "-c", "user.name=github-actions[bot]", "-c",
+                  "user.email=41898282+github-actions[bot]@users.noreply.github.com",
                   "merge", "--no-edit", "-m", message, cutoff], cwd=cwd, check=False)
     if merged.returncode != 0:
         files = git(cwd, "diff", "--name-only", "--diff-filter=U", check=False).splitlines()
@@ -438,7 +439,7 @@ def pr_body(result, run_url, repo_url="https://github.com/NousResearch/hermes-ag
         f"Cutoff SHA frozen at run start: `{result['cutoff']}`.\n"
         "Clean merge, no conflicts. Lands through the merge queue as a merge commit "
         "(the queue merges with MERGE).\n\n"
-        f"Run: {run_url}\n\nAuthor: Ken Thompson.\n"
+        f"Run: {run_url}\n\nOpened by the fork-nous-sync workflow.\n"
     ) + _label_note(result.get("needs_ci_reviewed") or []) + _copies_note(
         result.get("fork_copies_to_review") or [])
 

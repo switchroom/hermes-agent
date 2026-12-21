@@ -412,6 +412,19 @@ class WorkflowTests(unittest.TestCase):
 
         return yaml.safe_load(self.text)["jobs"]
 
+    def test_sync_names_no_person_or_private_repo(self):
+        # Public repo: the private plugin repo comes from a masked secret, and the merge commit
+        # and PR body carry the bot, never a person.
+        self.assertIn("PRIVATE_FLEET_REPO: ${{ secrets.PRIVATE_FLEET_REPO }}", self.text)
+        self.assertIn("@github.com/${PRIVATE_FLEET_REPO}.git", self.text)
+        self.assertNotIn("vars.PRIVATE_FLEET_REPO", self.text)
+        source = (ROOT / "scripts/ci/fork_nous_sync.py").read_text(encoding="utf-8")
+        self.assertIn('"user.name=github-actions[bot]"', source)
+        self.assertIn("user.email=41898282+github-actions[bot]@users.noreply.github.com", source)
+        for text in (self.text, source):
+            self.assertNotRegex(text, r"user\.email[ =]\"?(?![\"]|41898282\+github-actions)")
+            self.assertNotIn("Author: ", text)
+
     def test_helper_checkouts_never_land_on_a_tracked_path(self):
         # A sparse checkout also writes the repo's root files into its path, so a helper checked
         # out over a tracked directory (it once used tools/) dirties the tree under test and

@@ -91,8 +91,8 @@ jobs:
         run: |
           set -euo pipefail
           echo /.nous-sync-helper/ >> .git/info/exclude
-          git config user.name "Ken Thompson"
-          git config user.email "me@kenthompson.com.au"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --no-tags "$UPSTREAM_URL" "refs/heads/${UPSTREAM_REF}:refs/remotes/upstream/sync-cutoff"
           CUTOFF=$(git rev-parse refs/remotes/upstream/sync-cutoff)
           # The cutoff SHA is fixed here; later upstream pushes do not move it.
@@ -163,10 +163,18 @@ jobs:
         id: private
         env:
           PRIVATE_READ_TOKEN: ${{ secrets.PRIVATE_FLEET_READ_TOKEN }}
+          # owner/name of the private plugin repository. A secret, not a variable: this public file
+          # and the public run logs (which print a step's env, unmasked for variables) never name
+          # it. Unset while the token is set fails the step (never a silent skip).
+          PRIVATE_FLEET_REPO: ${{ secrets.PRIVATE_FLEET_REPO }}
         run: |
           set -euo pipefail
           if [ -z "$PRIVATE_READ_TOKEN" ]; then echo "present=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git clone --quiet --depth 1 "https://x-access-token:${PRIVATE_READ_TOKEN}@github.com/mekenthompson/hermes-fleet-private.git" "$RUNNER_TEMP/private"
+          if ! [[ "$PRIVATE_FLEET_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::the PRIVATE_FLEET_REPO secret must be set to owner/name of the private plugin repository"
+            exit 1
+          fi
+          git clone --quiet --depth 1 "https://x-access-token:${PRIVATE_READ_TOKEN}@github.com/${PRIVATE_FLEET_REPO}.git" "$RUNNER_TEMP/private"
           echo "present=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0

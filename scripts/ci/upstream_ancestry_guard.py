@@ -45,7 +45,7 @@ _SHA = r"(?P<sha>[0-9a-f]{7,40})"
 _SYNC_TITLES = tuple(re.compile(pattern) for pattern in (
     # scripts/ci/fork_nous_sync.py (fork-nous-sync.yml)
     rf"^Align with Nous main {_SHA} \(Nous upstream sync, automated\)(?: \(#\d+\))?$",
-    # hermes-fleet-private scripts/reconcile-nous-upstream.py
+    # the private fleet repository's reconcile-nous-upstream script
     rf"^chore\(core\): reconcile Nous upstream {_SHA}(?: \(#\d+\))?$",
     # conflict-resolved alignment on a house/reconcile-nous-<sha> branch
     rf"^Nous alignment: merge NousResearch main {_SHA}(?: \(#\d+\))?$",
