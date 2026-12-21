@@ -412,6 +412,28 @@ class WorkflowTests(unittest.TestCase):
 
         return yaml.safe_load(self.text)["jobs"]
 
+    def test_helper_checkouts_never_land_on_a_tracked_path(self):
+        # A sparse checkout also writes the repo's root files into its path, so a helper checked
+        # out over a tracked directory (it once used tools/) dirties the tree under test and
+        # every merge touching those files fails with "local changes would be overwritten".
+        tracked = set(subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True,
+                                     text=True, check=True).stdout.splitlines())
+        tops = {p.split("/", 1)[0] for p in tracked}
+        seen = 0
+        for name, job in self.jobs().items():
+            for step in job.get("steps", []):
+                path = (step.get("with") or {}).get("path", "")
+                if not str(step.get("uses", "")).startswith("actions/checkout@") or not path:
+                    continue
+                seen += 1
+                top = str(path).strip("/").split("/", 1)[0]
+                self.assertFalse(top in tops, f"{name}: helper checkout path {path!r} is tracked")
+                if top != ".nous-sync-helper":
+                    continue
+                for run in (s.get("run", "") for s in job["steps"]):
+                    self.assertNotIn("$GITHUB_WORKSPACE/tools/", run)
+        self.assertGreaterEqual(seen, 1)
+
     def test_tags_are_copied_before_the_sync_pr_opens_and_never_hold_it_back(self):
         # The queue build of the sync commit stamps the version from the tags it can reach, so
         # they must exist before the PR is queued; a failed copy must not stop the merge.
