@@ -40,7 +40,8 @@ A tag push runs the workflows of the tagged commit's own tree (the Nous tree), a
 that pushes does start workflows. So before the push every planned tag's tree is read: a workflow
 there that a tag push or tag creation would start holds the tag back (``unsafe``) unless the fork
 has that workflow disabled. A workflow the fork has not registered cannot be disabled, so it
-holds the tag too, and so does any read, parse or API error.
+holds the tag too, and so does any read, parse or API error, and any entry in the workflow
+directory that is not a regular .yml/.yaml file (Markdown aside).
 
 A ready result lists ``needs_ci_reviewed``: why CI will require the ``ci-reviewed`` label
 on the sync PR, worked out by running the merged file list through the CI policy itself
@@ -60,6 +61,7 @@ import sys
 import time
 import traceback
 from pathlib import Path
+from urllib.parse import quote
 
 REPO_DEFAULT = "switchroom/hermes-agent"
 CHECK_NAME = "All required checks pass"
@@ -309,24 +311,49 @@ def fires_on_tags(on):
     push = on["push"]
     if not isinstance(push, dict):
         return True
-    return "tags" in push or "tags-ignore" in push or not ({"branches", "branches-ignore"} & set(push))
+    # A bare ``branches:`` key (null) filters nothing. A tags key fires whatever its value.
+    branch_filters = {key for key in ("branches", "branches-ignore") if push.get(key) is not None}
+    return "tags" in push or "tags-ignore" in push or not branch_filters
+
+
+_REGULAR_FILE_MODES = ("100644", "100755")
+
+
+def _workflow_entries(cwd, commit):
+    """``[(mode, type, object, name)]`` for ``commit``'s workflow directory, ``[]`` when the tree
+    has none. Raises when the commit or its tree is missing: never read as "no workflows"."""
+    git(cwd, "cat-file", "-e", f"{commit}^{{tree}}")
+    tree = f"{commit}:{WORKFLOW_DIR}"
+    kind = run(["git", "cat-file", "-t", tree], cwd=cwd, check=False)
+    if kind.returncode != 0:
+        return []
+    if kind.stdout.strip() != "tree":
+        raise ValueError(f"{WORKFLOW_DIR} is a {kind.stdout.strip()}, not a directory")
+    # -z: names come raw, never C-quoted (a quoted "caf\303\251.yml" would not end in .yml).
+    listing = run(["git", "ls-tree", "-z", tree], cwd=cwd).stdout
+    entries = []
+    for record in filter(None, listing.split("\0")):
+        meta, _, name = record.partition("\t")
+        mode, kind_, obj = meta.split(" ")
+        entries.append((mode, kind_, obj, name))
+    return entries
 
 
 def tag_triggered_workflows(cwd, commit):
-    """Workflow files in ``commit``'s tree that a tag pointing at it would start. Raises when a
-    file cannot be read or parsed: the caller holds the tag."""
+    """Workflow files in ``commit``'s tree that a tag pointing at it would start. Raises when an
+    entry cannot be read, parsed or ruled out: the caller holds the tag."""
     import yaml
 
-    tree = f"{commit}:{WORKFLOW_DIR}"
-    if run(["git", "cat-file", "-e", tree], cwd=cwd, check=False).returncode != 0:
-        return []
     firing = []
-    for name in git(cwd, "ls-tree", "--name-only", tree).splitlines():
-        if not name.endswith((".yml", ".yaml")):
-            continue
-        data = yaml.safe_load(git(cwd, "cat-file", "blob", f"{tree}/{name}"))
+    for mode, kind, obj, name in _workflow_entries(cwd, commit):
+        regular = kind == "blob" and mode in _REGULAR_FILE_MODES
+        if regular and name.lower().endswith(".md"):
+            continue  # inert: GitHub reads only .yml and .yaml files as workflows
+        if not regular or not name.lower().endswith((".yml", ".yaml")):
+            raise ValueError(f"{WORKFLOW_DIR}/{name!r} ({mode} {kind}) is not a regular workflow file")
+        data = yaml.safe_load(git(cwd, "cat-file", "blob", obj))
         if not isinstance(data, dict):
-            raise ValueError(f"{name} is not a workflow mapping")
+            raise ValueError(f"{name!r} is not a workflow mapping")
         # YAML 1.1 reads a bare ``on`` key as True.
         if fires_on_tags(data[True] if True in data else data.get("on")):
             firing.append(name)
@@ -335,7 +362,7 @@ def tag_triggered_workflows(cwd, commit):
 
 def workflow_state(repo, name):
     """The fork's state for one workflow file, ``unregistered`` on a 404. Raises on other errors."""
-    res = gh(["api", f"repos/{repo}/actions/workflows/{name}"], check=False)
+    res = gh(["api", f"repos/{repo}/actions/workflows/{quote(name, safe='')}"], check=False)
     if res.returncode != 0:
         if "HTTP 404" in (res.stderr or ""):
             return "unregistered"

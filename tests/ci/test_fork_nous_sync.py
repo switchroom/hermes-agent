@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SYNC = runpy.run_path(str(ROOT / "scripts/ci/fork_nous_sync.py"))
 WORKFLOW = ROOT / ".github/workflows/fork-nous-sync.yml"
@@ -494,7 +496,7 @@ class CopyTagsTests(unittest.TestCase):
 
     def tag_with_workflow(self, text, name="release.yml"):
         """A Nous commit carrying one workflow, tagged v1.1.0, and in the cutoff's history."""
-        (self.up / ".github/workflows").mkdir(parents=True, exist_ok=True)
+        (self.up / ".github/workflows" / name).parent.mkdir(parents=True, exist_ok=True)
         (self.up / ".github/workflows" / name).write_text(text)
         g(self.up, "add", "-A")
         g(self.up, "commit", "-qm", "workflow")
@@ -503,8 +505,10 @@ class CopyTagsTests(unittest.TestCase):
         g(self.work, "fetch", "-q", "--no-tags", str(self.up), commit)
         return ("refs/remotes/origin/main", commit)
 
-    def guard(self, state_of, text="on:\n  push:\n    tags: ['v*']\njobs: {}\n"):
-        roots = self.tag_with_workflow(text)
+    TAG_WORKFLOW = "on:\n  push:\n    tags: ['v*']\njobs: {}\n"
+
+    def guard(self, state_of, text=TAG_WORKFLOW, name="release.yml"):
+        roots = self.tag_with_workflow(text, name)
         asked = []
 
         def state(repo, name):
@@ -565,6 +569,38 @@ class CopyTagsTests(unittest.TestCase):
         finally:
             g_["gh"] = saved
 
+    def test_a_non_ascii_workflow_name_is_read_not_skipped(self):
+        # ls-tree without -z C-quotes it ("caf\303\251.yml"), which no longer ends in .yml.
+        rc, res, asked = self.guard("unregistered", name="café.yml")
+        self.assertEqual((rc, asked), (1, [("o/fork", "café.yml")]))
+        self.assertEqual(res["unsafe"][0]["reason"], "would start café.yml (unregistered)")
+        self.assertEqual(self.fork_tag("v1.1.0"), "")
+
+    def test_an_upper_case_suffix_is_still_a_workflow(self):
+        rc, res, asked = self.guard("unregistered", name="r.YML")
+        self.assertEqual(res["unsafe"][0]["reason"], "would start r.YML (unregistered)")
+        self.assertEqual((rc, asked), (1, [("o/fork", "r.YML")]))
+        self.assertEqual(self.fork_tag("v1.1.0"), "")
+
+    def test_an_entry_that_is_not_a_workflow_file_holds_the_tag(self):
+        for name in ("notes.txt", "nested/inner.yml"):
+            with self.subTest(name=name):
+                self.setUp()
+                rc, res, asked = self.guard(RuntimeError("never asked"), name=name)
+                self.assertEqual((rc, asked), (1, []))
+                self.assertIn("is not a regular workflow file", res["unsafe"][0]["reason"])
+                self.assertEqual(self.fork_tag("v1.1.0"), "")
+
+    def test_markdown_beside_the_workflows_is_inert(self):
+        rc, res, asked = self.guard(RuntimeError("never asked"), text="# Workflows\n", name="README.md")
+        self.assertEqual((rc, asked, res["unsafe"]), (0, [], []))
+        self.assertIn("v1.1.0", res["copied"])
+
+    def test_a_missing_commit_is_never_read_as_no_workflows(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            SYNC["tag_triggered_workflows"](str(self.work), "f" * 40)
+        self.assertEqual(SYNC["tag_triggered_workflows"](str(self.work), self.c[1]), [])
+
     def test_a_branch_only_workflow_needs_no_lookup(self):
         rc, res, asked = self.guard(RuntimeError("never asked"),
                                     text="on:\n  push:\n    branches: [main]\n  pull_request:\njobs: {}\n")
@@ -619,6 +655,38 @@ class CopyTagsTests(unittest.TestCase):
         rc, res = self.copy(dry_run=True)
         self.assertEqual((rc, res["status"], res["planned"]), (0, "dry_run", ["v1.0.1"]))
         self.assertEqual(g(self.fork, "tag", "--list").split(), ["v1.0.0"])
+
+
+FIRES_ON_TAGS = [
+    ("on: push", True),
+    ("on: [push, create]", True),
+    ("on: create", True),
+    ("on:\n  push:\n    paths: ['src/**']", True),
+    ("on:\n  push:\n    tags: ['v*']", True),
+    ("on:\n  push:\n    branches: [main]\n    tags-ignore: ['x*']", True),
+    ("on:\n  push:\n    branches: [main]", False),
+    ("on:\n  push:\n    branches-ignore: [wip]", False),
+    ("on:\n  push:\n    branches:", True),
+    ("on:\n  push:", True),
+    ("on:\n  push: null\n  pull_request:", True),
+    ('"on":\n  push:\n    branches: [main]', False),
+    ('"on": [push]', True),
+    ("on:\n  pull_request:\n  workflow_dispatch:", False),
+]
+
+
+@pytest.mark.parametrize(("text", "fires"), FIRES_ON_TAGS)
+def test_fires_on_tags(text, fires):
+    import yaml
+
+    data = yaml.safe_load(text)
+    on = data[True] if True in data else data["on"]  # an unquoted on parses as True
+    assert SYNC["fires_on_tags"](on) is fires
+
+
+def test_a_workflow_without_on_is_unreadable():
+    with pytest.raises(ValueError):
+        SYNC["fires_on_tags"](None)
 
 
 class BuildResultTests(unittest.TestCase):
