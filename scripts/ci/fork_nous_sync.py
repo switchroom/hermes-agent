@@ -36,7 +36,13 @@ cutoff's (what the sync PR brings in). The tag object is pushed as Nous made it,
 an existing fork tag is never moved, one that differs from Nous is only reported. It runs before
 the sync PR opens, so the queue build of the sync commit already sees the tags.
 
-A ready result lists ``needs_ci_reviewed``:why CI will require the ``ci-reviewed`` label
+A tag push runs the workflows of the tagged commit's own tree (the Nous tree), and the App token
+that pushes does start workflows. So before the push every planned tag's tree is read: a workflow
+there that a tag push or tag creation would start holds the tag back (``unsafe``) unless the fork
+has that workflow disabled. A workflow the fork has not registered cannot be disabled, so it
+holds the tag too, and so does any read, parse or API error.
+
+A ready result lists ``needs_ci_reviewed``: why CI will require the ``ci-reviewed`` label
 on the sync PR, worked out by running the merged file list through the CI policy itself
 (fork_classify_changes + ci_policy.selected_jobs). Usual reasons: 300 or more changed
 files (CI treats the list as unknown), a .pth file, the MCP catalog, or a .github/ file
@@ -287,6 +293,76 @@ def plan_tags(cwd, upstream_tags, fork_tags, roots):
     return copy, pending, differs
 
 
+def fires_on_tags(on):
+    """Whether a workflow's ``on:`` starts it on a tag push or tag creation: push with tags or
+    tags-ignore, a push with no branch filter (that also fires on tags) or ``create``."""
+    if isinstance(on, str):
+        on = [on]
+    if isinstance(on, list):
+        on = dict.fromkeys(on)
+    if not isinstance(on, dict):
+        raise ValueError(f"unreadable on: {on!r}")
+    if "create" in on:
+        return True
+    if "push" not in on:
+        return False
+    push = on["push"]
+    if not isinstance(push, dict):
+        return True
+    return "tags" in push or "tags-ignore" in push or not ({"branches", "branches-ignore"} & set(push))
+
+
+def tag_triggered_workflows(cwd, commit):
+    """Workflow files in ``commit``'s tree that a tag pointing at it would start. Raises when a
+    file cannot be read or parsed: the caller holds the tag."""
+    import yaml
+
+    tree = f"{commit}:{WORKFLOW_DIR}"
+    if run(["git", "cat-file", "-e", tree], cwd=cwd, check=False).returncode != 0:
+        return []
+    firing = []
+    for name in git(cwd, "ls-tree", "--name-only", tree).splitlines():
+        if not name.endswith((".yml", ".yaml")):
+            continue
+        data = yaml.safe_load(git(cwd, "cat-file", "blob", f"{tree}/{name}"))
+        if not isinstance(data, dict):
+            raise ValueError(f"{name} is not a workflow mapping")
+        # YAML 1.1 reads a bare ``on`` key as True.
+        if fires_on_tags(data[True] if True in data else data.get("on")):
+            firing.append(name)
+    return firing
+
+
+def workflow_state(repo, name):
+    """The fork's state for one workflow file, ``unregistered`` on a 404. Raises on other errors."""
+    res = gh(["api", f"repos/{repo}/actions/workflows/{name}"], check=False)
+    if res.returncode != 0:
+        if "HTTP 404" in (res.stderr or ""):
+            return "unregistered"
+        raise RuntimeError((res.stderr or res.stdout or "gh api failed")[-300:])
+    return json.loads(res.stdout)["state"]
+
+
+def unsafe_tags(cwd, repo, upstream_tags, names, state=workflow_state):
+    """{tag: why} for the planned tags whose push would start a workflow on the fork. Only a
+    disabled workflow is safe; a check that fails holds the tag (fail closed)."""
+    held, states = {}, {}
+    for name in names:
+        try:
+            blocking = []
+            for workflow in tag_triggered_workflows(cwd, upstream_tags[name][1]):
+                if workflow not in states:
+                    states[workflow] = state(repo, workflow)
+                if not states[workflow].startswith("disabled_"):
+                    blocking.append(f"{workflow} ({states[workflow]})")
+        except Exception as exc:  # health: allow BLE001 -- fail closed: an unchecked tag is never pushed
+            held[name] = f"could not check its workflows: {_poll_error(exc)}"
+            continue
+        if blocking:
+            held[name] = "would start " + ", ".join(blocking)
+    return held
+
+
 def push_tags(cwd, remote, names):
     """Push fetched Nous tags as new fork tags. No force: git refuses to replace an existing tag."""
     if not names:
@@ -304,22 +380,27 @@ def push_tags(cwd, remote, names):
     return pushed, rejected
 
 
-def copy_tags(cwd, upstream, remote, roots, out, dry_run=False):
+def copy_tags(cwd, upstream, remote, roots, out, dry_run=False, repo=REPO_DEFAULT,
+              state=workflow_state):
     """Copy the Nous release tags fork main (or the sync's cutoff) already contains."""
     upstream_tags = remote_release_tags(cwd, upstream)
-    copy, pending, differs = plan_tags(cwd, upstream_tags, remote_release_tags(cwd, remote), roots)
-    fields = {"pending": pending, "differs": differs, "planned": copy}
+    planned, pending, differs = plan_tags(cwd, upstream_tags, remote_release_tags(cwd, remote), roots)
+    unsafe = unsafe_tags(cwd, repo, upstream_tags, planned, state)
+    copy = [name for name in planned if name not in unsafe]
+    fields = {"pending": pending, "differs": differs, "planned": planned,
+              "unsafe": [{"tag": name, "reason": why} for name, why in unsafe.items()]}
     if dry_run or not copy:
-        write_result(out, status="dry_run" if dry_run else "none", copied=[], **fields)
-        return 0
+        write_result(out, status="dry_run" if dry_run else ("held" if unsafe else "none"),
+                     copied=[], **fields)
+        return 1 if unsafe and not dry_run else 0
     git(cwd, "fetch", "--no-tags", "--quiet", upstream,
         *[f"refs/tags/{name}:{NOUS_TAG_NS}{name}" for name in copy])
     # Nous moved a tag between the listing and the fetch: copy only what was checked.
     moved = [name for name in copy if git(cwd, "rev-parse", NOUS_TAG_NS + name) != upstream_tags[name][0]]
     pushed, rejected = push_tags(cwd, remote, [name for name in copy if name not in moved])
-    write_result(out, status="rejected" if rejected or moved else "copied", copied=pushed,
-                 rejected=rejected + moved, **fields)
-    return 1 if rejected or moved else 0
+    status = "rejected" if rejected or moved else ("held" if unsafe else "copied")
+    write_result(out, status=status, copied=pushed, rejected=rejected + moved, **fields)
+    return 0 if status == "copied" else 1
 
 
 def pr_body(result, run_url, repo_url="https://github.com/NousResearch/hermes-agent"):
@@ -662,6 +743,7 @@ def main(argv=None):
     t.add_argument("--cwd", default=".")
     t.add_argument("--upstream", required=True)
     t.add_argument("--remote", default="origin")
+    t.add_argument("--repo", default=REPO_DEFAULT)
     t.add_argument("--root", action="append", required=True,
                    help="a commit whose history may hold a copied tag (repeatable)")
     t.add_argument("--out", required=True)
@@ -713,10 +795,11 @@ def _cmd_wait_merge(args):
 
 def _cmd_copy_tags(args):
     try:
-        return copy_tags(args.cwd, args.upstream, args.remote, args.root, args.out, args.dry_run)
+        return copy_tags(args.cwd, args.upstream, args.remote, args.root, args.out, args.dry_run,
+                         args.repo)
     except Exception as exc:  # health: allow BLE001 -- report boundary: the result artifact must say why
         traceback.print_exc()
-        write_result(args.out, status="error", detail=_poll_error(exc))
+        write_result(args.out, status="error", reason=_poll_error(exc))
         return 1
 
 

@@ -433,23 +433,26 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("args+=(--dry-run)", copy["run"])
         self.assertEqual(steps["Mint an App token for the tag push"]["if"], "inputs.dry_run != true")
 
-    def test_no_enabled_workflow_fires_on_a_tag_push(self):
-        # The sync pushes tags with an App token, which does start workflows. Every workflow a tag
-        # push or tag creation would start must be one the fork disables.
+    def test_this_trees_tag_triggered_workflows_are_all_on_the_disabled_list(self):
+        """A drift alarm for this tree only. It proves nothing about a tag push at run time:
+        that runs the tagged Nous tree, which copy-tags checks against the live workflow state
+        (CopyTagsTests)."""
         import yaml
 
         disabled = SYNC["disabled_names"]()
-        firing = []
-        for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            on = yaml.safe_load(path.read_text(encoding="utf-8")).get(True)
-            events = on if isinstance(on, dict) else {e: None for e in ([on] if isinstance(on, str) else on)}
-            push = events.get("push", False)
-            on_tags = "create" in events or (push is not False and (
-                not isinstance(push, dict) or "tags" in push or "tags-ignore" in push
-                or not ({"branches", "branches-ignore"} & set(push))))
-            if on_tags and path.name not in disabled:
-                firing.append(path.name)
+        firing = [path.name for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))
+                  if SYNC["fires_on_tags"](yaml.safe_load(path.read_text(encoding="utf-8")).get(True))
+                  and path.name not in disabled]
         self.assertEqual(firing, [])
+
+    def test_tags_job_reads_workflow_state_with_the_job_token(self):
+        tags = self.jobs()["tags"]
+        self.assertEqual(tags["permissions"], {"contents": "read", "actions": "read"})
+        copy = next(s for s in tags["steps"] if s.get("name") == "Copy the tags")
+        self.assertEqual(copy["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertIn('--repo "$REPO"', copy["run"])
+        record = next(s for s in tags["steps"] if s.get("name") == "Record a failure before the copy")
+        self.assertEqual(record["if"], "failure()")
 
 
 class CopyTagsTests(unittest.TestCase):
@@ -481,12 +484,97 @@ class CopyTagsTests(unittest.TestCase):
         g(self.work, "fetch", "-q", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main",
           "+refs/tags/*:refs/fork-tags/*")
 
-    def copy(self, roots=("refs/remotes/origin/main",), dry_run=False):
-        rc = SYNC["copy_tags"](str(self.work), str(self.up), "origin", list(roots), str(self.out), dry_run)
+    def copy(self, roots=("refs/remotes/origin/main",), dry_run=False, state=None):
+        def no_api(repo, name):
+            raise AssertionError(f"unexpected workflow lookup: {name}")
+
+        rc = SYNC["copy_tags"](str(self.work), str(self.up), "origin", list(roots), str(self.out),
+                               dry_run, repo="o/fork", state=state or no_api)
         return rc, json.loads(self.out.read_text())
 
+    def tag_with_workflow(self, text, name="release.yml"):
+        """A Nous commit carrying one workflow, tagged v1.1.0, and in the cutoff's history."""
+        (self.up / ".github/workflows").mkdir(parents=True, exist_ok=True)
+        (self.up / ".github/workflows" / name).write_text(text)
+        g(self.up, "add", "-A")
+        g(self.up, "commit", "-qm", "workflow")
+        commit = g(self.up, "rev-parse", "HEAD")
+        g(self.up, "tag", "-a", "-m", "release", "v1.1.0", commit)
+        g(self.work, "fetch", "-q", "--no-tags", str(self.up), commit)
+        return ("refs/remotes/origin/main", commit)
+
+    def guard(self, state_of, text="on:\n  push:\n    tags: ['v*']\njobs: {}\n"):
+        roots = self.tag_with_workflow(text)
+        asked = []
+
+        def state(repo, name):
+            asked.append((repo, name))
+            if isinstance(state_of, Exception):
+                raise state_of
+            return state_of
+
+        rc, res = self.copy(roots=roots, state=state)
+        return rc, res, asked
+
+    def test_a_tag_whose_tree_starts_an_unregistered_workflow_is_held(self):
+        rc, res, asked = self.guard("unregistered")
+        self.assertEqual(asked, [("o/fork", "release.yml")])
+        self.assertEqual((rc, res["status"]), (1, "held"))
+        self.assertEqual(res["unsafe"], [{"tag": "v1.1.0", "reason": "would start release.yml (unregistered)"}])
+        self.assertIn("v1.1.0", res["planned"])
+        self.assertNotIn("v1.1.0", res["copied"])
+        self.assertEqual(self.fork_tag("v1.1.0"), "")
+        self.assertEqual(self.fork_tag("v1.0.1"), self.c[1], "a safe tag still goes")
+
+    def test_a_tag_whose_tree_starts_an_active_workflow_is_held(self):
+        rc, res, _asked = self.guard("active", text="on: [push]\njobs: {}\n")
+        self.assertEqual((rc, res["unsafe"][0]["reason"]), (1, "would start release.yml (active)"))
+        self.assertEqual(self.fork_tag("v1.1.0"), "")
+
+    def test_a_disabled_tag_workflow_lets_the_tag_through(self):
+        rc, res, asked = self.guard("disabled_manually", text="on:\n  create:\njobs: {}\n")
+        self.assertEqual((rc, res["status"], res["unsafe"]), (0, "copied", []))
+        self.assertEqual(asked, [("o/fork", "release.yml")])
+        self.assertEqual(self.fork_tag("v1.1.0"), g(self.up, "rev-parse", "refs/tags/v1.1.0"))
+
+    def test_an_api_error_holds_the_tag(self):
+        rc, res, _asked = self.guard(RuntimeError("HTTP 502"))
+        self.assertEqual((rc, res["status"]), (1, "held"))
+        self.assertIn("could not check its workflows", res["unsafe"][0]["reason"])
+        self.assertEqual(self.fork_tag("v1.1.0"), "")
+
+    def test_an_unparseable_workflow_holds_the_tag(self):
+        rc, res, asked = self.guard("disabled_manually", text="on: [push\n")
+        self.assertEqual((rc, asked), (1, []))
+        self.assertIn("could not check its workflows", res["unsafe"][0]["reason"])
+
+    def test_workflow_state_reads_404_as_unregistered_and_raises_on_other_errors(self):
+        import subprocess as sp
+
+        g_ = SYNC["workflow_state"].__globals__
+        saved = g_["gh"]
+        answers = iter([sp.CompletedProcess([], 1, "", "gh: Not Found (HTTP 404)"),
+                        sp.CompletedProcess([], 1, "", "gh: Server Error (HTTP 502)"),
+                        sp.CompletedProcess([], 0, json.dumps({"state": "disabled_manually"}), "")])
+        g_["gh"] = lambda args, check=True: next(answers)
+        try:
+            self.assertEqual(SYNC["workflow_state"]("o/fork", "x.yml"), "unregistered")
+            with self.assertRaises(RuntimeError):
+                SYNC["workflow_state"]("o/fork", "x.yml")
+            self.assertEqual(SYNC["workflow_state"]("o/fork", "x.yml"), "disabled_manually")
+        finally:
+            g_["gh"] = saved
+
+    def test_a_branch_only_workflow_needs_no_lookup(self):
+        rc, res, asked = self.guard(RuntimeError("never asked"),
+                                    text="on:\n  push:\n    branches: [main]\n  pull_request:\njobs: {}\n")
+        self.assertEqual((rc, asked, res["unsafe"]), (0, [], []))
+        self.assertIn("v1.1.0", res["copied"])
+
     def fork_tag(self, name):
-        return g(self.fork, "rev-parse", "--verify", "--quiet", f"refs/tags/{name}")
+        """The fork's tag object, ``""`` when the fork has no such tag."""
+        return subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{name}"],
+                              cwd=self.fork, capture_output=True, text=True, check=False).stdout.strip()
 
     def test_copies_release_tags_on_fork_main_and_leaves_the_rest(self):
         rc, res = self.copy()

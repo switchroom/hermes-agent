@@ -15,8 +15,10 @@ name: Fork Nous Sync
 #   commit is in fork main or, on a clean merge, the cutoff. The image's version stamp counts
 #   from the highest reachable release tag, and a merge brings commits, never tags. The copy
 #   runs before the PR opens, so the queue build of the sync commit already sees them. Tags are
-#   pushed as new refs only, never forced; a fork tag is never moved. Pushing a tag fires no fork
-#   workflow: no enabled workflow has a tag trigger (tests/ci/test_fork_nous_sync.py checks this).
+#   pushed as new refs only, never forced; a fork tag is never moved. A tag push runs the
+#   workflows in the tagged (Nous) tree with an App token, so copy-tags reads that tree first and
+#   holds back (unsafe) any tag whose tree has a tag-triggered workflow the fork has not disabled,
+#   unregistered ones included; any error holds the tag.
 #
 # Result: artifact `nous-sync-result` (result.json). status is one of noop, dry_run, merged
 # (success) or conflicts, new_workflow, plugin_imports_red, plugin_imports_unverified, ci_red,
@@ -194,10 +196,11 @@ jobs:
     # contains are still copied. Runs before publish, so the sync's queue build sees the tags.
     if: ${{ !cancelled() && needs.merge.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     environment: trusted-automation
     permissions:
       contents: read
+      actions: read # the state of each tag-triggered workflow in a tagged tree
     steps:
       # The helper comes from the workflow's own revision, never from the merged tree.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -207,6 +210,19 @@ jobs:
           sparse-checkout: |
             scripts/ci
             .github/actions/get-app-token
+            .github/actions/retry
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        timeout-minutes: 3
+        with:
+          python-version: "3.14"
+
+      # copy-tags parses the workflows of each tagged tree. Pinned to the uv.lock version.
+      - name: Install PyYAML
+        timeout-minutes: 3
+        uses: ./.github/actions/retry
+        with:
+          command: pip install pyyaml==6.0.3
 
       - name: Mint an App token for the tag push
         id: app-token
@@ -222,7 +238,9 @@ jobs:
       - name: Copy the tags
         timeout-minutes: 15
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          # Workflow state reads use the job token; only the push uses the App token.
+          GH_TOKEN: ${{ github.token }}
+          PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
           CUTOFF: ${{ needs.merge.outputs.cutoff }}
           BRINGS: ${{ needs.merge.outputs.status == 'ready' && needs.plugins.result == 'success' }}
           DRY: ${{ inputs.dry_run }}
@@ -241,10 +259,21 @@ jobs:
           if [ "$DRY" = true ]; then
             args+=(--dry-run)
           else
-            git remote set-url --push origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+            git remote set-url --push origin "https://x-access-token:${PUSH_TOKEN}@github.com/${REPO}.git"
           fi
-          python3 "$GITHUB_WORKSPACE/scripts/ci/fork_nous_sync.py" copy-tags --cwd . \
+          python3 "$GITHUB_WORKSPACE/scripts/ci/fork_nous_sync.py" copy-tags --cwd . --repo "$REPO" \
             --upstream "$UPSTREAM_URL" --remote origin "${args[@]}" --out "$RUNNER_TEMP/out/tags.json"
+
+      # A step that failed before copy-tags wrote its result: the report still says why.
+      - name: Record a failure before the copy
+        if: failure()
+        timeout-minutes: 1
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          if [ ! -s "$RUNNER_TEMP/out/tags.json" ]; then
+            printf '{"status":"error","reason":"the tags job failed before copy-tags wrote a result; see the job log"}\n' \
+              > "$RUNNER_TEMP/out/tags.json"
+          fi
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
