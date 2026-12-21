@@ -412,6 +412,19 @@ class WorkflowTests(unittest.TestCase):
 
         return yaml.safe_load(self.text)["jobs"]
 
+    def test_sync_names_no_person_or_private_repo(self):
+        # Public repo: the private plugin repo comes from a masked secret, and the merge commit
+        # and PR body carry the bot, never a person.
+        self.assertIn("PRIVATE_FLEET_REPO: ${{ secrets.PRIVATE_FLEET_REPO }}", self.text)
+        self.assertIn("@github.com/${PRIVATE_FLEET_REPO}.git", self.text)
+        self.assertNotIn("vars.PRIVATE_FLEET_REPO", self.text)
+        source = (ROOT / "scripts/ci/fork_nous_sync.py").read_text(encoding="utf-8")
+        self.assertIn('"user.name=github-actions[bot]"', source)
+        self.assertIn("user.email=41898282+github-actions[bot]@users.noreply.github.com", source)
+        for text in (self.text, source):
+            self.assertNotRegex(text, r"user\.email[ =]\"?(?![\"]|41898282\+github-actions)")
+            self.assertNotIn("Author: ", text)
+
     def test_tags_are_copied_before_the_sync_pr_opens_and_never_hold_it_back(self):
         # The queue build of the sync commit stamps the version from the tags it can reach, so
         # they must exist before the PR is queued; a failed copy must not stop the merge.

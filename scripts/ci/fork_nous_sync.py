@@ -439,7 +439,7 @@ def pr_body(result, run_url, repo_url="https://github.com/NousResearch/hermes-ag
         f"Cutoff SHA frozen at run start: `{result['cutoff']}`.\n"
         "Clean merge, no conflicts. Lands through the merge queue as a merge commit "
         "(the queue merges with MERGE).\n\n"
-        f"Run: {run_url}\n\nAuthor: Ken Thompson.\n"
+        f"Run: {run_url}\n\nOpened by the fork-nous-sync workflow.\n"
     ) + _label_note(result.get("needs_ci_reviewed") or []) + _copies_note(
         result.get("fork_copies_to_review") or [])
 

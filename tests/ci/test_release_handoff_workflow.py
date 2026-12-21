@@ -145,7 +145,6 @@ class ReleaseHandoffWorkflowTests(unittest.TestCase):
             self.assertIn("private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}", token)
             self.assertIn("owner: switchroom", token)
             self.assertRegex(token, r"(?m)^\s+repositories: switchroom\s*$")
-            self.assertNotIn("hermes-fleet-private", token)
             self.assertNotIn("hermes-agent", token)
             # The App token is used only by the opener step, never by checkout or download.
             self.assertEqual(job.count("steps.app-token.outputs.token"), 1)
