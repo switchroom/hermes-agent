@@ -84,6 +84,18 @@ build the push builds as before.
 Release Handoff starts about 1 s after the image run completes. Its 13 minutes are the pin-PR wait for
 the Fleet merge (`open-agent-pin-pr.py`), which is not on the path to the Fleet image, so it is left alone.
 
+## Urgent releases
+
+The fleet rolls new images at most once an hour, latest image wins. A fix that must not wait
+carries the `release:urgent` label on its PR here, before or when it merges. Nothing in this
+repository reads it, and nothing here changed for it: the Release Handoff opens the Fleet pin PR
+as usual, Fleet's `release-urgency.yml` copies the label onto that pin PR when the pinned
+revision holds a merged `release:urgent` PR that Fleet's current pin lacks, and the Fleet image
+handoff lists it as `fleet.urgent_changes`. The host roller then rolls that candidate at once,
+skipping only the hourly batching; freeze, halt, in-flight, failed-digest and downgrade checks
+still apply. Label the PR before its pin PR opens (about when its image publishes); a label
+added after that is not carried.
+
 ## Fork copies of upstream CI files
 
 No upstream workflow, action or `.github/scripts` file is edited in place. Where the fork needs its
