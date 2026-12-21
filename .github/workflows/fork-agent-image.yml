@@ -103,7 +103,7 @@ jobs:
       # never a branch. The step only resolves the directory; no credentials.
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
+        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
 
       # GITHUB_SHA is the runner's exact checkout identity, passed as quoted data.
       # .dockerignore drops only root-level __pycache__; bytecode this step
@@ -183,7 +183,7 @@ jobs:
       # image ID at the same time: ~60s + ~40s became max() not sum. Both are
       # gates; the step fails if either fails or the image ID changes.
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: switchroom/switchroom/.github/actions/agent-image-evidence@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json
@@ -265,7 +265,7 @@ jobs:
       # never a branch. The step only resolves the directory; no credentials.
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
+        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
 
       # GITHUB_SHA is the runner's exact checkout identity, passed as quoted data.
       # .dockerignore drops only root-level __pycache__; bytecode this step
@@ -344,7 +344,7 @@ jobs:
       # image ID at the same time: ~60s + ~40s became max() not sum. Both are
       # gates; the step fails if either fails or the image ID changes.
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: switchroom/switchroom/.github/actions/agent-image-evidence@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json
@@ -496,7 +496,7 @@ jobs:
 
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
+        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
 
       # The queue commit is the commit main will be at, with the same ancestry
       # and tags, so this stamp is byte-identical to the one a push build writes.
@@ -568,7 +568,7 @@ jobs:
 
       # Same gates as publish: SBOM and critical scan (fixable CRITICAL fails).
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: switchroom/switchroom/.github/actions/agent-image-evidence@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json
@@ -716,7 +716,7 @@ jobs:
 
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
+        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
 
       - name: Download the queue build of this commit
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1

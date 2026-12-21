@@ -8,12 +8,20 @@ name: Release Handoff
 # release/agent-image-manifest.json to the published digest. hermes-fleet's
 # own required checks remain the merge gate.
 #
+# A newer image supersedes an open older pin at once: the opener closes an
+# older pin this revision contains (Agent ancestry, compare API) unless it is
+# in the merge queue, and opens its own pin without waiting. pin-fleet holds
+# the one-writer group only for that (--phase open); watch-pin waits for the
+# pin's merge outside the group (--phase watch), so the next release never
+# queues behind a merge wait.
+#
 # Catch-up (schedule, workflow_dispatch): a handoff gives up when an earlier
-# pin is still open after its wait, or on a GitHub outage, and nothing else
-# runs it again. Every 10 minutes the select job picks the newest published
-# image on main and pins it when it is newer than Fleet's pin, no pin PR is
-# open and no other handoff is active. It is the same pin job with the same
-# opener; only the choice of image differs (scripts/ci/fork_release_handoff_select.py).
+# pin it may not supersede stays open past its wait, or on a GitHub outage,
+# and nothing else runs it again. Every 10 minutes the select job picks the
+# newest published image on main and pins it when it is newer than Fleet's
+# pin, no open pin is queued or already carries it, and no other handoff is
+# choosing or pinning. It is the same pin job with the same opener; only the
+# choice of image differs (scripts/ci/fork_release_handoff_select.py).
 #
 # workflow_run context: github.sha / github.ref are main HEAD at the time this
 # run starts, not the commit the triggering run published. Everything below
@@ -86,8 +94,8 @@ jobs:
       needs.select.outputs.found == 'true' &&
       github.repository == 'switchroom/hermes-agent'
     runs-on: ubuntu-latest
-    # Allow 25 minutes for an earlier pin, 12 for this one, plus setup and API calls.
-    timeout-minutes: 45
+    # Allow 25 minutes for an earlier pin in the merge queue, plus setup and API calls.
+    timeout-minutes: 32
     # One pin writer across revisions and triggers. The opener also checks for a prior PR after a job exits.
     concurrency:
       group: release-handoff-fleet
@@ -95,6 +103,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      pr-url: ${{ steps.pin.outputs.pr-url }}
     env:
       SOURCE_RUN_ID: ${{ needs.select.outputs.run-id }}
       SOURCE_RUN_URL: ${{ needs.select.outputs.run-url }}
@@ -104,7 +114,7 @@ jobs:
       # it writes. Pinned by commit; the step only resolves the directory.
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@dbc84bb040f39cc009028aca48c037693d887641 # main, switchroom#664
+        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
 
       - name: Download the handoff manifest from the chosen run
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -123,7 +133,68 @@ jobs:
           owner: switchroom
           repositories: switchroom
 
+      # Settles older pins (supersede, wait for a queued one), opens and arms this pin, and
+      # returns; the merge wait runs in watch-pin, outside the one-writer group.
       - name: Open the auto-merging pin PR in hermes-fleet
+        id: pin
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_TOOLS: ${{ steps.tools.outputs.path }}
+        run: |
+          set -euo pipefail
+          result=$(python3 "$RELEASE_TOOLS/open-agent-pin-pr.py" \
+            --manifest "$RUNNER_TEMP/handoff/agent-image-manifest.json" \
+            --expected-revision "$SOURCE_SHA" \
+            --source-run-url "$SOURCE_RUN_URL" \
+            --fleet-repo switchroom/switchroom \
+            --phase open)
+          printf '%s\n' "$result"
+          url=$(jq -r '.pr_url // empty' <<<"$result")
+          echo "pr-url=$url" >> "$GITHUB_OUTPUT"
+
+  watch-pin:
+    name: Wait for the Agent pin to merge
+    needs: [select, pin-fleet]
+    if: >-
+      needs.pin-fleet.outputs.pr-url != '' &&
+      github.repository == 'switchroom/hermes-agent'
+    runs-on: ubuntu-latest
+    # The opener's 12-minute merge wait plus setup and API calls. Not in the writer group:
+    # the next release's pin job runs beside it and may supersede this pin.
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE_RUN_ID: ${{ needs.select.outputs.run-id }}
+      SOURCE_RUN_URL: ${{ needs.select.outputs.run-url }}
+      SOURCE_SHA: ${{ needs.select.outputs.sha }}
+      PIN_PR_URL: ${{ needs.pin-fleet.outputs.pr-url }}
+    steps:
+      - name: Fetch pinned Switchroom release tools
+        id: tools
+        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
+
+      - name: Download the handoff manifest from the chosen run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          run-id: ${{ needs.select.outputs.run-id }}
+          name: agent-image-manifest-${{ needs.select.outputs.sha }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/handoff
+
+      - name: Mint a hermes-fleet-scoped App token
+        id: app-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: switchroom
+          repositories: switchroom
+
+      # The pin PR's URL comes from pin-fleet's output; the opener accepts only a pull request
+      # of the Fleet repository and binds the merged content to this run's manifest.
+      - name: Wait for the pin PR to merge
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           RELEASE_TOOLS: ${{ steps.tools.outputs.path }}
@@ -133,4 +204,6 @@ jobs:
             --manifest "$RUNNER_TEMP/handoff/agent-image-manifest.json" \
             --expected-revision "$SOURCE_SHA" \
             --source-run-url "$SOURCE_RUN_URL" \
-            --fleet-repo switchroom/switchroom
+            --fleet-repo switchroom/switchroom \
+            --phase watch \
+            --pr-url "$PIN_PR_URL"

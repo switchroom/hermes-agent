@@ -193,6 +193,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_codeql_trusted_functions.py
 
+      # Fork-only. The Agent release workflows run Switchroom's release scripts at a pinned
+      # commit; that commit must be on switchroom/switchroom main, never an open PR's head
+      # (compare main...<sha>: identical or behind). Public reads only.
+      - name: Require Switchroom action pins to be on Switchroom main
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/fork_check_switchroom_pins.py
+
       # ── Pull requests: unrelated histories ────────────────────────────────────────────────
 
       # PR #25045 was merged from a branch disconnected from main's history; GitHub's merge UI

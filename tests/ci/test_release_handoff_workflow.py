@@ -19,7 +19,11 @@ def workflow_text() -> str:
 
 
 def job_text() -> str:
-    return workflow_text().split("\n  pin-fleet:\n", 1)[1]
+    return workflow_text().split("\n  pin-fleet:\n", 1)[1].split("\n  watch-pin:\n", 1)[0]
+
+
+def watch_text() -> str:
+    return workflow_text().split("\n  watch-pin:\n", 1)[1]
 
 
 def jobs() -> dict:
@@ -69,19 +73,46 @@ class ReleaseHandoffWorkflowTests(unittest.TestCase):
         self.assertNotIn("concurrency", yaml.safe_load(text))
         self.assertNotIn("concurrency", jobs()["select"])
         self.assertEqual(jobs()["pin-fleet"]["concurrency"], {"group": "release-handoff-fleet", "cancel-in-progress": False})
+        # The merge wait runs outside the writer group, so a newer release is never queued behind it.
+        self.assertNotIn("concurrency", jobs()["watch-pin"])
 
-    def test_workflow_allows_both_the_previous_pin_wait_and_the_merge_wait(self) -> None:
-        self.assertIn("timeout-minutes: 45", job_text())
+    def test_the_writer_returns_once_the_pin_is_armed_and_the_watch_waits_for_the_merge(self) -> None:
+        pin, watch = jobs()["pin-fleet"], jobs()["watch-pin"]
+        # 25 minutes for an older pin in the merge queue; 12 for this pin's merge, in its own job.
+        self.assertEqual(pin["timeout-minutes"], 32)
+        self.assertEqual(watch["timeout-minutes"], 20)
+        self.assertEqual(pin["outputs"], {"pr-url": "${{ steps.pin.outputs.pr-url }}"})
+        opener = next(step for step in pin["steps"] if step.get("id") == "pin")["run"]
+        self.assertIn("--phase open", opener)
+        self.assertIn("jq -r '.pr_url // empty'", opener)
+        self.assertIn('echo "pr-url=$url" >> "$GITHUB_OUTPUT"', opener)
+        self.assertEqual(watch["needs"], ["select", "pin-fleet"])
+        self.assertIn("needs.pin-fleet.outputs.pr-url != ''", watch["if"])
+        self.assertIn("github.repository == 'switchroom/hermes-agent'", watch["if"])
+        self.assertEqual(watch["env"]["PIN_PR_URL"], "${{ needs.pin-fleet.outputs.pr-url }}")
+        waiter = watch["steps"][-1]["run"]
+        self.assertIn("--phase watch", waiter)
+        self.assertIn('--pr-url "$PIN_PR_URL"', waiter)
+        self.assertIn('--expected-revision "$SOURCE_SHA"', waiter)
+        self.assertNotIn("--dry-run", waiter)
+        # The workflow expression never lands in the script text: it reaches it only as env.
+        self.assertNotIn("${{", waiter)
+        self.assertNotIn("${{", opener)
+
+    def test_both_jobs_run_the_same_pinned_release_tools(self) -> None:
+        pins = re.findall(r"switchroom/switchroom/\.github/actions/release-tools@([0-9a-f]{40})", workflow_text())
+        self.assertEqual(len(pins), 2)
+        self.assertEqual(len(set(pins)), 1)
 
     def test_artifact_is_downloaded_from_the_triggering_run_and_bound_to_its_head_sha(self) -> None:
-        job = job_text()
-        download = job.split("uses: actions/download-artifact@", 1)[1].split("\n      - name:", 1)[0]
-        self.assertIn("run-id: ${{ needs.select.outputs.run-id }}", download)
-        self.assertIn("name: agent-image-manifest-${{ needs.select.outputs.sha }}", download)
-        self.assertIn("github-token: ${{ github.token }}", download)
-        # The script binds the manifest revision to the chosen run's SHA, never main HEAD.
-        self.assertIn('--expected-revision "$SOURCE_SHA"', job)
-        self.assertEqual(jobs()["pin-fleet"]["env"]["SOURCE_SHA"], "${{ needs.select.outputs.sha }}")
+        for name, job in (("pin-fleet", job_text()), ("watch-pin", watch_text())):
+            download = job.split("uses: actions/download-artifact@", 1)[1].split("\n      - name:", 1)[0]
+            self.assertIn("run-id: ${{ needs.select.outputs.run-id }}", download)
+            self.assertIn("name: agent-image-manifest-${{ needs.select.outputs.sha }}", download)
+            self.assertIn("github-token: ${{ github.token }}", download)
+            # The script binds the manifest revision to the chosen run's SHA, never main HEAD.
+            self.assertIn('--expected-revision "$SOURCE_SHA"', job)
+            self.assertEqual(jobs()[name]["env"]["SOURCE_SHA"], "${{ needs.select.outputs.sha }}")
         choose = next(s for s in jobs()["select"]["steps"] if s.get("id") == "choose")
         self.assertEqual(choose["env"]["SOURCE_SHA"], "${{ github.event.workflow_run.head_sha }}")
         self.assertEqual(choose["env"]["SOURCE_RUN_ID"], "${{ github.event.workflow_run.id }}")
@@ -108,19 +139,19 @@ class ReleaseHandoffWorkflowTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", workflow_text())
 
     def test_app_token_is_scoped_to_hermes_fleet_only(self) -> None:
-        job = job_text()
-        token = job.split("uses: actions/create-github-app-token@", 1)[1].split("\n      - name:", 1)[0]
-        self.assertIn("app-id: ${{ vars.RELEASE_BOT_APP_ID }}", token)
-        self.assertIn("private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}", token)
-        self.assertIn("owner: switchroom", token)
-        self.assertRegex(token, r"(?m)^\s+repositories: switchroom\s*$")
-        self.assertNotIn("hermes-fleet-private", token)
-        self.assertNotIn("hermes-agent", token)
-        # The App token is used only by the pin step, never by checkout or download.
-        self.assertEqual(job.count("steps.app-token.outputs.token"), 1)
-        self.assertIn("GH_TOKEN: ${{ steps.app-token.outputs.token }}", job.split("name: Open the auto-merging pin PR", 1)[1])
-        # Nothing is checked out, so no credential can persist in a workspace.
-        self.assertNotIn("actions/checkout", job)
+        for job, step in ((job_text(), "name: Open the auto-merging pin PR"), (watch_text(), "name: Wait for the pin PR to merge")):
+            token = job.split("uses: actions/create-github-app-token@", 1)[1].split("\n      - name:", 1)[0]
+            self.assertIn("app-id: ${{ vars.RELEASE_BOT_APP_ID }}", token)
+            self.assertIn("private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}", token)
+            self.assertIn("owner: switchroom", token)
+            self.assertRegex(token, r"(?m)^\s+repositories: switchroom\s*$")
+            self.assertNotIn("hermes-fleet-private", token)
+            self.assertNotIn("hermes-agent", token)
+            # The App token is used only by the opener step, never by checkout or download.
+            self.assertEqual(job.count("steps.app-token.outputs.token"), 1)
+            self.assertIn("GH_TOKEN: ${{ steps.app-token.outputs.token }}", job.split(step, 1)[1])
+            # Nothing is checked out, so no credential can persist in a workspace.
+            self.assertNotIn("actions/checkout", job)
 
     def test_workflow_holds_no_write_or_packages_permission(self) -> None:
         text = workflow_text()
