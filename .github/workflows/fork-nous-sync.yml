@@ -73,9 +73,12 @@ jobs:
       # The helper comes from the workflow's own revision (main on a schedule), never from the
       # tree under test. hermes_agent/ is the path table the CI classifier imports: the sync
       # runs the merged file list through the real label policy (needs_ci_reviewed).
+      # The helper lives in a directory the repo never tracks: a sparse checkout also writes the
+      # repo's root files, so a path like tools/ overwrote tracked tools/*.py and made every
+      # merge that touched them fail with "local changes would be overwritten".
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          path: tools
+          path: .nous-sync-helper
           persist-credentials: false
           sparse-checkout: |
             scripts/ci
@@ -87,13 +90,13 @@ jobs:
           UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
         run: |
           set -euo pipefail
-          echo /tools/ >> .git/info/exclude
+          echo /.nous-sync-helper/ >> .git/info/exclude
           git config user.name "Ken Thompson"
           git config user.email "me@kenthompson.com.au"
           git fetch --no-tags "$UPSTREAM_URL" "refs/heads/${UPSTREAM_REF}:refs/remotes/upstream/sync-cutoff"
           CUTOFF=$(git rev-parse refs/remotes/upstream/sync-cutoff)
           # The cutoff SHA is fixed here; later upstream pushes do not move it.
-          python3 "$GITHUB_WORKSPACE/tools/scripts/ci/fork_nous_sync.py" try-merge --cwd "$GITHUB_WORKSPACE" --cutoff "$CUTOFF" \
+          python3 "$GITHUB_WORKSPACE/.nous-sync-helper/scripts/ci/fork_nous_sync.py" try-merge --cwd "$GITHUB_WORKSPACE" --cutoff "$CUTOFF" \
             --out "$RUNNER_TEMP/merge.json" \
             --message "Align with Nous main ${CUTOFF:0:10} (Nous upstream sync, automated)"
           python3 - <<'PY'
@@ -114,7 +117,7 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          python3 -I "$GITHUB_WORKSPACE/tools/scripts/ci/fork_patch_retirement.py" "$RUNNER_TEMP/merge.json" \
+          python3 -I "$GITHUB_WORKSPACE/.nous-sync-helper/scripts/ci/fork_patch_retirement.py" "$RUNNER_TEMP/merge.json" \
             | tee "$RUNNER_TEMP/out/patch-review.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
