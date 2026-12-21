@@ -197,7 +197,8 @@ def test_wrapper_runs_from_its_minimal_file_set(tmp_path):
     """An import outside this list fails detect in any job that checks out sparsely."""
     needed = ("scripts/__init__.py scripts/ci/__init__.py scripts/ci/classify_changes.py "
               "scripts/ci/fork_classify_changes.py hermes_agent/__init__.py hermes_agent/compat/ "
-              "scripts/ci/list_os_marked_tests.py scripts/ci/fork_review_files.py scripts/ci/ci_policy.py")
+              "scripts/ci/list_os_marked_tests.py scripts/ci/fork_review_files.py scripts/ci/ci_policy.py "
+              "scripts/ci/desktop_core_deflake.py")
     for rel in needed.split():
         if not (_REPO / rel).exists():
             continue  # namespace package: no __init__.py to copy

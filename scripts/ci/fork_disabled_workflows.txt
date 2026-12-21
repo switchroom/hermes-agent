@@ -41,6 +41,7 @@ plugin-catalog-review-relay.yml
 plugin-catalog-trusted-tier.yml
 pm-bundle.yml
 sandbox-image.yml
+sign-pm-inputs.yml
 skills-index-freshness.yml
 skills-index.yml
 stable-release-publication.yml
