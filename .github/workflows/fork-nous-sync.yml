@@ -11,6 +11,12 @@ name: Fork Nous Sync
 #      the queue as a MERGE-method entry. The queue merges with MERGE; only a queue set to
 #      another method is flipped for the merge and restored after.
 #   4. The normal Fork Agent Image -> Release Handoff chain and the hourly auto-roller deliver it.
+#   Tags: every run (noop and conflict days too) copies the Nous release tags (vX.Y.Z) whose
+#   commit is in fork main or, on a clean merge, the cutoff. The image's version stamp counts
+#   from the highest reachable release tag, and a merge brings commits, never tags. The copy
+#   runs before the PR opens, so the queue build of the sync commit already sees them. Tags are
+#   pushed as new refs only, never forced; a fork tag is never moved. Pushing a tag fires no fork
+#   workflow: no enabled workflow has a tag trigger (tests/ci/test_fork_nous_sync.py checks this).
 #
 # Result: artifact `nous-sync-result` (result.json). status is one of noop, dry_run, merged
 # (success) or conflicts, new_workflow, plugin_imports_red, plugin_imports_unverified, ci_red,
@@ -181,10 +187,78 @@ jobs:
           path: ${{ runner.temp }}/out
           if-no-files-found: ignore
 
+  tags:
+    name: Copy Nous release tags
+    needs: [merge, plugins]
+    # !cancelled(): plugins is skipped unless the merge is clean, and tags fork main already
+    # contains are still copied. Runs before publish, so the sync's queue build sees the tags.
+    if: ${{ !cancelled() && needs.merge.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: trusted-automation
+    permissions:
+      contents: read
+    steps:
+      # The helper comes from the workflow's own revision, never from the merged tree.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+            .github/actions/get-app-token
+
+      - name: Mint an App token for the tag push
+        id: app-token
+        if: inputs.dry_run != true
+        timeout-minutes: 3
+        uses: ./.github/actions/get-app-token
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      # A full (not partial) clone of fork main and its tags: the push then sends only the tag
+      # objects and, on a clean merge, the Nous commits the fork lacks.
+      - name: Copy the tags
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          CUTOFF: ${{ needs.merge.outputs.cutoff }}
+          BRINGS: ${{ needs.merge.outputs.status == 'ready' && needs.plugins.result == 'success' }}
+          DRY: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          git init --quiet "$RUNNER_TEMP/tags"
+          cd "$RUNNER_TEMP/tags"
+          git remote add origin "https://github.com/${REPO}.git"
+          git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main '+refs/tags/*:refs/fork-tags/*'
+          args=(--root refs/remotes/origin/main)
+          if [ "$BRINGS" = true ]; then
+            git fetch --quiet --no-tags "$UPSTREAM_URL" "$CUTOFF"
+            args+=(--root "$CUTOFF")
+          fi
+          if [ "$DRY" = true ]; then
+            args+=(--dry-run)
+          else
+            git remote set-url --push origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          fi
+          python3 "$GITHUB_WORKSPACE/scripts/ci/fork_nous_sync.py" copy-tags --cwd . \
+            --upstream "$UPSTREAM_URL" --remote origin "${args[@]}" --out "$RUNNER_TEMP/out/tags.json"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        timeout-minutes: 5
+        with:
+          name: nous-sync-tags
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+
   publish:
     name: Push, open the PR, wait for CI, queue the merge
-    needs: [merge, plugins]
-    if: needs.merge.outputs.status == 'ready' && needs.plugins.result == 'success'
+    # tags only orders the jobs: a failed tag copy is reported, it does not hold the sync back.
+    needs: [merge, plugins, tags]
+    if: ${{ !cancelled() && needs.merge.outputs.status == 'ready' && needs.plugins.result == 'success' }}
     runs-on: ubuntu-latest
     # Every step has a timeout and they add up to 340, so the job cannot be killed before
     # finalize restores a flipped queue and writes the result. Each script deadline ends before
@@ -367,7 +441,7 @@ jobs:
 
   report:
     name: Result
-    needs: [merge, plugins, publish]
+    needs: [merge, plugins, tags, publish]
     if: always() && github.repository == 'switchroom/hermes-agent'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -386,7 +460,7 @@ jobs:
       # directory), which made the old nested read return {} and report conflicts as error.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: nous-sync-{merge,plugins,publish}
+          pattern: nous-sync-{merge,plugins,tags,publish}
           path: ${{ runner.temp }}/art
           merge-multiple: true
 
