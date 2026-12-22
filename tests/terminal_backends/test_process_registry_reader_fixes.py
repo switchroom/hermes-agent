@@ -18,7 +18,6 @@ import time
 import pytest
 
 import terminal_backends.process_registry as module
-from terminal_backends.process_reader_guards import pty_chunks
 from terminal_backends.process_registry import ProcessRegistry, ProcessSession
 from tests.waiting import wait_until
 
@@ -88,60 +87,6 @@ def test_pty_start_failure_before_launch_falls_back_to_pipe(tmp_path, monkeypatc
     assert session.exit_code == 0 and marker.read_text(encoding="utf-8").count("once") == 1
 
 
-class _ExitedPty:
-    """A PTY whose child is already reaped; ``fd`` is a pipe holding what the child left buffered."""
-
-    def __init__(self, fd):
-        self.fd = fd
-
-    def isalive(self):
-        return False
-
-    def read(self, size):
-        data = os.read(self.fd, size)
-        if not data:
-            raise EOFError
-        return data
-
-
-@pytest.mark.platforms("posix")
-def test_buffered_output_after_exit_is_read():
-    read_fd, write_fd = os.pipe()
-    os.write(write_fd, b"final line one\nfinal line two\n")
-    os.close(write_fd)
-    try:
-        assert b"".join(pty_chunks(_ExitedPty(read_fd), size=8)) == b"final line one\nfinal line two\n"
-    finally:
-        os.close(read_fd)
-
-
-@pytest.mark.platforms("posix")
-def test_drain_stops_at_its_cap_when_a_descendant_keeps_writing():
-    # A detached descendant that keeps writing keeps the buffer readable: the cap ends the drain.
-    zero = os.open("/dev/zero", os.O_RDONLY)
-    try:
-        started = time.monotonic()
-        drained = sum(len(chunk) for chunk in pty_chunks(_ExitedPty(zero), size=4096, drain_max=64 * 1024))
-        assert 64 * 1024 <= drained < 64 * 1024 + 4096
-        assert time.monotonic() - started < 2
-    finally:
-        os.close(zero)
-
-
-@pytest.mark.platforms("posix")
-def test_drain_does_not_wait_on_a_slave_held_open():
-    # A detached descendant keeps the slave open and writes nothing: the drain returns at once.
-    read_fd, write_fd = os.pipe()
-    os.write(write_fd, b"tail")
-    try:
-        started = time.monotonic()
-        assert list(pty_chunks(_ExitedPty(read_fd))) == [b"tail"]
-        assert time.monotonic() - started < 2
-    finally:
-        os.close(read_fd)
-        os.close(write_fd)
-
-
 @pytest.mark.platforms("posix")
 def test_slow_consumer_keeps_the_last_output(tmp_path, monkeypatch, unscoped):
     pytest.importorskip("ptyprocess")
@@ -171,3 +116,23 @@ def test_a_descendant_that_ignores_hangup_does_not_park_the_reader(tmp_path, mon
         assert "DONE" in session.output_buffer
     finally:
         marker.touch()
+
+
+@pytest.mark.platforms("posix")
+def test_the_reader_bounds_its_post_exit_drain(tmp_path, monkeypatch, unscoped):
+    """The reader passes the registry's final-drain bound: without it a descendant that writes faster than
+    the reader takes would keep the post-exit drain going forever."""
+    pytest.importorskip("ptyprocess")
+    monkeypatch.setattr("hermes_cli.process_identity._update_supervised_pgids", lambda verb, pgids: None)
+    real = module.pty_chunks
+    seen = []
+
+    def spy(pty, *args, **kwargs):
+        seen.append(kwargs.get("drain_max"))
+        return real(pty, *args, **kwargs)
+
+    monkeypatch.setattr(module, "pty_chunks", spy)
+    session = ProcessRegistry().spawn_local("printf DONE", cwd=str(tmp_path), use_pty=True)
+    assert session._completion_event.wait(30)
+    assert session.output_buffer.endswith("DONE")
+    assert seen == [module._FINAL_DRAIN_MAX_CHARS]

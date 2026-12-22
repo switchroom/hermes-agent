@@ -35,7 +35,7 @@ def pty_chunks(pty, size: int = 4096, drain_max: int | None = None):
         if chunk:
             yield chunk
     fd = getattr(pty, "fd", None)
-    if sys.platform == "win32" or not isinstance(fd, int):  # pywinpty's ConPTY reads have no such buffer
+    if sys.platform == "win32" or not isinstance(fd, int):  # Windows keeps stock Nous behaviour: no post-exit drain
         return
     try:
         waiter = open_fd_waiter(fd)
