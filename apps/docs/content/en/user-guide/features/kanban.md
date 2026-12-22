@@ -431,6 +431,10 @@ hermes kanban unblock  t_abc t_def
 hermes kanban block    t_abc "need input" --ids t_def t_hij
 ```
 
+An operator Stop (`block` with kind `needs_input` and no run id) also parks a
+`todo`, `scheduled` or `review` task, not only a running one; it stays blocked
+until an explicit `unblock`.
+
 :::note[Where an unblocked task lands]
 `unblock` restores the safe source phase: **`review`** for reviewer-origin work
 whose parents are complete, **`ready`** for implementation work whose parents
