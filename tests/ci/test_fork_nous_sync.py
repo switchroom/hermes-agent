@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,6 +79,84 @@ class TryMergeTests(unittest.TestCase):
         self.assertEqual(res["conflict_files"], ["a.txt"])
         self.assertEqual(g(self.repo, "rev-parse", "HEAD"), before)
         self.assertEqual(g(self.repo, "status", "--porcelain"), "")
+
+    SURFACE = "tests/fixtures/prompt_surface/surfaces.json"
+    # Stands in for scripts/ci/prompt_surface.py: renders the snapshot from the merged tree's tools.
+    RENDER = ("import pathlib\n"
+              "tools = sorted(p.name for p in pathlib.Path('tools').iterdir())\n"
+              "pathlib.Path('tests/fixtures/prompt_surface/surfaces.json').write_text(' '.join(tools) + '\\n')\n")
+
+    def surface_conflict(self):
+        """Nous and the fork each add a tool, and each rewrites the rendered snapshot's one line."""
+        (self.repo / "scripts/ci").mkdir(parents=True)
+        (self.repo / "scripts/ci/prompt_surface.py").write_text(self.RENDER)
+        (self.repo / "tests/fixtures/prompt_surface").mkdir(parents=True)
+        (self.repo / "tools").mkdir()
+        (self.repo / "tools/base").write_text("base\n")
+        (self.repo / self.SURFACE).write_text("base\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "snapshot")
+        g(self.repo, "branch", "-f", "up")
+        for branch, tool in (("up", "nous"), ("main", "fork")):
+            g(self.repo, "checkout", "-q", branch)
+            (self.repo / "tools" / tool).write_text(tool + "\n")
+            (self.repo / self.SURFACE).write_text(f"base {tool}\n")
+            g(self.repo, "add", "-A")
+            g(self.repo, "commit", "-qm", tool)
+
+    def test_snapshot_conflict_takes_nous_then_regenerates_on_the_merged_tree(self):
+        self.surface_conflict()
+        res = self.run_merge()
+        self.assertEqual(res["status"], "ready")
+        self.assertEqual(res["surface_taken_from_nous"], [self.SURFACE])
+        merge = res["head"]
+        res = SYNC["regenerate_surface"](str(self.repo), str(self.out), sys.executable)
+        self.assertEqual(res["status"], "ready")
+        self.assertTrue(res["surface_regenerated"])
+        self.assertNotEqual(res["head"], merge, "the render is amended into the merge commit")
+        self.assertEqual(res["head"], g(self.repo, "rev-parse", "HEAD"))
+        self.assertEqual((self.repo / self.SURFACE).read_text(), "base fork nous\n")
+        parents = g(self.repo, "rev-list", "--parents", "-n1", "HEAD").split()
+        self.assertEqual(parents[1:], [g(self.repo, "rev-parse", "HEAD^1"), g(self.repo, "rev-parse", "up")])
+        self.assertNotIn("Conflicts", g(self.repo, "log", "-1", "--format=%B"))
+        self.assertEqual(g(self.repo, "status", "--porcelain", "--untracked-files=no"), "")
+        self.assertIn("re-rendered on the merged tree", SYNC["pr_body"](res, "https://run"))
+
+    def test_snapshot_conflict_without_a_render_is_still_a_conflict(self):
+        self.surface_conflict()
+        self.run_merge()
+        res = SYNC["regenerate_surface"](str(self.repo), str(self.out), "")
+        self.assertEqual(res["status"], "conflicts")
+        self.assertEqual(res["conflict_files"], [self.SURFACE])
+        self.assertEqual(json.loads(self.out.read_text())["status"], "conflicts")
+
+    def test_a_conflict_outside_the_snapshot_still_stops_the_sync(self):
+        self.surface_conflict()
+        g(self.repo, "checkout", "-q", "up")
+        (self.repo / "a.txt").write_text("upstream\n")
+        g(self.repo, "commit", "-qam", "up edit")
+        g(self.repo, "checkout", "-q", "main")
+        (self.repo / "a.txt").write_text("fork\n")
+        g(self.repo, "commit", "-qam", "fork edit")
+        before = g(self.repo, "rev-parse", "HEAD")
+        res = self.run_merge()
+        self.assertEqual(res["status"], "conflicts")
+        self.assertEqual(sorted(res["conflict_files"]), ["a.txt", self.SURFACE])
+        self.assertEqual(g(self.repo, "rev-parse", "HEAD"), before)
+
+    def test_a_clean_merge_is_still_rerendered(self):
+        self.surface_conflict()
+        g(self.repo, "checkout", "-q", "main")
+        g(self.repo, "checkout", "-q", "up", "--", self.SURFACE)  # the fork matches Nous: no conflict
+        g(self.repo, "commit", "-qam", "match nous")
+        res = self.run_merge()
+        self.assertEqual(res["status"], "ready")
+        self.assertNotIn("surface_taken_from_nous", res)
+        res = SYNC["regenerate_surface"](str(self.repo), str(self.out), sys.executable)
+        self.assertEqual((self.repo / self.SURFACE).read_text(), "base fork nous\n")
+        self.assertEqual(res["status"], "ready")
+        res = SYNC["regenerate_surface"](str(self.repo), str(self.out), "")
+        self.assertEqual(res["status"], "ready", "a clean merge is left to the PR's own CI")
 
     def test_new_enabled_upstream_workflow_stops_the_sync(self):
         g(self.repo, "checkout", "-q", "up")

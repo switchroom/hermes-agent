@@ -60,9 +60,9 @@ jobs:
     permissions:
       contents: read
     outputs:
-      status: ${{ steps.try.outputs.status }}
-      cutoff: ${{ steps.try.outputs.cutoff }}
-      head: ${{ steps.try.outputs.head }}
+      status: ${{ steps.result.outputs.status }}
+      cutoff: ${{ steps.result.outputs.cutoff }}
+      head: ${{ steps.result.outputs.head }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -99,6 +99,35 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.nous-sync-helper/scripts/ci/fork_nous_sync.py" try-merge --cwd "$GITHUB_WORKSPACE" --cutoff "$CUTOFF" \
             --out "$RUNNER_TEMP/merge.json" \
             --message "Align with Nous main ${CUTOFF:0:10} (Nous upstream sync, automated)"
+          echo "status=$(jq -r .status "$RUNNER_TEMP/merge.json")" >> "$GITHUB_OUTPUT"
+
+      # tests/fixtures/prompt_surface/ is generated, so it is re-rendered on the merged tree instead
+      # of merged by hand (Nous and fork edits to one tool's token count conflicted on most syncs).
+      # The render needs a Hermes runtime interpreter. A failed setup is not fatal: the helper then
+      # reports a snapshot conflict as conflicts and leaves a clean merge to the PR's own CI.
+      - uses: ./.github/actions/setup-pm
+        id: setup-pm
+        if: steps.try.outputs.status == 'ready'
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          extras: '[]'
+          prune-python-cache: true
+
+      - name: Re-render the prompt-surface snapshot
+        if: steps.try.outputs.status == 'ready'
+        timeout-minutes: 15
+        env:
+          RENDER_PYTHON: ${{ steps.setup-pm.outcome == 'success' && env.HERMES_PYTHON || '' }}
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/.nous-sync-helper/scripts/ci/fork_nous_sync.py" regenerate-surface \
+            --cwd "$GITHUB_WORKSPACE" --result "$RUNNER_TEMP/merge.json" --python "$RENDER_PYTHON"
+
+      - name: Publish the merge result
+        id: result
+        run: |
+          set -euo pipefail
           python3 - <<'PY'
           import json, os
           r = json.load(open(os.environ["RUNNER_TEMP"] + "/merge.json"))
