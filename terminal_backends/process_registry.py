@@ -1077,7 +1077,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
             self._ingest_output(session, text, unless_exited=True)
 
         try:
-            for chunk in pty_chunks(pty):
+            for chunk in pty_chunks(pty, drain_max=_FINAL_DRAIN_MAX_CHARS):  # to exit, then what it buffered
                 # ptyprocess returns bytes; pywinpty returns str
                 if responder is not None and isinstance(chunk, bytes):
                     chunk, replies = responder.process(chunk)
