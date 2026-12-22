@@ -15,8 +15,14 @@ SHA = "1" * 40
 # The release scripts and the SBOM/scan action live in switchroom/switchroom
 # (tests there cover their behaviour). This repository pins them by commit.
 TOOLS_ACTION = "switchroom/switchroom/.github/actions/release-tools@"
+# Both registry pushes go through the shared retry of the transient "unknown blob" (switchroom#733).
+PUSH_CANDIDATE = '"$RELEASE_TOOLS/push-image-with-retry.py" "$CANDIDATE_IMAGE"'
 EVIDENCE_ACTION = "switchroom/switchroom/.github/actions/agent-image-evidence@"
 TOOLS = '"$RELEASE_TOOLS/'
+
+
+def pushes(run: str) -> bool:
+    return "docker push" in run or "push-image-with-retry.py" in run
 
 
 def is_evidence(step: dict) -> bool:
@@ -166,7 +172,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         self.assertIn("--timeout-minutes 60", steps[gate]["run"])
         self.assertIn("--interval-seconds 20", steps[gate]["run"])
         login = next(i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("docker/login-action@"))
-        push = next(i for i, step in enumerate(steps) if "docker push" in step.get("run", ""))
+        push = next(i for i, step in enumerate(steps) if pushes(step.get("run", "")))
         build = next(i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("docker/build-push-action@"))
         scan = next(i for i, step in enumerate(steps) if is_evidence(step))
         self.assertLess(build, gate, names)
@@ -174,7 +180,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         self.assertLess(gate, login, names)
         self.assertLess(login, push, names)
         for step in steps[:gate]:
-            self.assertNotIn("docker push", step.get("run", ""), step.get("name"))
+            self.assertFalse(pushes(step.get("run", "")), step.get("name"))
             self.assertNotIn("docker/login-action", str(step.get("uses", "")), step.get("name"))
             self.assertNotIn("push-to-registry: true", str(step.get("with", {})), step.get("name"))
         for step in steps[:login]:
@@ -247,7 +253,8 @@ class ForkImageWorkflowTests(unittest.TestCase):
         self.assertNotIn("docker load", text)
         self.assertNotIn("agent-image.tar.gz", text)
         self.assertIn("candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}", text)
-        self.assertIn('docker push "$CANDIDATE_IMAGE"', text)
+        self.assertIn(PUSH_CANDIDATE, text)
+        self.assertNotIn("docker push", text.split("\n  publish:\n", 1)[1])
         self.assertIn('"$RELEASE_TOOLS/verify-remote-image-config.py"', text)
         self.assertIn("docker buildx imagetools create", text)
         self.assertIn("actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e", text)
@@ -258,7 +265,7 @@ class ForkImageWorkflowTests(unittest.TestCase):
         self.assertNotIn("packages: write", preflight)
         self.assertNotIn("id-token: write", preflight)
         self.assertNotIn("docker/login-action", preflight)
-        self.assertNotIn("docker push", preflight)
+        self.assertFalse(pushes(preflight))
 
     def test_manual_non_publish_dispatch_runs_the_no_credentials_preflight(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
@@ -282,7 +289,8 @@ class ForkImageWorkflowTests(unittest.TestCase):
 
     def test_publish_attests_the_exact_sha_tag_and_digest(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn('docker push "$CANDIDATE_IMAGE"', text)
+        self.assertIn(PUSH_CANDIDATE, text)
+        self.assertNotIn("docker push", text.split("\n  publish:\n", 1)[1])
         self.assertIn('docker buildx imagetools create --prefer-index=false --tag "$TEST_IMAGE" "$immutable_ref"', text)
         self.assertIn("ghcr.io/switchroom/hermes-agent:sha-${{ github.sha }}", text)
         self.assertIn("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8", text)
@@ -429,7 +437,7 @@ class ImageEvidenceStepTests(unittest.TestCase):
             uses = str(s.get("uses", ""))
             run = s.get("run", "")
             if (uses.startswith(("docker/login-action@", "actions/attest-"))
-                    or "docker push" in run or runs_tool(s, "verify-exact-main-ci.py")):
+                    or pushes(run) or runs_tool(s, "verify-exact-main-ci.py")):
                 self.assertGreater(i, evidence, names[i])
                 if runs_tool(s, "verify-exact-main-ci.py"):
                     self.assertNotIn("if", s, names[i])

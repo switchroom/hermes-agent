@@ -363,7 +363,7 @@ def test_the_queue_build_pushes_only_after_scan_and_queue_ci_proof() -> None:
         "switchroom/switchroom/.github/actions/agent-image-evidence@"))
     gate = next(i for i, s in enumerate(steps) if "fork_image_prebuild.py wait-for-queue-ci" in s.get("run", ""))
     login = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("docker/login-action@"))
-    push = next(i for i, s in enumerate(steps) if "docker push" in s.get("run", ""))
+    push = next(i for i, s in enumerate(steps) if "push-image-with-retry.py" in s.get("run", ""))
     upload = next(i for i, s in enumerate(steps) if s.get("with", {}).get("name") == "agent-image-prebuild-${{ github.sha }}")
     assert scan < gate < login < push < upload, names
     for step in steps:
@@ -406,4 +406,5 @@ def test_promotion_gates_registry_access_and_hands_off_the_same_manifest() -> No
     assert download["with"]["run-id"] == "${{ needs.prebuilt.outputs.run-id }}"
     assert download["with"]["name"] == f"{prebuild.ARTIFACT_PREFIX}${{{{ github.sha }}}}"
     assert "docker push" not in json.dumps(steps)
+    assert "push-image-with-retry.py" not in json.dumps(steps)
     assert "build-push-action" not in json.dumps(steps)

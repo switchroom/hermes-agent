@@ -77,6 +77,7 @@ class TryMergeTests(unittest.TestCase):
         res = self.run_merge()
         self.assertEqual(res["status"], "conflicts")
         self.assertEqual(res["conflict_files"], ["a.txt"])
+        self.assertEqual(res["surface_regenerates"], [])
         self.assertEqual(g(self.repo, "rev-parse", "HEAD"), before)
         self.assertEqual(g(self.repo, "status", "--porcelain"), "")
 
@@ -141,7 +142,8 @@ class TryMergeTests(unittest.TestCase):
         before = g(self.repo, "rev-parse", "HEAD")
         res = self.run_merge()
         self.assertEqual(res["status"], "conflicts")
-        self.assertEqual(sorted(res["conflict_files"]), ["a.txt", self.SURFACE])
+        self.assertEqual(res["conflict_files"], ["a.txt"], "the generated snapshot is not a conflict to resolve")
+        self.assertEqual(res["surface_regenerates"], [self.SURFACE])
         self.assertEqual(g(self.repo, "rev-parse", "HEAD"), before)
 
     def test_a_failing_render_keeps_the_conflict_and_drops_the_merge_head(self):
@@ -851,6 +853,16 @@ class BuildResultTests(unittest.TestCase):
         self.assertEqual(res["status"], "conflicts")
         self.assertEqual(res["commits"], 103)
         self.assertEqual(res["conflict_files"], [".github/workflows/tests.yml"])
+        self.assertEqual(res["surface_regenerates"], [])
+
+    def test_a_snapshot_beside_a_real_conflict_is_passed_through(self):
+        snapshot = "tests/fixtures/prompt_surface/surfaces.json"
+        (self.art / "merge.json").write_text(json.dumps({
+            "status": "conflicts", "commits": 701, "cutoff": "abc",
+            "conflict_files": ["gateway/platforms/base.py"], "surface_regenerates": [snapshot]}))
+        res = self.build()
+        self.assertEqual(res["conflict_files"], ["gateway/platforms/base.py"])
+        self.assertEqual(res["surface_regenerates"], [snapshot])
 
     def test_missing_merge_artifact_fails_instead_of_defaulting(self):
         with self.assertRaises(FileNotFoundError):
