@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import sys
+import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -107,3 +108,50 @@ def test_the_image_workflow_passes_the_published_base_and_fork_ci_keeps_event_be
     assert _push_before("a" * 40) == "a" * 40
     assert _push_before(ZERO) == ZERO, "the fail-open base must not fall back to event.before"
     assert _push_before(None) == "e" * 40, "Fork CI passes no base and keeps the pushed range"
+
+
+class _Response:
+    def __init__(self, status: int):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _opener(status: int):
+    def open_(request, timeout):
+        if status >= 400:
+            raise urllib.error.HTTPError(request.full_url, status, "x", {}, None)
+        return _Response(status)
+    return open_
+
+
+def test_only_a_200_counts_as_published_and_only_a_404_as_not():
+    assert base_mod.tag_exists("t", "sha-x", opener=_opener(200)) is True
+    assert base_mod.tag_exists("t", "sha-x", opener=_opener(404)) is False
+    for status in (401, 403, 429, 500, 503, 204):
+        with pytest.raises(base_mod.LookupFailed):
+            base_mod.tag_exists("t", "sha-x", opener=_opener(status))
+
+
+def test_a_slow_walk_fails_open_inside_the_job_timeout():
+    ticks = iter(range(0, 1000, 50))
+    with pytest.raises(base_mod.LookupFailed, match="longer than"):
+        base_mod.published_base("H", lambda sha: sha + "^", lambda tag: False, max_steps=40,
+                                deadline_seconds=120, clock=lambda: next(ticks))
+
+
+def test_an_unexpected_crash_still_prints_the_fail_open_base(monkeypatch):
+    def crash():
+        raise AttributeError("'list' object has no attribute 'get'")
+
+    monkeypatch.setattr(base_mod, "registry_token", crash)
+    monkeypatch.setenv("REPO", "switchroom/hermes-agent")
+    monkeypatch.setenv("HEAD_SHA", "b" * 40)
+    out = io.StringIO()
+    with redirect_stdout(out), redirect_stderr(io.StringIO()):
+        assert base_mod.main([]) == 0
+    assert out.getvalue() == f"base={ZERO}\n"

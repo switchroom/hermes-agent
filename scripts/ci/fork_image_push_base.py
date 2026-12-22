@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -65,13 +66,17 @@ def registry_token(image: str = IMAGE) -> str:
     return token
 
 
-def tag_exists(token: str, tag: str, image: str = IMAGE) -> bool:
+def tag_exists(token: str, tag: str, image: str = IMAGE,
+               opener: Callable[..., object] = urllib.request.urlopen) -> bool:
     """True on 200, False on 404; anything else is a failed lookup."""
     request = urllib.request.Request(f"{REGISTRY}/v2/{image}/manifests/{tag}", method="HEAD",
                                      headers={"Authorization": f"Bearer {token}", "Accept": MANIFEST_TYPES})
     try:
-        with urllib.request.urlopen(request, timeout=20):
-            return True
+        with opener(request, timeout=20) as response:
+            status = getattr(response, "status", 200)
+        if status != 200:
+            raise LookupFailed(f"manifest {tag}: HTTP {status}")
+        return True
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return False
@@ -81,10 +86,17 @@ def tag_exists(token: str, tag: str, image: str = IMAGE) -> bool:
 
 
 def published_base(head: str, first_parent: Callable[[str], str | None], published: Callable[[str], bool],
-                   max_steps: int) -> str:
-    """Walk first parents from ``head`` (excluded) to the newest commit with a published image."""
-    sha = head
+                   max_steps: int, deadline_seconds: float = 120.0,
+                   clock: Callable[[], float] = time.monotonic) -> str:
+    """Walk first parents from ``head`` (excluded) to the newest commit with a published image.
+
+    The deadline keeps a slow API inside the detect job's timeout: a timed-out job would skip the
+    image, while a ``LookupFailed`` fails open.
+    """
+    sha, stop = head, clock() + deadline_seconds
     for _ in range(max_steps):
+        if clock() > stop:
+            raise LookupFailed(f"lookup took longer than {deadline_seconds:.0f}s")
         parent = first_parent(sha)
         if parent is None:
             raise LookupFailed("reached the root commit with no published image")
@@ -106,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
         token = registry_token()
         base = published_base(head, lambda sha: first_parent_via_gh(repo, sha),
                               lambda tag: tag_exists(token, tag), args.max_steps)
-    except (LookupFailed, subprocess.SubprocessError, OSError, ValueError) as exc:
+    except Exception as exc:  # health: allow BLE001 -- any doubt rebuilds; a crash here would skip the image
         print(f"::warning::fork_image_push_base: {exc} - failing open; the image rebuilds", file=sys.stderr)
         print(f"base={ZERO_SHA}")
         return 0

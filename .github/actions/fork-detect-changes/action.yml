@@ -147,8 +147,8 @@ runs:
           # capped or incomplete compare data deliberately selects all lanes.
           CHANGED="$(python3 -m scripts.ci.pr_changed_files)"
         elif [ "$EVENT_NAME" = "push" ] && [ "$REPO" = "switchroom/hermes-agent" ]; then
-          # Fork only: scope a main push to the pushed range
-          # (github.event.before...github.sha). The helper prints nothing —
+          # Fork only: scope a main push to PUSH_BEFORE...github.sha: github.event.before, or the
+          # caller's push-before (Fork Agent Image: the last published image). The helper prints nothing —
           # so the classifier fails open — on a first or forced push, a
           # non-fast-forward or truncated compare, or an API failure.
           CHANGED="$(python3 scripts/ci/push_changed_files.py)"
