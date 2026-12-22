@@ -60,7 +60,7 @@ def git(*args: str) -> str:
 
 
 TEST_DIRS = frozenset({"tests", "test", "__tests__", "tests-js"})
-TEST_NAME = re.compile(r"(^test_.*\.py$|_test\.py$|^conftest\.py$|\.(test|spec)\.[A-Za-z0-9]+$)")
+TEST_NAME = re.compile(r"(^test_.*\.py$|^conftest\.py$|\.(test|spec)\.[A-Za-z0-9]+$)")
 
 
 def is_product(path: str) -> bool:
@@ -78,7 +78,7 @@ def merge_base(commit: str, upstream: str) -> str:
 
 
 def edited_nous_files(commit: str, base: str) -> set[str]:
-    out = git("diff", "--no-renames", "--name-only", "--diff-filter=MD", base, commit)
+    out = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT", base, commit)
     return {path for path in out.splitlines() if path and is_product(path)}
 
 
