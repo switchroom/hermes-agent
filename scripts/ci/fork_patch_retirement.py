@@ -19,7 +19,7 @@ WATCH = (
      "tests/speech/test_tts_spoken_render_golden.py tests/speech/test_tts_text_normalize_linear_time.py"),
     (164732, "Read-only config and publication", ("pm/publication.py", "pm/plugin_eviction.py"),
      "tests/pm/test_publication_readonly_config.py tests/pm/test_publication_unwritable_config.py"),
-    (133468, "PTY output drain", ("terminal_backends/process_registry.py",),
+    (174586, "PTY output drain", ("terminal_backends/process_registry.py", "terminal_backends/process_reader_guards.py"),
      "tests/terminal_backends/test_process_registry_reader_fixes.py"),
 )
 

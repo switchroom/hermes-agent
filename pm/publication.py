@@ -242,9 +242,10 @@ def publish_configs(project: Path, configs: dict[Path, bytes | None], previews: 
                 mkdir_under_hermes_home(path.parent)
     with config_write_locks(path for path, _, _ in previews):
         # A selection a config already says would only re-sort and re-indent it: skip it, so a read-only
-        # (config-as-code) config.yaml is never journaled for a rewrite it refuses.
+        # (config-as-code) config.yaml is never journaled for a rewrite it refuses. A symlinked config is
+        # still written: publication replaces the link with that home's own document.
         edits = [edit for edit in _refresh_edits(previews, render)
-                 if edit[1] is None or not _same_document(edit[1], edit[2])]
+                 if edit[1] is None or edit[0].is_symlink() or not _same_document(edit[1], edit[2])]
         # An unedited profile can change the shared environment while we wait.
         _check_selection(configs)
         if edits:
