@@ -3,7 +3,7 @@
 
 The fork's goal is stock Nous plus fork-only files, plugins and fleet config. An "edited Nous
 product file" is a path that exists at the Nous merge base and differs (modified or deleted) at a
-fork commit, outside tests, contributor records, docs and lockfiles (``is_product``). Skills and
+fork commit, outside tests (any test folder or test file), contributor records, docs and lockfiles (``is_product``). Skills and
 other Markdown the image ships count; only doc folders, top-level Markdown and per-folder
 README/AGENTS-type files are left out. The count is
 taken against ``git merge-base <commit> <Nous main>``.
@@ -59,10 +59,16 @@ def git(*args: str) -> str:
     return result.stdout
 
 
+TEST_DIRS = frozenset({"tests", "test", "__tests__", "tests-js"})
+TEST_NAME = re.compile(r"(^test_.*\.py$|_test\.py$|^conftest\.py$|\.(test|spec)\.[A-Za-z0-9]+$)")
+
+
 def is_product(path: str) -> bool:
     if path.startswith(NON_PRODUCT_PREFIXES) or path.endswith(NON_PRODUCT_SUFFIXES):
         return False
-    name = path.rsplit("/", 1)[-1]
+    *folders, name = path.split("/")
+    if TEST_DIRS.intersection(folders) or TEST_NAME.search(name):
+        return False
     top_level_doc = "/" not in path and name.endswith((".md", ".mdx"))
     return not top_level_doc and name not in DOC_NAMES
 

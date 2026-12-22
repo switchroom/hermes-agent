@@ -106,7 +106,11 @@ def test_missing_nous_main_warns_and_passes(fork, capsys):
 def test_shipped_markdown_counts_but_doc_markdown_does_not():
     assert ratchet.is_product("skills/devops/sdlc-review/SKILL.md")
     assert ratchet.is_product("gateway/platforms/ADDING_A_PLATFORM.md")
+    assert ratchet.is_product("web/src/pages/SessionsPage.tsx")
+    assert ratchet.is_product("agent/testing_helpers.py")
     for doc in ("README.md", "AGENTS.md", "tools/AGENTS.md", "plugins/x/README.md", "docs/a.md",
-                "apps/docs/content/en/x.mdx", "tests/fixtures/a.json", "uv.lock", "contributors/emails/a"):
+                "apps/docs/content/en/x.mdx", "tests/fixtures/a.json", "uv.lock", "contributors/emails/a",
+                "web/src/pages/SessionsPage.test.tsx", "ui-tui/src/__tests__/a.tsx", "skills/x/tests/test_a.py",
+                "nix/tests/a.nix", "agent/conftest.py", "tools/foo_test.py", "apps/desktop/src/a.spec.ts"):
         assert not ratchet.is_product(doc), doc
 
