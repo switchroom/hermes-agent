@@ -48,7 +48,7 @@ def test_bad_commit_is_inconclusive():
 
 def test_partial_outage_and_conflict_use_premerge_base():
     def lookup(number):
-        if number == 123873:
+        if number == 164715:
             raise TimeoutError("offline")
         return {"merged": True, "merge_commit_sha": "a" * 40}
 
