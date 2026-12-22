@@ -43,7 +43,7 @@ Each release step is a separate change gated by its own repository's checks. Pub
 
 The add-ons are the reliability and operations work a long-running, one-container-per-agent deployment needs. They fall into a few groups:
 
-- **Long-running work.** Kanban worker recovery across gateway restarts, respawn and block-loop guards, durable human checkpoints, and clarification routing for background tasks.
+- **Long-running work.** Kanban worker recovery across gateway restarts, respawn and block-loop guards, and clarification routing for background tasks.
 - **Messaging delivery.** Gateway fixes for restart drains, redelivery, completion delivery and notification transport, plus Slack and Telegram delivery fixes (thread handling, voice replies, per-topic voice mode).
 - **Approvals and safety.** Approval flows that keep a turn's command authority, and smart approval of computer-use actions.
 - **Bot Screen and Desktop.** Screen handoff for an agent's own desktop session.

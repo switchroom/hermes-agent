@@ -150,7 +150,7 @@ def test_unblock_does_not_skip_specification_of_a_filed_triage_card(kanban_home)
         assert _status(conn, tid) == "triage"
 
 
-def test_unblock_from_triage_honours_the_event_guard(kanban_home):
+def test_unblock_from_block_loop_triage_lands_ready(kanban_home):
     with kbc.connect() as conn:
         tid = kb.create_task(conn, title="loops", assignee="dev")
         for _ in range(kb.BLOCK_RECURRENCE_LIMIT):
@@ -159,9 +159,7 @@ def test_unblock_from_triage_honours_the_event_guard(kanban_home):
             if _status(conn, tid) == "blocked":
                 assert kb.unblock_task(conn, tid)
         assert _status(conn, tid) == "triage"
-        latest = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id = ?", (tid,)).fetchone()[0]
-        assert kb.unblock_task(conn, tid, expected_event_id=latest - 1) is False
-        assert kb.unblock_task(conn, tid, expected_event_id=latest)
+        assert kb.unblock_task(conn, tid)
         assert _status(conn, tid) == "ready"
 
 

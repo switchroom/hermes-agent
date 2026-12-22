@@ -973,7 +973,6 @@ CREATE TABLE IF NOT EXISTS kanban_notify_subs (
     created_at    INTEGER NOT NULL,
     last_event_id INTEGER NOT NULL DEFAULT 0,
     last_ping_event_id INTEGER NOT NULL DEFAULT 0,
-    checkpoint_pending_event_ids TEXT NOT NULL DEFAULT '[]',
     PRIMARY KEY (task_id, platform, chat_id, thread_id)
 );
 
@@ -1615,17 +1614,11 @@ def task_graph_context(conn: sqlite3.Connection, task_id: str) -> dict:
 
 # --- Comments & events ---
 
-def add_comment(conn: sqlite3.Connection, task_id: str, author: str, body: str, *,
-                human_checkpoint: bool = False, request_id: Optional[str] = None) -> int:
+def add_comment(conn: sqlite3.Connection, task_id: str, author: str, body: str) -> int:
     if not body or not body.strip():
         raise ValueError("comment body is required")
     if not author or not author.strip():
         raise ValueError("comment author is required")
-    if human_checkpoint:
-        from hermes_cli.kanban_db_comments import add_checkpoint
-        return add_checkpoint(conn, task_id, author, body, request_id)
-    if request_id is not None:
-        raise ValueError("request_id requires human_checkpoint")
     now = int(time.time())
     # ``allow_nested=True``: graph builders (kanban_swarm blackboard seeding)
     # compose comment writes under one outer commit.
@@ -3083,7 +3076,6 @@ def edit_task(
 def block_task(
     conn: sqlite3.Connection, task_id: str, *, reason: Optional[str] = None,
     kind: Optional[str] = None, expected_run_id: Optional[int] = None,
-    expected_event_id: Optional[int] = None,
 ) -> bool:
     """``running``/``ready`` -> ``blocked`` (or ``todo`` / ``triage``, see
     :func:`_route_block`). ``kind='dependency'`` with no incomplete parent is
@@ -3096,19 +3088,15 @@ def block_task(
     (``block_kind IS NULL``, no live run) is classified in place when *kind*
     is supplied: ``block_kind``/``block_recurrences`` are set and a ``blocked``
     audit event is appended, while status, failure evidence and the terminal
-    runs stay exactly as the breaker left them. An operator Stop can also park
-    queued work or reaffirm a typed block against the latest task event.
-    A stale event cannot override run ownership or mutate the card.
+    runs stay exactly as the breaker left them. A typed block, a card with a
+    live run, or a kind-less call on a blocked card are still refused. An
+    operator Stop (``needs_input``, no run id) can also park queued work.
     """
-    from hermes_cli import kanban_db_controls as controls
-
     if kind is not None and kind not in VALID_BLOCK_KINDS:
         raise ValueError(f"block kind must be one of {sorted(VALID_BLOCK_KINDS)} or None")
     with write_txn(conn):
-        if not controls._event_matches(conn, task_id, expected_event_id):
-            return False
         cur_row = conn.execute(
-            "SELECT status, block_kind, block_recurrences, current_run_id FROM tasks WHERE id = ?", (task_id,),
+            "SELECT status, block_kind, block_recurrences FROM tasks WHERE id = ?", (task_id,),
         ).fetchone()
         if cur_row is None:
             return False
@@ -3120,10 +3108,8 @@ def block_task(
         # asserting run ownership (``expected_run_id``) cannot own a parked
         # card -- its run is over -- so it is refused like any stale worker.
         if cur_row["status"] == "blocked":
-            if kind is None or expected_run_id is not None:
+            if kind is None or expected_run_id is not None or _row_get(cur_row, "block_kind") is not None:
                 return False
-            if cur_row["block_kind"] is not None:
-                return controls.reaffirm_stop(conn, task_id, cur_row, reason, kind, expected_event_id)
             classified = conn.execute(
                 "UPDATE tasks SET block_kind = ?, block_recurrences = 1 "
                 "WHERE id = ? AND status = 'blocked' AND block_kind IS NULL "
@@ -3524,18 +3510,13 @@ def _landing_status_after_parents(conn: sqlite3.Connection, task_id: str) -> str
     return "ready" if _parents_satisfied(conn, task_id) else "todo"
 
 
-def unblock_task(
-    conn: sqlite3.Connection, task_id: str, *, expected_event_id: Optional[int] = None,
-) -> bool:
+def unblock_task(conn: sqlite3.Connection, task_id: str) -> bool:
     """``blocked``/``scheduled`` -> its resumable phase (parent re-gated; ``review``
-    when that is where it left off), closing any leaked run first.
-    Guarded retries must reuse the observed event so a newer Stop wins."""
+    when that is where it left off), closing any leaked run first."""
     from hermes_cli import kanban_db_controls as controls
 
     now = int(time.time())
     with write_txn(conn):
-        if not controls._event_matches(conn, task_id, expected_event_id):
-            return False
         status = _task_status(conn, task_id)
         if status == "ready":
             from hermes_cli.kanban_db_guard_wait import lift_for_one_run

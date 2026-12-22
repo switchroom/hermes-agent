@@ -431,29 +431,9 @@ hermes kanban unblock  t_abc t_def
 hermes kanban block    t_abc "need input" --ids t_def t_hij
 ```
 
-### Guarded controls for integrations
-
-`show --json` and `kanban_show` include `latest_event_id` and an `id` on each
-event. An integration can pass that observed token to the existing block or
-unblock operation: `--expected-event-id` on the CLI, `expected_event_id` on
-the tools or Python API. The transition checks the task's latest event in
-its write transaction and refuses a stale request without changing state.
-Guarded CLI operations target one task; their reason comment is recorded
-only after an accepted transition. Ordinary unguarded commands keep their
-existing behavior.
-
-Retain the original token when retrying an activation. Reading a new token
-after a newer Stop is a new resume decision, not a safe retry. A guarded
-`needs_input` block records a fresh Stop even when the task is already
-blocked, preserving its existing block classification and counters.
-`needs_input` can also stop dependency-waiting, scheduled, and queued review
-work. Unblocking still rechecks dependencies and preserves the review phase.
-
-The token is concurrency control, not authorization or proof that external
-effects have stopped. Worker run ownership, board scope, and normal
-operator permissions still apply. Stopping a running card ends its native
-run; inspect retained process and effect evidence before replacing its
-executor.
+An operator Stop (`block` with kind `needs_input` and no run id) also parks a
+`todo`, `scheduled` or `review` task, not only a running one; it stays blocked
+until an explicit `unblock`.
 
 :::note[Where an unblocked task lands]
 `unblock` restores the safe source phase: **`review`** for reviewer-origin work
@@ -518,7 +498,7 @@ Dispatcher-owned workers receive their task lifecycle tools automatically.
 | `kanban_request_changes` | Reviewer verdict from an active review run. Closes that run, reapplies parent gating, and routes the task to its original implementer without block-loop accounting. | `reason` |
 | `kanban_block` | Stop work and route by why: `kind=dependency` (waits in `todo`, auto-resumes when an incomplete parent finishes; with no open parent it is recorded as `needs_input` instead, since the wait could never be satisfied), `needs_input`/`capability`/`transient` (surface to a human). Repeated same-kind re-blocks auto-escalate to `triage`. | `reason` |
 | `kanban_heartbeat` | Signal liveness during long operations. Pure side-effect. | — |
-| `kanban_comment` | Append an internal durable note, or publish an explicit human checkpoint. | `task_id`, `body`; optional `human_checkpoint: true`, stable `request_id` |
+| `kanban_comment` | Append a durable note to the task thread. | `task_id`, `body` |
 | `kanban_attach` | Attach a file to a task by passing its bytes inline (base64); stored under the task's attachments dir (25 MB cap). | file bytes + name |
 | `kanban_attach_url` | Attach a file to a task by URL. | `url` |
 | `kanban_attachments` | List a task's attachments. | — |
@@ -1016,7 +996,7 @@ hermes kanban diagnostics [--json]                     # board health snapshot (
 hermes kanban link <parent_id> <child_id>
 hermes kanban unlink <parent_id> <child_id>
 hermes kanban claim <id> [--ttl SECONDS]
-hermes kanban comment <id> "<text>" [--author NAME] [--human-checkpoint --request-id ID]
+hermes kanban comment <id> "<text>" [--author NAME]
 
 # Bulk verbs — accept multiple ids:
 hermes kanban complete <id>... [--result "..."] [--force]
@@ -1208,10 +1188,6 @@ Built-in decomposition also inherits its root's durable session. Session lineage
 
 A chat-originated auto-subscribe is created in `notify+wake` mode: on a terminal event the destination agent both receives the passive message **and** takes a real turn, so it can read the board context and reply in its own voice. See [Delivery modes](#delivery-modes) below.
 
-An explicit human checkpoint on `kanban_comment` also reaches subscribed chats and Desktop sessions. Set `human_checkpoint: true` and supply a stable `request_id`; the same ID and exact body can be retried without a second event, while reusing the ID with different content is refused. The body retains Markdown whitespace. Ordinary comments and heartbeats remain internal. A checkpoint is delivered passively even for a `notify+wake` subscription; review, block and completion events still wake the agent. Unblocking never changes subscriptions: `kanban_unblock` and `hermes kanban unblock` resume the task and add no subscriber, so who is told about a task is decided when it is created or by an explicit `notify-subscribe`. The CLI checkpoint equivalent is `hermes kanban comment <id> '<Markdown>' --human-checkpoint --request-id <stable-id>`; `--max-len` is refused for checkpoints.
-
-For external sends, the subscription records each checkpoint attempt before calling the transport. A confirmed send advances its receipt. A send that may have reached the destination but lost its response, or that a gateway restart cut off, is uncertain: the next notifier pass sends it again, so a checkpoint can arrive twice but is not dropped silently. An uncertain checkpoint is attempted at most three times and only within 24 hours of being written; past either bound the gateway abandons it without sending and logs a warning that names the task. Other subscriptions and work continue.
-
 To stop new tasks from automatically subscribing the current chat, set this in
 the originating agent's `config.yaml`:
 
@@ -1399,7 +1375,7 @@ may store the thread's own id as `chat_id`, so it still needs `--parent-chat-id`
 |------|-----------------|-----------------|-------------|
 | `notify` | yes | no | You just want a heads-up message in the chat (default). |
 | `notify+wake` | yes | yes | You also want the destination agent to take a real turn — read the board context and reply in its own voice. Chat-originated auto-subscribes use this. |
-| `wake` | no | yes | You only want the agent to act on the event, with no separate ping. Checkpoints and a handoff's files are still delivered. |
+| `wake` | no | yes | You only want the agent to act on the event, with no separate ping. A handoff's files are still delivered. |
 
 For `notify+wake`, delivery completes only once the wake is admitted to the adapter's turn queue as well as the passive ping being sent. Missing handlers, rejected routes, and full queues are retried on later notifier ticks without expiring the subscription. Sent pings are checkpointed separately in SQLite, so a rejected wake does not repeat an already checkpointed ping. `notify` remains passive and never starts a turn. Admission is not a guarantee of model execution or a successful reply; normal turn gates still apply. This is not exactly-once delivery: a process crash between a send and its checkpoint can repeat the ping, and the existing claim-before-delivery cursor is not a crash-recoverable queue.
 
