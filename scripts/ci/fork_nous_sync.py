@@ -187,25 +187,43 @@ def regenerate_surface(cwd, result, python):
     if res.get("status") != "ready":
         return res
     taken = res.get("surface_taken_from_nous", [])
-    rendered = bool(python) and run([python, "scripts/ci/prompt_surface.py", "render"], cwd=cwd,
-                                    check=False).returncode == 0
-    if not rendered:
+    try:
+        head = _render_and_amend(cwd, res["head"], python) if python else None
+    except (subprocess.SubprocessError, OSError, RuntimeError) as exc:
+        print(f"prompt-surface render failed: {exc}", file=sys.stderr)
+        head = None
+    if head is None:
         res["surface_regenerated"] = False
         if taken:
+            # Conflicts compare against the pre-merge fork, so the merge commit is not a head.
+            res.pop("head", None)
             res.update(status="conflicts", conflict_files=taken,
                        detail="the prompt-surface snapshot conflicted and could not be re-rendered")
-        write_result(result, **res)
-        return res
-    if git(cwd, "status", "--porcelain", "--", GENERATED_SURFACE):
-        git(cwd, "add", "-A", "--", GENERATED_SURFACE)
-        git(cwd, "-c", "user.name=github-actions[bot]", "-c",
-            "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-            "commit", "-q", "--amend", "--no-edit")
-        res["head"] = git(cwd, "rev-parse", "HEAD")
-        res["needs_ci_reviewed"] = label_required_files(cwd, res["base"], res["head"])
-    res["surface_regenerated"] = True
+    else:
+        if head != res["head"]:
+            res["head"] = head
+            res["needs_ci_reviewed"] = label_required_files(cwd, res["base"], head)
+        res["surface_regenerated"] = True
     write_result(result, **res)
     return res
+
+
+def _render_and_amend(cwd, merge, python):
+    """The merge commit with a fresh render amended in, or None when the render fails."""
+    if run([python, "scripts/ci/prompt_surface.py", "render"], cwd=cwd, check=False).returncode != 0:
+        return None
+    if not git(cwd, "status", "--porcelain", "--", GENERATED_SURFACE):
+        return merge
+    git(cwd, "add", "-A", "--", GENERATED_SURFACE)
+    git(cwd, "-c", "user.name=github-actions[bot]", "-c",
+        "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+        "commit", "-q", "--amend", "--no-edit", "--", GENERATED_SURFACE)
+    head = git(cwd, "rev-parse", "HEAD")
+    stray = [f for f in git(cwd, "diff", "--name-only", merge, head).splitlines()
+             if not f.startswith(GENERATED_SURFACE)]
+    if stray:
+        raise RuntimeError(f"the amend touched files outside the snapshot: {stray}")
+    return head
 
 
 def _merged_result(cwd, base, out, meta):

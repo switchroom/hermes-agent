@@ -90,7 +90,7 @@ class TryMergeTests(unittest.TestCase):
         """Nous and the fork each add a tool, and each rewrites the rendered snapshot's one line."""
         (self.repo / "scripts/ci").mkdir(parents=True)
         (self.repo / "scripts/ci/prompt_surface.py").write_text(self.RENDER)
-        (self.repo / "tests/fixtures/prompt_surface").mkdir(parents=True)
+        (self.repo / "tests/fixtures/prompt_surface").mkdir(parents=True, exist_ok=True)
         (self.repo / "tools").mkdir()
         (self.repo / "tools/base").write_text("base\n")
         (self.repo / self.SURFACE).write_text("base\n")
@@ -143,6 +143,37 @@ class TryMergeTests(unittest.TestCase):
         self.assertEqual(res["status"], "conflicts")
         self.assertEqual(sorted(res["conflict_files"]), ["a.txt", self.SURFACE])
         self.assertEqual(g(self.repo, "rev-parse", "HEAD"), before)
+
+    def test_a_failing_render_keeps_the_conflict_and_drops_the_merge_head(self):
+        self.surface_conflict()
+        g(self.repo, "checkout", "-q", "main")
+        (self.repo / "scripts/ci/prompt_surface.py").write_text("raise SystemExit(1)\n")
+        g(self.repo, "commit", "-qam", "broken render")
+        self.run_merge()
+        res = SYNC["regenerate_surface"](str(self.repo), str(self.out), sys.executable)
+        self.assertEqual(res["status"], "conflicts")
+        self.assertNotIn("head", res, "conflicts compare against the pre-merge fork")
+        self.assertFalse(res["surface_regenerated"])
+
+    def test_a_snapshot_file_nous_deleted_is_dropped_then_rendered(self):
+        extra = "tests/fixtures/prompt_surface/old.json"
+        g(self.repo, "checkout", "-q", "main")
+        (self.repo / "tests/fixtures/prompt_surface").mkdir(parents=True)
+        (self.repo / extra).write_text("shared\n")
+        g(self.repo, "add", "-A")
+        g(self.repo, "commit", "-qm", "shared snapshot file")
+        self.surface_conflict()  # starts both sides from main's tip
+        g(self.repo, "checkout", "-q", "up")
+        g(self.repo, "rm", "-q", extra)
+        g(self.repo, "commit", "-qm", "nous deletes")
+        g(self.repo, "checkout", "-q", "main")
+        (self.repo / extra).write_text("fork edit\n")
+        g(self.repo, "commit", "-qam", "fork edits")
+        res = self.run_merge()
+        self.assertEqual(res["status"], "ready")
+        self.assertEqual(sorted(res["surface_taken_from_nous"]), [extra, self.SURFACE])
+        self.assertFalse((self.repo / extra).exists())
+        self.assertEqual(len(g(self.repo, "rev-list", "--parents", "-n1", "HEAD").split()), 3)
 
     def test_a_clean_merge_is_still_rerendered(self):
         self.surface_conflict()

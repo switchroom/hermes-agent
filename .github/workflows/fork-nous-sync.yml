@@ -4,7 +4,9 @@ name: Fork Nous Sync
 #
 #   1. Freeze the upstream cutoff SHA and try `git merge --no-edit` on main.
 #   2. Conflicts: push nothing. The result artifact lists the conflict files and the host
-#      cron (nous-sync-card.sh) opens the agent card.
+#      cron (nous-sync-card.sh) opens the agent card. The exception is the generated
+#      prompt-surface snapshot (tests/fixtures/prompt_surface/): a conflict confined to it takes
+#      Nous's copy, and the merged tree's render is amended into the merge commit.
 #   3. Clean: check the merge adds no enabled-by-default upstream workflow, resolve every
 #      plugin import (switchroom + private plugins) against the merged tree, push a branch,
 #      open the PR, wait for the full required CI on its exact head, then arm auto-merge in
@@ -56,7 +58,8 @@ jobs:
     name: Try the merge
     if: github.repository == 'switchroom/hermes-agent'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 30 for the merge and the retirement check, plus setup-pm and the render below.
+    timeout-minutes: 50
     permissions:
       contents: read
     outputs:
@@ -105,36 +108,36 @@ jobs:
       # of merged by hand (Nous and fork edits to one tool's token count conflicted on most syncs).
       # The render needs a Hermes runtime interpreter. A failed setup is not fatal: the helper then
       # reports a snapshot conflict as conflicts and leaves a clean merge to the PR's own CI.
+      # The merged tree runs here before any CI has, on main's cache scope, so nothing is saved.
+      # setup-pm puts the merged tree's interpreter first on PATH and PYTHONPATH: the helper runs
+      # on the runner's own interpreter with -I.
       - uses: ./.github/actions/setup-pm
         id: setup-pm
         if: steps.try.outputs.status == 'ready'
         continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 12
         with:
           extras: '[]'
-          prune-python-cache: true
+          save-tools-cache: 'false'
+          save-python-cache: 'false'
 
       - name: Re-render the prompt-surface snapshot
         if: steps.try.outputs.status == 'ready'
-        timeout-minutes: 15
+        timeout-minutes: 12
         env:
           RENDER_PYTHON: ${{ steps.setup-pm.outcome == 'success' && env.HERMES_PYTHON || '' }}
         run: |
           set -euo pipefail
-          python3 "$GITHUB_WORKSPACE/.nous-sync-helper/scripts/ci/fork_nous_sync.py" regenerate-surface \
+          /usr/bin/python3 -I "$GITHUB_WORKSPACE/.nous-sync-helper/scripts/ci/fork_nous_sync.py" regenerate-surface \
             --cwd "$GITHUB_WORKSPACE" --result "$RUNNER_TEMP/merge.json" --python "$RENDER_PYTHON"
 
       - name: Publish the merge result
         id: result
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json, os
-          r = json.load(open(os.environ["RUNNER_TEMP"] + "/merge.json"))
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              for key in ("status", "cutoff", "head"):
-                  out.write(f"{key}={r.get(key, '')}\n")
-          PY
+          for key in status cutoff head; do
+            echo "${key}=$(jq -r --arg k "$key" '.[$k] // ""' "$RUNNER_TEMP/merge.json")" >> "$GITHUB_OUTPUT"
+          done
           mkdir -p "$RUNNER_TEMP/out"
           cp "$RUNNER_TEMP/merge.json" "$RUNNER_TEMP/out/merge.json"
           if [ "$(jq -r .status "$RUNNER_TEMP/merge.json")" = ready ]; then
@@ -146,7 +149,7 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          python3 -I "$GITHUB_WORKSPACE/.nous-sync-helper/scripts/ci/fork_patch_retirement.py" "$RUNNER_TEMP/merge.json" \
+          /usr/bin/python3 -I "$GITHUB_WORKSPACE/.nous-sync-helper/scripts/ci/fork_patch_retirement.py" "$RUNNER_TEMP/merge.json" \
             | tee "$RUNNER_TEMP/out/patch-review.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
