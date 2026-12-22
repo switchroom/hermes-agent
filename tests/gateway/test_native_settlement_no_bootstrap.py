@@ -54,12 +54,12 @@ class NativeSettlementNoBootstrapTests(unittest.IsolatedAsyncioTestCase):
                     row=self.running, response='', outcome='interrupted', result=result)
                 self.assertEqual(settled['outcome'], 'interrupted')
                 messages = [m.as_openai_message() for m in self.authority.persistence.messages.read_conversation(
-                    self.ref.session_id, ConversationRequest(include_display_only=True))]
+                    self.ref.session_id, ConversationRequest())]
                 self.assertEqual(sum(message['content'] == expected for message in messages), 1)
                 finish_result(self.authority.persistence, epoch=self.authority.epoch,
                     row=self.running, response='', outcome='interrupted', result=result)
                 messages = [m.as_openai_message() for m in self.authority.persistence.messages.read_conversation(
-                    self.ref.session_id, ConversationRequest(include_display_only=True))]
+                    self.ref.session_id, ConversationRequest())]
                 self.assertEqual(sum(message['content'] == expected for message in messages), 1)
 
     async def test_owner_reason_and_user_stop_copy_stay_distinct_without_bootstrap(self):

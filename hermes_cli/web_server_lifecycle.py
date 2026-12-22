@@ -605,7 +605,6 @@ def _uvicorn_console_logging() -> None:
     """
     from uvicorn.config import LOGGING_CONFIG
     from uvicorn.logging import AccessFormatter, DefaultFormatter
-    from hermes_cli.dashboard_auth.log_redaction import GatewayCredentialFilter
 
     formats = LOGGING_CONFIG["formatters"]
     for name, stream, formatter_cls, fmt in (
@@ -626,9 +625,6 @@ def _uvicorn_console_logging() -> None:
             # default would read sys.stdout even for the stderr handler.
             handler.setFormatter(formatter_cls(fmt, use_colors=getattr(stream, "isatty", lambda: False)()))
             logger.addHandler(handler)
-        for handler in logger.handlers:
-            if not any(isinstance(f, GatewayCredentialFilter) for f in handler.filters):
-                handler.addFilter(GatewayCredentialFilter())
     # LOGGING_CONFIG's level for the parent; uvicorn.Config sets only the child loggers' levels.
     logging.getLogger("uvicorn").setLevel(logging.INFO)
 
