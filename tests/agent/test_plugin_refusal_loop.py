@@ -86,6 +86,23 @@ def test_varied_refused_terminal_commands_are_not_diagnostic_execution():
     assert "bypass" in decision.message
 
 
+def test_a_successful_call_clears_the_refusal_count():
+    """Refusals scattered through a working turn never add up to a halt."""
+    from agent.tool_guardrails import ToolCallGuardrailConfig, ToolCallGuardrailController
+
+    guard = ToolCallGuardrailController(ToolCallGuardrailConfig(
+        hard_stop_enabled=True, same_tool_failure_halt_after=3,
+    ))
+    refuse = lambda name: guard.after_refusal("terminal", {"command": name}, '{"error":"refused"}')
+    for index in range(4):
+        assert not refuse(f"a-{index}").should_halt
+        assert not refuse(f"b-{index}").should_halt
+        guard.after_call("terminal", {"command": f"ok-{index}"}, '{"exit_code": 0}', failed=False)
+    assert guard.halt_decision is None
+    # Refusals in a row still halt.
+    assert [refuse(f"c-{index}").should_halt for index in range(3)] == [False, False, True]
+
+
 def test_guardrail_synthetic_block_does_not_count_itself_as_another_refusal():
     agent = _make_agent("web_search", config=_hard_stop_config())
     args = {"query": "same"}

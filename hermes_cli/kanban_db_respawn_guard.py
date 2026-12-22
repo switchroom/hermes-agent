@@ -46,7 +46,7 @@ _RESPAWN_GUARD_PR_URL_RE = re.compile(
 
 
 def check_respawn_guard(
-    conn: sqlite3.Connection, task_id: str, *, lane: str = "ready",
+    conn: sqlite3.Connection, task_id: str, *, lane: str = "ready", ask_github: bool = True,
 ) -> Optional[str]:
     """Return a guard reason if ``task_id`` should NOT be re-spawned, else None.
 
@@ -156,7 +156,7 @@ def check_respawn_guard(
                 conn, "task_events", task_id, max(pr_times),
                 "AND kind IN ('assigned', 'changes_requested', 'review_reopened')", cols=", kind, payload", strict=True)):
             return None
-        lifted = _guard_wait.pr_wait_lifted(conn, task_id, [u for _, urls in pr_hits for u in urls])
+        lifted = _guard_wait.pr_wait_lifted(conn, task_id, [u for _, urls in pr_hits for u in urls], ask_github=ask_github)
         return None if lifted else "active_pr"
 
     return None

@@ -268,60 +268,21 @@ def test_wrong_session_and_late_frame_do_not_approve(approval_env, monkeypatch):
     assert not mod._session_approved.get(SESSION)
 
 
-def test_closed_transport_withdraws_instead_of_waiting_out_silence(approval_env, monkeypatch):
-    """A write that returns false is a delivery failure, not user silence."""
-    mod = approval_env
-    _manual(monkeypatch, 5)
-    peer = _Peer(deliver=False)
-    server = _bind_desktop_session(peer)
-    mod.register_gateway_notify(SESSION, lambda data: server._emit_approval_request(UI, data))
-    started = time.monotonic()
-    try:
-        result = mod.check_all_command_guards("rm -rf /var/cache/probe", "local")
-    finally:
-        mod.unregister_gateway_notify(SESSION)
-        _unbind(server)
-    assert time.monotonic() - started < 1
-    assert result["approved"] is False
-    assert result.get("user_consent") is False
-    assert result.get("outcome") != "denied"
-
-
-def test_pinned_transport_false_write_returns_without_waiting(monkeypatch):
-    """The selected writer is transport.write when a socket is pinned. Settle on its False, not a second frame()."""
-    from tui_gateway import server_requests
-
-    frames: list[dict] = []
-
-    class _Dead:
-        def write(self, frame: dict) -> bool:
-            frames.append(frame)
-            return False
-
-    monkeypatch.setattr(server_requests, "_answerable", lambda sid: True)
-    started = time.monotonic()
-    result = server_requests.send(
-        "preview.act",
-        "sid-dead",
-        {"action": "vault", "vault": {"operation": "evaluate", "expression": "secret-script"}},
-        timeout=2,
-        transport=_Dead(),
-    )
-    elapsed = time.monotonic() - started
-    assert result is None
-    assert elapsed < 0.5, "false write still blocked the caller for the deadline"
-    assert frames[0]["params"]["vault"]["expression"] == "secret-script"
-    assert all(req.sid != "sid-dead" for req in server_requests._open.values())
-
-
-def test_bound_sink_false_write_settles_the_async_request(monkeypatch):
+def test_an_undelivered_question_waits_for_the_reconnect(monkeypatch):
+    """A write that fails because the app is away keeps the question open: the reconnect replays it."""
     from tui_gateway import server_requests
 
     seen = []
     monkeypatch.setattr(server_requests, "_write", lambda frame: False)
     monkeypatch.setattr(server_requests, "_answerable", lambda sid: True)
-    server_requests.send_async(
-        "approval", "sid-1", {"request_id": "req-1", "command": "echo hi"}, seen.append,
-    )
-    assert seen == [None]
-    assert all(req.sid != "sid-1" for req in server_requests._open.values())
+    settle = server_requests.send_async(
+        "approval", "sid-away", {"request_id": "req-1", "command": "echo hi"}, seen.append)
+    try:
+        assert seen == []
+        [replayed] = server_requests.open_requests("sid-away")
+        assert replayed["method"] == "approval"
+        assert server_requests.resolve_response({"id": replayed["id"], "result": {"choice": "once"}})
+        assert seen == [{"choice": "once"}]
+        assert server_requests.open_requests("sid-away") == []
+    finally:
+        settle("test over")

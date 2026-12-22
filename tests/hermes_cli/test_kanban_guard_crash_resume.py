@@ -103,6 +103,30 @@ def test_unblock_on_guarded_ready_card_lifts_one_run(kanban_home):
         assert kbd.check_respawn_guard(conn, tid) == "active_pr"
 
 
+def test_unblock_never_asks_github_inside_the_board_write(kanban_home, monkeypatch):
+    """GitHub can take seconds per request; the unblock holds the board's write lock, so it must not wait on it."""
+    from hermes_cli import kanban_db_pr_state as prs
+
+    asked = []
+    with kbc.connect() as conn:
+        tid, run_id = _card_with_open_pr(conn)
+        _crash(conn, tid, run_id, pid=1)
+
+        def ask(*_a, **_k):
+            asked.append(conn.in_transaction)
+            return False
+
+        monkeypatch.setattr(prs, "all_closed", ask)
+        monkeypatch.setattr(prs, "ci_finished_since", ask)
+        assert kb.unblock_task(conn, tid) is True
+        assert asked == []
+        # The dispatcher still asks, outside any write, once a run has spent the unblock.
+        kb.claim_task(conn, tid)
+        _crash(conn, tid, _latest_run(conn, tid), pid=2)
+        assert kbd.check_respawn_guard(conn, tid) == "active_pr"
+        assert asked and not any(asked)
+
+
 def test_unblock_on_unguarded_ready_card_is_still_refused(kanban_home):
     with kbc.connect() as conn:
         tid = kb.create_task(conn, title="plain", assignee="dev")

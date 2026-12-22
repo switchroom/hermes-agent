@@ -99,11 +99,13 @@ def ci_finish_unspent(conn: sqlite3.Connection, task_id: str, pr_urls: list[str]
 def lift_for_one_run(conn: sqlite3.Connection, task_id: str) -> bool:
     """``kanban_unblock`` on a ``ready`` card the ``active_pr`` guard holds: record the explicit
     unblock so ONE run is let through (:func:`unblock_unspent`), instead of refusing the card
-    for not being ``blocked``. Runs inside the caller's write transaction. False when the card is not ``ready`` or is not held by that guard."""
+    for not being ``blocked``. False when the card is not ``ready`` or is not held by that guard.
+    Runs inside the caller's write transaction, so it never asks GitHub: a slow answer would hold the
+    board's write lock. A linked PR counts as open here; if it is closed the card may run anyway."""
     from hermes_cli import kanban_db as kb
     from hermes_cli.kanban_db_respawn_guard import check_respawn_guard
 
-    if kb._task_status(conn, task_id) != "ready" or check_respawn_guard(conn, task_id) != "active_pr":
+    if kb._task_status(conn, task_id) != "ready" or check_respawn_guard(conn, task_id, ask_github=False) != "active_pr":
         return False
     kb._append_event(conn, task_id, "unblocked", {"status": "ready", "resume_status": "ready", "guard": "active_pr"})
     return True
@@ -130,15 +132,16 @@ def _dependency_wake_unspent(conn: sqlite3.Connection, task_id: str, claimed: sq
     return nxt is not None and nxt["kind"] == "promoted"
 
 
-def pr_wait_lifted(conn: sqlite3.Connection, task_id: str, pr_urls: list[str]) -> bool:
+def pr_wait_lifted(conn: sqlite3.Connection, task_id: str, pr_urls: list[str], *, ask_github: bool = True) -> bool:
     """``active_pr`` does not hold: an unspent explicit unblock or dependency
     wake or owner requeue, GitHub reports every PR the recent comments link closed, or a linked
     PR's CI finished since the last claim: a respawn cannot duplicate a PR, and the PR's owner
-    is not stranded."""
+    is not stranded. ``ask_github=False`` (a caller holding the write lock) decides on the card's
+    own events alone."""
     from hermes_cli import kanban_db_pr_state
 
-    return (unblock_unspent(conn, task_id) or kanban_db_pr_state.all_closed(pr_urls)
-            or ci_finish_unspent(conn, task_id, pr_urls))
+    return unblock_unspent(conn, task_id) or (ask_github and (
+        kanban_db_pr_state.all_closed(pr_urls) or ci_finish_unspent(conn, task_id, pr_urls)))
 
 
 def record_respawn_guard(conn: sqlite3.Connection, task_id: str, reason: str) -> None:
