@@ -155,7 +155,7 @@ class TryMergeTests(unittest.TestCase):
         self.assertNotIn("head", res, "conflicts compare against the pre-merge fork")
         self.assertFalse(res["surface_regenerated"])
 
-    def test_a_snapshot_file_nous_deleted_is_dropped_then_rendered(self):
+    def test_a_snapshot_file_nous_deleted_is_dropped_from_the_merge(self):
         extra = "tests/fixtures/prompt_surface/old.json"
         g(self.repo, "checkout", "-q", "main")
         (self.repo / "tests/fixtures/prompt_surface").mkdir(parents=True)

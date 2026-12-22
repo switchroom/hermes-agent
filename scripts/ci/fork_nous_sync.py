@@ -210,7 +210,8 @@ def regenerate_surface(cwd, result, python):
 
 def _render_and_amend(cwd, merge, python):
     """The merge commit with a fresh render amended in, or None when the render fails."""
-    if run([python, "scripts/ci/prompt_surface.py", "render"], cwd=cwd, check=False).returncode != 0:
+    # Inside the step's 12 minutes, so a hung render still falls back here (its child stops at 600 s).
+    if run([python, "scripts/ci/prompt_surface.py", "render"], cwd=cwd, check=False, timeout=660).returncode != 0:
         return None
     if not git(cwd, "status", "--porcelain", "--", GENERATED_SURFACE):
         return merge
@@ -222,6 +223,7 @@ def _render_and_amend(cwd, merge, python):
     stray = [f for f in git(cwd, "diff", "--name-only", merge, head).splitlines()
              if not f.startswith(GENERATED_SURFACE)]
     if stray:
+        git(cwd, "reset", "-q", "--soft", merge)  # HEAD back to the published merge commit
         raise RuntimeError(f"the amend touched files outside the snapshot: {stray}")
     return head
 
