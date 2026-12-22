@@ -56,7 +56,7 @@ jobs:
     name: Detect image inputs
     if: github.repository == 'switchroom/hermes-agent'
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 6
     permissions:
       contents: read
     outputs:
@@ -77,7 +77,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
-        run: python3 scripts/ci/fork_image_push_base.py >> "$GITHUB_OUTPUT"
+        # A hard cap beside the script's own budget: a hung lookup must fail open, never time the
+        # job out (a failed detect skips the image). No valid base line means the zero SHA: rebuild.
+        run: |
+          base=$(timeout 90 python3 scripts/ci/fork_image_push_base.py | grep -m1 -E '^base=[0-9a-f]{40}$' || true)
+          echo "${base:-base=0000000000000000000000000000000000000000}" >> "$GITHUB_OUTPUT"
 
       - name: Classify changed files
         id: classify

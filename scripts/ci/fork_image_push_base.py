@@ -25,6 +25,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from typing import Any
 
 REGISTRY = "https://ghcr.io"
 IMAGE = "switchroom/hermes-agent"
@@ -67,7 +68,7 @@ def registry_token(image: str = IMAGE) -> str:
 
 
 def tag_exists(token: str, tag: str, image: str = IMAGE,
-               opener: Callable[..., object] = urllib.request.urlopen) -> bool:
+               opener: Callable[..., Any] = urllib.request.urlopen) -> bool:
     """True on 200, False on 404; anything else is a failed lookup."""
     request = urllib.request.Request(f"{REGISTRY}/v2/{image}/manifests/{tag}", method="HEAD",
                                      headers={"Authorization": f"Bearer {token}", "Accept": MANIFEST_TYPES})
@@ -86,17 +87,16 @@ def tag_exists(token: str, tag: str, image: str = IMAGE,
 
 
 def published_base(head: str, first_parent: Callable[[str], str | None], published: Callable[[str], bool],
-                   max_steps: int, deadline_seconds: float = 120.0,
-                   clock: Callable[[], float] = time.monotonic) -> str:
+                   max_steps: int, stop: float, clock: Callable[[], float] = time.monotonic) -> str:
     """Walk first parents from ``head`` (excluded) to the newest commit with a published image.
 
-    The deadline keeps a slow API inside the detect job's timeout: a timed-out job would skip the
-    image, while a ``LookupFailed`` fails open.
+    ``stop`` is a ``clock()`` time: past it the walk fails open. It is a soft budget, checked between
+    lookups; the workflow step also caps the whole script with ``timeout`` (fork-agent-image.yml).
     """
-    sha, stop = head, clock() + deadline_seconds
+    sha = head
     for _ in range(max_steps):
         if clock() > stop:
-            raise LookupFailed(f"lookup took longer than {deadline_seconds:.0f}s")
+            raise LookupFailed("lookup ran past its time budget")
         parent = first_parent(sha)
         if parent is None:
             raise LookupFailed("reached the root commit with no published image")
@@ -109,15 +109,17 @@ def published_base(head: str, first_parent: Callable[[str], str | None], publish
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--max-steps", type=int, default=40)
+    parser.add_argument("--budget-seconds", type=float, default=60.0)
     args = parser.parse_args(argv)
     repo = os.environ.get("REPO") or os.environ.get("GITHUB_REPOSITORY") or ""
     head = os.environ.get("HEAD_SHA") or os.environ.get("GITHUB_SHA") or ""
+    stop = time.monotonic() + args.budget_seconds  # the token fetch counts against the budget too
     try:
         if not repo or not head:
             raise LookupFailed("no repository or head commit in the environment")
         token = registry_token()
         base = published_base(head, lambda sha: first_parent_via_gh(repo, sha),
-                              lambda tag: tag_exists(token, tag), args.max_steps)
+                              lambda tag: tag_exists(token, tag), args.max_steps, stop)
     except Exception as exc:  # health: allow BLE001 -- any doubt rebuilds; a crash here would skip the image
         print(f"::warning::fork_image_push_base: {exc} - failing open; the image rebuilds", file=sys.stderr)
         print(f"base={ZERO_SHA}")

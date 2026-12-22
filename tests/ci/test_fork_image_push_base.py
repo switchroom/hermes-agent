@@ -48,12 +48,12 @@ def _chain(*shas: str):
 def test_a_failed_publish_followed_by_a_test_only_push_scopes_from_the_last_published_image():
     # main: published P <- 479 (image change, publish failed) <- 480 (tests only, the push).
     published = {"sha-P"}
-    base = base_mod.published_base("480", _chain("480", "479", "P"), published.__contains__, max_steps=10)
+    base = base_mod.published_base("480", _chain("480", "479", "P"), published.__contains__, 10, stop=float("inf"))
     assert base == "P", "the range must include #479's unpublished change"
 
 
 def test_a_published_parent_keeps_the_usual_one_commit_range():
-    assert base_mod.published_base("H", _chain("H", "B", "A"), {"sha-B", "sha-A"}.__contains__, 10) == "B"
+    assert base_mod.published_base("H", _chain("H", "B", "A"), {"sha-B", "sha-A"}.__contains__, 10, float("inf")) == "B"
 
 
 @pytest.mark.parametrize("why, chain, published, steps", [
@@ -62,7 +62,7 @@ def test_a_published_parent_keeps_the_usual_one_commit_range():
 ])
 def test_no_published_ancestor_fails_open(why, chain, published, steps):
     with pytest.raises(base_mod.LookupFailed):
-        base_mod.published_base("H", _chain(*chain), published.__contains__, steps)
+        base_mod.published_base("H", _chain(*chain), published.__contains__, steps, float("inf"))
 
 
 def test_a_failed_lookup_prints_the_zero_base_that_push_changed_files_treats_as_a_first_push(monkeypatch):
@@ -139,9 +139,9 @@ def test_only_a_200_counts_as_published_and_only_a_404_as_not():
 
 def test_a_slow_walk_fails_open_inside_the_job_timeout():
     ticks = iter(range(0, 1000, 50))
-    with pytest.raises(base_mod.LookupFailed, match="longer than"):
+    with pytest.raises(base_mod.LookupFailed, match="time budget"):
         base_mod.published_base("H", lambda sha: sha + "^", lambda tag: False, max_steps=40,
-                                deadline_seconds=120, clock=lambda: next(ticks))
+                                stop=120, clock=lambda: next(ticks))
 
 
 def test_an_unexpected_crash_still_prints_the_fail_open_base(monkeypatch):
@@ -155,3 +155,36 @@ def test_an_unexpected_crash_still_prints_the_fail_open_base(monkeypatch):
     with redirect_stdout(out), redirect_stderr(io.StringIO()):
         assert base_mod.main([]) == 0
     assert out.getvalue() == f"base={ZERO}\n"
+
+
+def _run_lookup_step(fake_python: str, tmp_path) -> str:
+    """The workflow's lookup step, run with a stand-in for the script; returns what it outputs."""
+    import os
+    import subprocess
+
+    wf = yaml.safe_load((ROOT / ".github/workflows/fork-agent-image.yml").read_text(encoding="utf-8"))
+    step = next(s for s in wf["jobs"]["detect"]["steps"] if s.get("id") == "published")
+    bin_dir, out = tmp_path / "bin", tmp_path / "github-output"
+    bin_dir.mkdir()
+    (bin_dir / "python3").write_text("#!/bin/sh\n" + fake_python + "\n")
+    (bin_dir / "python3").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "GITHUB_OUTPUT": str(out)}
+    subprocess.run(["bash", "-e", "-c", step["run"]], cwd=ROOT, env=env, check=True, capture_output=True)
+    return out.read_text()
+
+
+@pytest.mark.parametrize("fake, expected", [
+    ("echo base=" + "a" * 40, "base=" + "a" * 40 + "\n"),
+    ("echo Traceback >&2; exit 1", f"base={ZERO}\n"),
+    ("echo base=not-a-sha", f"base={ZERO}\n"),
+])
+def test_the_lookup_step_writes_a_verified_base_or_the_fail_open_one(fake, expected, tmp_path):
+    assert _run_lookup_step(fake, tmp_path) == expected
+
+
+@pytest.mark.parametrize("workflow", [".github/workflows/fork-ci.yml", ".github/workflows/fork-agent-image-cache.yml"])
+def test_other_callers_keep_the_pushed_range(workflow):
+    wf = yaml.safe_load((ROOT / workflow).read_text(encoding="utf-8"))
+    uses = [s for job in wf["jobs"].values() for s in job.get("steps", [])
+            if s.get("uses") == "./.github/actions/fork-detect-changes"]
+    assert uses and all("push-before" not in (s.get("with") or {}) for s in uses)
