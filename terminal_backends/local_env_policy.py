@@ -41,12 +41,6 @@ DEPLOYMENT_STAMP_ENV: frozenset[str] = frozenset({
 # process env (systemd ``Environment=``).
 DASHBOARD_LAUNCH_LOGIN_ENV = ("HERMES_DASHBOARD_BASIC_AUTH_USERNAME", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH")
 
-# The basic-auth settings besides the username, password and signing secret (``plugins/dashboard_auth/basic``
-# ``_settings``). Stripped wherever the password is: the dashboard is the only consumer, and it runs
-# from the operator's own environment, never as a spawned child.
-_DASHBOARD_BASIC_AUTH_REST_ENV = ("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH",
-                                  "HERMES_DASHBOARD_BASIC_AUTH_TTL_SECONDS")
-
 _STATIC_PROVIDER_ENV_BLOCKLIST = DEPLOYMENT_STAMP_ENV | frozenset({
     "OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_API_BASE", "OPENAI_ORG_ID",
     "OPENAI_ORGANIZATION", "OPENROUTER_API_KEY", "ANTHROPIC_BASE_URL",
@@ -87,9 +81,6 @@ _STATIC_PROVIDER_ENV_BLOCKLIST = DEPLOYMENT_STAMP_ENV | frozenset({
     "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH",
     "HERMES_DASHBOARD_BASIC_AUTH_SECRET", "HERMES_DASHBOARD_DRAIN_SECRET",
     "HERMES_DASHBOARD_OIDC_CLIENT_SECRET", "HERMES_MEET_REALTIME_KEY",
-    # The rest of the basic-auth set goes with its password: a child left with the username but
-    # not the password half-configures the basic provider, which warns on every plugin load.
-    *_DASHBOARD_BASIC_AUTH_REST_ENV,
     # Keys read in code that no registry row declares: the Hugging Face token aliases trace upload
     # accepts beside HF_TOKEN (``agent.trace_upload._TOKEN_ENV_VARS``), the Azure Foundry Claude key
     # (``runtime_provider``) and the custom endpoint's fallback key (``auth_declared_providers``).
@@ -666,7 +657,7 @@ def _static_gate_env_prefixes() -> frozenset:
     """Built-in ``Platform`` values, platforms that left core (their ``LEFT_CORE`` row: gates owned while the
     plugin is absent, as when core shipped them) plus bundled platform plugins (directory names and manifest
     aliases) — fixed for the life of the process, so scanned once."""
-    from hermes_cli.left_core_migration import LEFT_CORE  # health: allow PLC0415 -- hermes_cli.left_core_migration imports this tree (cycle)
+    from hermes_cli.left_core_migration import LEFT_CORE
     names = set(_EXTRA_GATE_ENV_PREFIXES) | {feature.platform for feature in LEFT_CORE if feature.platform}
     try:
         from gateway.config import Platform
@@ -786,8 +777,6 @@ _ALWAYS_STRIP_KEYS: frozenset[str] = frozenset({
     "HERMES_DASHBOARD_BASIC_AUTH_USERNAME", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
     "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH", "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
     "HERMES_DASHBOARD_OIDC_CLIENT_SECRET", "HERMES_DASHBOARD_DRAIN_SECRET",
-    # ...and the rest of the basic-auth set, so no child (credentialed or not) half-configures it.
-    *_DASHBOARD_BASIC_AUTH_REST_ENV,
     # Local subscription-proxy caller token: grants spend access to the operator's OAuth subscription.
     "HERMES_PROXY_TOKEN",
     # Remote-compute / infrastructure secrets
