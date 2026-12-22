@@ -161,12 +161,8 @@ def real_profile_note(cache_key: Optional[str]) -> Optional[str]:
 
 
 def session_for_task(task_id: Optional[str]) -> dict[str, Any]:
-    """The task's bound browser connection, else its active backend session, or {}."""
+    """The active session serving ``task_id`` (its exact key, else one whose owner is that task), or {}."""
     task = task_id or "default"
-    from browser.supervisor import SUPERVISOR_REGISTRY
-    supervised = SUPERVISOR_REGISTRY.browser_session(task)
-    if supervised is not None:
-        return supervised
     with _cleanup_lock:
         if task in _active_sessions:
             return _active_sessions[task]
@@ -346,12 +342,6 @@ def _publish(cache_key: str, session_info: dict[str, Any], home_key: str) -> dic
     session_info.setdefault("home_key", home_key)  # the profile reaped on /browser connect
     _active_sessions[cache_key] = session_info
     return session_info
-
-
-def detach_shared_browsers(profile_home: Optional[str] = None) -> int:
-    """Detach a short-lived caller from its profile's persistent local browser."""
-    from browser.session_lifecycle import detach_shared_browsers as detach
-    return detach(profile_home)
 
 
 def register_real_profile_session(cache_key: str, cdp_url: str) -> dict[str, Any]:

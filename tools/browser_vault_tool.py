@@ -169,10 +169,6 @@ def _holds_checked_session(task_id: str, checked: Optional[str]) -> bool:
     return checked is not None and supervisor.current_page_session() == checked
 
 
-# Set only around an operation's own stamp removal, which may run after a takeover (_fenced_page_op).
-_unstamping: ContextVar[bool] = ContextVar("vault_unstamping", default=False)
-
-
 @contextmanager
 def _stamps_removed(task_id: str, nonce: str) -> Generator[None, None, None]:
     """Remove the stamps of the inspection ``nonce`` on every exit of the operation that made them.
@@ -188,11 +184,7 @@ def _stamps_removed(task_id: str, nonce: str) -> Generator[None, None, None]:
     try:
         yield
     finally:
-        token = _unstamping.set(True)
-        try:
-            _eval_js(task_id, build_unstamp_js(nonce))
-        finally:
-            _unstamping.reset(token)
+        _eval_js(task_id, build_unstamp_js(nonce))
 
 
 @contextmanager
@@ -246,13 +238,10 @@ def _eval_js(task_id: str, expression: str) -> dict[str, Any]:
     if supervisor is None:
         return {"success": False, "error": "no supervised browser session for this task; open the page with "
                                            "browser_exec first"}
-    if _unstamping.get():  # stamp cleanup only; see _stamps_removed
-        sup = supervisor.evaluate_runtime(expression, session_id=session, await_promise=False)
-        if sup.get("ok"):
-            return {"success": True, "result": sup.get("result")}
-        return {"success": False, "error": str(sup.get("error") or "evaluate failed")}
-    from tools.browser_session_fence import evaluate_vault
-    return evaluate_vault(supervisor, task_id, expression, session_id=session)
+    sup = supervisor.evaluate_runtime(expression, session_id=session, await_promise=False)
+    if sup.get("ok"):
+        return {"success": True, "result": sup.get("result")}
+    return {"success": False, "error": str(sup.get("error") or "evaluate failed")}
 
 
 def _ensure_supervisor(task_id: str):
@@ -267,14 +256,13 @@ def _ensure_supervisor(task_id: str):
     from browser.session import session_for_task
     from browser.session_cdp import get_dialog_policy_config, resolve_cdp_override
 
-    info = session_for_task(task_id)
-    cdp_url = str(info.get("cdp_url") or "")
+    cdp_url = str(session_for_task(task_id).get("cdp_url") or "")
     if not cdp_url:
         return None
     policy, timeout_s = get_dialog_policy_config()
     try:
-        from tools.browser_session_fence import connect_vault
-        return connect_vault(task_id, info, resolve_cdp_override(cdp_url), policy, timeout_s)
+        return SUPERVISOR_REGISTRY.get_or_start(task_id=task_id, cdp_url=resolve_cdp_override(cdp_url),
+                                                dialog_policy=policy, dialog_timeout_s=timeout_s)
     except Exception as exc:  # health: allow BLE001 -- a failed attach is reported as supervisor_required
         logger.debug("vault fill: supervisor attach to the task's session failed (%s)", exc)
         return None
@@ -312,27 +300,28 @@ def _eval_js_secret(task_id: str, expression: str) -> dict[str, Any]:
             ),
         }
 
-    if page is not None:
-        from tools.browser_vault_preview import active_page
-        if page is active_page():
-            return _page_eval(page, task_id, expression, secret=True)
-        # Plugin-owned pages have no captured CDP socket. Preserve their
-        # transport and re-admit the task's display lease at the write.
-        from browser.session import session_for_task
-        from tools.browser_session_fence import run_fenced
-        out = run_fenced(session_for_task(task_id), lambda: _page_eval(page, task_id, expression, secret=True))
-        return {**out, "error_type": out["code"]} if out.get("code") and not out.get("success") else out
+    taken = _human_lease_refusal(task_id)
+    if taken is not None:
+        return taken
 
-    # Re-admit on the captured socket after a possibly human-length code
-    # prompt: a result check alone cannot undo a credential write.
-    from tools.browser_session_fence import evaluate_vault
+    if page is not None:
+        return _page_eval(page, task_id, expression, secret=True)
     assert supervisor is not None
     try:
-        return evaluate_vault(supervisor, task_id, expression, session_id=session)
+        sup = supervisor.evaluate_runtime(expression, session_id=session, await_promise=False)
     except Exception as exc:  # health: allow BLE001 -- its text can quote the expression, i.e. the secret
         logger.debug("vault fill: secret-bearing evaluate raised %s", type(exc).__name__)
         return {"success": False, "error_type": "eval_failed",
                 "error": "The browser could not run the vault script."}
+    if sup.get("ok"):
+        return {"success": True, "result": sup.get("result"), "document": sup.get("document")}
+    return {
+        "success": False,
+        "error_type": "supervisor_required"
+        if "supervisor" in str(sup.get("error") or "").lower() or sup.get("code") == "session_changed"
+        else "eval_failed",
+        "error": str(sup.get("error") or "eval failed"),
+    }
 
 
 def _human_lease_refusal(task_id: str) -> Optional[dict[str, Any]]:
@@ -403,7 +392,7 @@ _TAB_PROBES = {
 _FRAME_PROBE = _deep_probe("iframe, frame, object, embed", rendered=False)
 
 
-def _focus_bound_origin(task_id: str, origins: str | tuple[str, ...], kind: str) -> Optional[_CheckedPage] | dict:
+def _focus_bound_origin(task_id: str, origins: str | tuple[str, ...], kind: str) -> Optional[_CheckedPage]:
     """Point the supervisor's page session at the open tab on one of ``origins`` that holds a ``kind``
     form (browser_exec sessions open their own tabs, so the tab the supervisor attached to first is
     rarely the login page); the tab browser_exec drives wins over every other on any of them. Returns
@@ -418,11 +407,7 @@ def _focus_bound_origin(task_id: str, origins: str | tuple[str, ...], kind: str)
         supervisor = None
     if supervisor is None:
         return None
-    from tools.browser_session_fence import run_vault_io
-    focused = run_vault_io(supervisor, task_id,
-                           lambda: supervisor.focus_page(origins, accept=_TAB_PROBES.get(kind)))
-    if "ok" not in focused and focused.get("code"):
-        return focused  # the fence refused: another profile's browser, or a human holds the screen
+    focused = supervisor.focus_page(origins, accept=_TAB_PROBES.get(kind))
     if not focused.get("ok"):
         return None
     if isinstance(origins, str):
@@ -482,10 +467,7 @@ def _bound_page_origin(task_id: str, meta: Any, probe_kind: str) -> _CheckedPage
                          "the site they were saved for."}
     # One call over every saved origin, so the tab browser_exec drives wins on whichever of them it is on.
     origins = allowed[0] if len(allowed) == 1 else tuple(allowed)
-    page = _focus_bound_origin(task_id, origins, probe_kind)
-    if isinstance(page, dict):
-        return page
-    page = page or _current_page_check(task_id)
+    page = _focus_bound_origin(task_id, origins, probe_kind) or _current_page_check(task_id)
     if page is None:
         return _unreadable_page_refusal(task_id, "Could not determine the current page origin. Navigate to the login page first.")
     if page.origin not in allowed:
@@ -800,24 +782,13 @@ def browser_vault_fill(handle: str, task_id: Optional[str] = None, *, with_ident
         return json.dumps({"success": False, "error_type": "payment_declined",
                            "error": "The user did not confirm filling this payment card. Do not retry; ask them instead."})
 
-    # Confirmation can hand control to a human. Re-admit before opening the
-    # backend context or inspecting the page, not merely after the result.
-    from tools.browser_vault_preview import active_page
-    if active_page() is not None:
-        return _fill_saved_item(backend, handle, meta, page, effective_task_id, with_identifier)
-    return _fenced_page_op(effective_task_id, lambda: _fill_saved_item(
-        backend, handle, meta, page, effective_task_id, with_identifier))
-
-
-def _fill_saved_item(backend: Any, handle: str, meta: Any, page: _CheckedPage, task_id: str,
-                     with_identifier: bool = False) -> str:
-    with backend.fill_context(), _pinned_page_session(task_id, page) as unpinned:
+    with backend.fill_context(), _pinned_page_session(effective_task_id, page) as unpinned:
         refusal = unpinned or snapshot_refusal(backend, handle, meta, page.origin)
         if refusal is not None:
             return json.dumps(refusal)
         nonce = secrets.token_hex(8)  # binds this fill to THIS inspection's stamps
-        with _stamps_removed(task_id, nonce):
-            return _fill_bound_page(backend, handle, meta, page.origin, task_id, nonce, with_identifier)
+        with _stamps_removed(effective_task_id, nonce):
+            return _fill_bound_page(backend, handle, meta, page.origin, effective_task_id, nonce, with_identifier)
 
 
 def _identifier_fill(classified: list, raw_controls: list[dict[str, Any]],
@@ -952,10 +923,7 @@ def _trusted_typing_fill(supervisor: Any, task_id: str, type_fills: list[dict[st
             return _abort("human_has_control", taken["error"])
         # Typed only into the document the focus check ran on (``document``): a redirect that
         # committed since is refused by the supervisor.
-        from tools.browser_session_fence import run_vault_io
-        typed = run_vault_io(supervisor, task_id, lambda: supervisor.insert_text(text, session_id=pinned, document=document))
-        if "ok" not in typed and typed.get("code"):
-            return _abort(typed["code"], typed.get("error", ""))
+        typed = supervisor.insert_text(text, session_id=pinned, document=document)
         if typed.get("ok"):
             return None
         error_type, message = _INSERT_REFUSALS.get(typed.get("code"), ("fill_unverified", ""))

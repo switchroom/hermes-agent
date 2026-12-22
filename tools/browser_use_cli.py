@@ -387,8 +387,6 @@ def _mark_local_browser(env: dict, session: dict, key: str) -> None:
     """Flags for a LOCAL session browser: it runs on the Bot Desktop display (lease fence), and unless a
     persistent profile / the real-profile browser is shared by every key, it is exclusive to this key (no
     own-tab preamble: nothing to share a tab with)."""
-    from tools.browser_session_fence import remember_session
-    remember_session(env, session)
     features = session.get("features") or {}
     env[_BOT_DESKTOP_BROWSER_SENTINEL] = "lightpanda" if features.get("lightpanda") else "local"
     if not session.get("shared_profile") and not features.get("real_profile"):
@@ -525,9 +523,6 @@ def _resolve_real_profile_cdp(env: dict, force_local: bool, cache_key: str = "")
         return None
     cdp, err = real_profile_cdp()
     if cdp and not err:
-        from tools.browser_session_fence import remember_session
-        from browser.session_real_profile import real_profile_key
-        remember_session(env, {"features": {"local": True}, "launcher_key": real_profile_key()})
         _set_cdp_env(env, cdp)
         env[_BOT_DESKTOP_BROWSER_SENTINEL] = "local"  # the user's real Chromium, whatever browser.engine says
         if cache_key:  # a session record, so teardown and the janitor close this route's tabs
@@ -539,7 +534,7 @@ def _resolve_real_profile_cdp(env: dict, force_local: bool, cache_key: str = "")
     return err or None
 
 
-def _attach_vault_supervisor(env: dict, task_id: Optional[str], session_info: Optional[dict] = None) -> None:
+def _attach_vault_supervisor(env: dict, task_id: Optional[str]) -> None:
     """Attach the per-task CDP supervisor to the browser this exec drives so ``browser_vault`` fill has
     a secret-capable WebSocket (never argv) into the SAME browser. Only CDP-routed backends expose an
     endpoint; BU direct-cloud (BU_AUTOSPAWN) does not, and the vault tools report ``supervisor_required``."""
@@ -549,12 +544,9 @@ def _attach_vault_supervisor(env: dict, task_id: Optional[str], session_info: Op
     try:
         from browser.session_cdp import get_dialog_policy_config, resolve_cdp_override
         from browser.supervisor import SUPERVISOR_REGISTRY
-        from tools.browser_session_fence import connection_session
         policy, timeout_s = get_dialog_policy_config()
-        endpoint = resolve_cdp_override(cdp)
-        info = connection_session(session_info or {}, endpoint)
-        SUPERVISOR_REGISTRY.get_or_start(task_id=task_id or "default", cdp_url=endpoint,
-                                         dialog_policy=policy, dialog_timeout_s=timeout_s, session_info=info)
+        SUPERVISOR_REGISTRY.get_or_start(task_id=task_id or "default", cdp_url=resolve_cdp_override(cdp),
+                                         dialog_policy=policy, dialog_timeout_s=timeout_s)
     except Exception as exc:
         logger.debug("browser_exec: CDP supervisor attach failed (non-fatal): %s", exc)
 
@@ -1076,8 +1068,6 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
         env["BU_NAME"] = sidecar_daemon_name(session)
     _exec_route_is_sidecar[route_key] = local_sidecar
     local_engine = env.pop(_BOT_DESKTOP_BROWSER_SENTINEL, None)
-    from tools.browser_session_fence import take_session
-    local_session = take_session(env, local_engine)
     bot_desktop_browser = bool(local_engine)
     _exec_local_engine.set(local_engine)  # only local browsers carry the sentinel
 
@@ -1106,7 +1096,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
     started = time.time()
 
     def dispatch() -> dict[str, Any]:
-        _attach_vault_supervisor(env, task_id, local_session)
+        _attach_vault_supervisor(env, task_id)
         daemon = daemon_identity(env)
         try:
             lease = harness_lease.acquire(harness_pid_file(env))  # other processes' expiry sees this call
