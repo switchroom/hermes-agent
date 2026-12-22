@@ -19,6 +19,7 @@ with `python3 scripts/ci/disable_fork_upstream_workflows.py` (needs `gh` admin).
 | `scripts/ci/ci_policy.py`, `fork_push_reuse.py`, ... | Selection policy and the merge-queue proof lookup. |
 | `scripts/ci/fork_queue_reuse.py` | Merge-queue runs skip the Python test lane when the identical tree already passed it. |
 | `scripts/ci/upstream_ancestry_guard.py` | `Nous upstream ancestry` job: a queue entry that would squash a Nous sync fails (commit graph only; the hard gate), and main, nightly and dispatch runs alert (never fail) when the latest sync's upstream commit is not an ancestor. Syncs must land as true merges: queue method MERGE. |
+| `scripts/ci/fork_nous_edit_ratchet.py` | Step in `fork-repo-guards.yml` (PRs): fails when the PR raises the number of edited Nous product files (modified or deleted against the merge base with NousResearch main; tests, contributors, docs and lockfiles excluded), unless the PR body names a Nous issue or PR (`NousResearch/hermes-agent#<n>`). Edit the body and re-run the job. A Nous sync moves the merge base and is not compared. |
 
 ## Merge to image: before and after
 

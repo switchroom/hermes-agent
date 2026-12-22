@@ -226,6 +226,35 @@ jobs:
           overwrite: true
           if-no-files-found: ignore
 
+      # ── Pull requests: edited Nous product files may not rise (Ken, 22 Dec 2026) ─────────
+
+      # The fork aims at stock Nous plus fork-only files. A PR that makes one more Nous product file
+      # differ from the Nous merge base fails unless its body names a Nous issue or PR; edit the
+      # body and re-run this job. A Nous sync (it moves the merge base) is never compared.
+      # Commit graph only for Nous main: the merge base itself is in the fork's history.
+      # Local: `python3 scripts/ci/fork_nous_edit_ratchet.py --base origin/main --head HEAD`.
+      - name: Fetch NousResearch main (commit graph only)
+        id: nous-fetch
+        if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
+        run: |
+          for delay in 5 15 45 0; do
+            if timeout 120 git fetch --no-tags --filter=tree:0 --quiet \
+                https://github.com/NousResearch/hermes-agent.git \
+                +refs/heads/main:refs/remotes/upstream/main; then
+              exit 0
+            fi
+            [ "$delay" = 0 ] || sleep "$delay"
+          done
+          echo "::warning title=Nous edit count::NousResearch main could not be fetched after 4 attempts"
+
+      - name: Edited Nous product files do not rise
+        if: ${{ !cancelled() && steps.nous-fetch.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 scripts/ci/fork_nous_edit_ratchet.py --base HEAD^1 --head HEAD
+
       # ── python or catalog lane: contributor attribution ───────────────────────────────────
 
       - name: Check for unmapped contributor emails
