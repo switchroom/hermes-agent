@@ -22,3 +22,10 @@ def test_readable_host_file_wins_over_docker_volume(monkeypatch, tmp_path):
         resolved = web_server_files._agent_fs_path(raw)
         assert resolved == target
         assert resolved.read_text() == "host copy"
+
+
+def test_translation_fixture_refuses_non_scratch_staging(absent_container_host_paths, tmp_path):
+    from hermes_cli.web_routers import files
+
+    with pytest.raises(AssertionError):
+        files.tempfile.mkstemp(dir=str(tmp_path.parent))

@@ -42,7 +42,6 @@ import hermes_cli.web_server_messaging as _web_server_messaging
 import hermes_cli.web_server_sessions as _web_server_sessions
 from datetime import UTC
 
-
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
@@ -993,6 +992,8 @@ CONFIG_SCHEMA = ProviderConfigSchema(
             raise AssertionError("APT-managed update guard should not spawn hermes update")
 
         monkeypatch.setattr(_web_server_files, "_dashboard_local_update_managed_externally", lambda: False)
+        # Exercise install-method guidance without this host's image provenance marker.
+        monkeypatch.setattr("hermes_cli.image_provenance.read_image_provenance", lambda: None)
         # The shared admission gate (#91277 Phase 3) resolves the install
         # method through hermes_cli.config directly, so patch it there (the
         # web_server module alias only feeds the /update/check endpoint).
@@ -1034,6 +1035,7 @@ CONFIG_SCHEMA = ProviderConfigSchema(
             return Proc()
 
         monkeypatch.setattr(_web_server_files, "_dashboard_local_update_managed_externally", lambda: False)
+        monkeypatch.setattr("hermes_cli.image_provenance.read_image_provenance", lambda: None)
         monkeypatch.setattr(_cfg_mod, "detect_install_method", lambda _root: "git")
         monkeypatch.setattr(web_server.secrets, "token_hex", lambda _size: "a" * 32)
         monkeypatch.setattr(_web_server_gateway, "_spawn_hermes_action", fake_spawn)
@@ -1062,6 +1064,7 @@ CONFIG_SCHEMA = ProviderConfigSchema(
                 return None
 
         monkeypatch.setattr(_web_server_files, "_dashboard_local_update_managed_externally", lambda: False)
+        monkeypatch.setattr("hermes_cli.image_provenance.read_image_provenance", lambda: None)
         monkeypatch.setattr(_cfg_mod, "detect_install_method", lambda _root: "git")
         monkeypatch.setattr(
             _web_server_gateway,
