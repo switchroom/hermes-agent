@@ -17,7 +17,6 @@ from typing import Any, Callable, Optional
 
 from agent.i18n import t
 
-from gateway.kanban_watchers_checkpoints import abandon_stale_checkpoints, send_checkpoint, uncertain_checkpoint_events
 from gateway.kanban_watchers_common import _list_boards, _to_thread_process_service, logger
 from gateway.wake import session_owned_by_profile
 
@@ -45,7 +44,7 @@ def _pin_first():
 # "status" covers dashboard drag-drop and `_set_status_direct()`.
 # ``review_requested`` wakes the origin like a block but is not one;
 # the task is not archived so later review cycles keep notifying.
-TERMINAL_KINDS = ("completed", "blocked", "gave_up", "crashed", "timed_out", "status", "archived", "unblocked", "block_loop_detected", "review_requested", "changes_requested", "checkpoint")
+TERMINAL_KINDS = ("completed", "blocked", "gave_up", "crashed", "timed_out", "status", "archived", "unblocked", "block_loop_detected", "review_requested", "changes_requested")
 # Kinds that hand a decision back to the origin, which must take a turn.
 # status/archived/unblocked are bookkeeping.
 _WAKE_KINDS = ("completed", "gave_up", "crashed", "timed_out", "blocked", "review_requested", "changes_requested", "block_loop_detected")
@@ -338,7 +337,6 @@ class _Collector:
             conn, task_id=sub["task_id"], platform=sub["platform"], chat_id=sub["chat_id"],
             thread_id=sub.get("thread_id") or "", kinds=TERMINAL_KINDS,
         )
-        events = uncertain_checkpoint_events(conn, sub, events) + events
         if not events:
             return None
         task = self.kb.get_task(conn, sub["task_id"])
@@ -364,7 +362,6 @@ class _Collector:
             subs = _kbn().list_notify_subs(conn, notifier_profiles=self.notifier_profiles, include_unowned=self.include_unowned)
             if not subs:
                 logger.debug("kanban notifier: board %s has no subscriptions", slug)
-            abandon_stale_checkpoints(conn, slug, subs)
             for sub in subs:
                 try:
                     claimed = self._claim_for_sub(conn, slug, sub)
@@ -491,18 +488,10 @@ def _fmt_timed_out(ev, n) -> tuple:
     return t("gateway.kanban.ping.timed_out", head=n.head, span=span), None, None
 
 
-def _fmt_checkpoint(ev, n) -> tuple:
-    from agent.redact import redact_sensitive_text
-
-    return redact_sensitive_text(str((ev.payload or {}).get("body") or ""),
-                                 force=True, redact_url_credentials=True), None, None
-
-
 # archived / unblocked are claimed (so the cursor advances past them) but
 # intentionally silent (no formatter), and excluded from _WAKE_KINDS so they
 # never wake the creator.
 _EVENT_FORMATTERS: dict[str, Callable[[Any, _KanbanNotification], tuple]] = {
-    "checkpoint": _fmt_checkpoint,
     "completed": _fmt_completed,
     "blocked": lambda ev, n: (
         t("gateway.kanban.ping.blocked", head=n.head, reason=_clip(ev, "reason", "gateway.kanban.ping.reason_suffix", 160)),
@@ -721,11 +710,6 @@ class _KanbanNotification:
         # (else the event is lost); None / non-SendResult keeps the
         # "no exception == delivered" contract.
         if getattr(_send_res, "success", True) is False:
-            if ev.kind == "checkpoint" and self.platform_str == "local":
-                from gateway.session_local import LocalSessionAdapter
-
-                if isinstance(adapter, LocalSessionAdapter):
-                    return False  # The in-process stream refused admission before delivery.
             raise RuntimeError(f"adapter send() reported failure: {getattr(_send_res, 'error', None) or 'unknown error'}")
         logger.debug("kanban notifier: delivered %s event for %s to %s/%s on board %s",
                      ev.kind, self.task_id, self.platform_str, sub["chat_id"], self.board_slug)
@@ -734,16 +718,12 @@ class _KanbanNotification:
         return True
 
     def _delivery_metadata(self, ev: Any) -> dict[str, Any]:
-        """Routing metadata for one event's sends (thread anchor, local checkpoint ids)."""
+        """Routing metadata for one event's sends (thread anchor)."""
         sub = self.sub
         delivery_metadata = sub.get("delivery_metadata")
         metadata: dict[str, Any] = dict(delivery_metadata) if isinstance(delivery_metadata, dict) else {}
         if sub.get("thread_id") and not metadata.get("thread_id"):
             metadata["thread_id"] = sub["thread_id"]
-        if ev.kind == "checkpoint" and self.platform_str == "local":
-            metadata["kanban_checkpoint_event_id"] = ev.id
-            metadata["kanban_checkpoint_task_id"] = self.task_id
-            metadata["kanban_checkpoint_board"] = self.board_slug or "default"
         return metadata
 
     async def _deliver_artifacts(self, ev: Any, metadata: dict[str, Any]) -> None:
@@ -774,10 +754,6 @@ class _KanbanNotification:
                     "kanban notifier: adapter %s has no push channel; skipping text ping for %s, relying "
                     "on wake self-post instead", self.platform_str, self.task_id,
                 )
-                continue
-            if ev.kind == "checkpoint":  # House: at least once, bounded (kanban_watchers_checkpoints).
-                if not await send_checkpoint(self, ev, msg):
-                    return False
                 continue
             if not self.send_passive:
                 # Wake-only: the wake path is the sole text delivery and resolves the
