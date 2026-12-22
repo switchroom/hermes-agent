@@ -43,6 +43,13 @@ has that workflow disabled. A workflow the fork has not registered cannot be dis
 holds the tag too, and so does any read, parse or API error, and any entry in the workflow
 directory that is not a regular .yml/.yaml file (Markdown aside).
 
+``tests/fixtures/prompt_surface/`` is generated output (``scripts/ci/prompt_surface.py render``), so
+the sync never merges it by hand. ``try-merge`` resolves a conflict confined to that directory with
+Nous's copy (``surface_taken_from_nous``), and ``regenerate-surface`` then re-renders the snapshot on
+the merged tree and amends it into the merge commit. A conflict anywhere else still stops the sync.
+If the render cannot run, a merge that took Nous's copy reports ``conflicts`` (the snapshot would be
+stale) and a clean merge stays ``ready`` (its PR CI runs tests/ci/test_prompt_surface.py).
+
 A ready result lists ``needs_ci_reviewed``: why CI will require the ``ci-reviewed`` label
 on the sync PR, worked out by running the merged file list through the CI policy itself
 (fork_classify_changes + ci_policy.selected_jobs). Usual reasons: 300 or more changed
@@ -71,6 +78,7 @@ COPIES_LIST = HERE / "fork_ci_copies.json"
 WORKFLOW_DIR = ".github/workflows"
 
 
+GENERATED_SURFACE = "tests/fixtures/prompt_surface/"
 COMPARE_FILE_CAP = 300  # mirrors classify_changes.COMPARE_FILE_CAP, for the reason text only
 # One gh call must never eat a step's budget: the step timeouts in fork-nous-sync.yml assume it.
 GH_TIMEOUT_S = 120
@@ -146,11 +154,81 @@ def try_merge(cwd, cutoff, out, message):
                   "merge", "--no-edit", "-m", message, cutoff], cwd=cwd, check=False)
     if merged.returncode != 0:
         files = git(cwd, "diff", "--name-only", "--diff-filter=U", check=False).splitlines()
+        if files and _take_nous_surface(cwd, files):
+            meta["surface_taken_from_nous"] = files
+            return _merged_result(cwd, base, out, meta)
         run(["git", "merge", "--abort"], cwd=cwd, check=False)
         # A failed merge with no conflict files is an error, not a clean sync.
         status = "conflicts" if files else "error"
         return write_result(out, status=status, conflict_files=files,
                             detail=(merged.stderr or merged.stdout)[-400:], **meta)
+    return _merged_result(cwd, base, out, meta)
+
+
+def _take_nous_surface(cwd, files):
+    """Resolve a conflict confined to the generated snapshot with Nous's copy and commit the merge."""
+    if not all(f.startswith(GENERATED_SURFACE) for f in files):
+        return False
+    for name in files:
+        # Nous deleted it: drop it (the render below recreates whatever the merged tree produces).
+        if run(["git", "checkout", "--theirs", "--", name], cwd=cwd, check=False).returncode != 0:
+            if run(["git", "rm", "-q", "--", name], cwd=cwd, check=False).returncode != 0:
+                return False
+    run(["git", "add", "-A", "--", GENERATED_SURFACE], cwd=cwd, check=False)
+    # --cleanup=strip drops the "# Conflicts:" lines git writes into MERGE_MSG.
+    return run(["git", "-c", "user.name=github-actions[bot]", "-c",
+                "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                "commit", "--no-edit", "--cleanup=strip", "-q"], cwd=cwd, check=False).returncode == 0
+
+
+def regenerate_surface(cwd, result, python):
+    """Re-render the prompt-surface snapshot on the merged tree; amend it into the merge commit."""
+    res = json.loads(Path(result).read_text(encoding="utf-8-sig"))
+    if res.get("status") != "ready":
+        return res
+    taken = res.get("surface_taken_from_nous", [])
+    try:
+        head = _render_and_amend(cwd, res["head"], python) if python else None
+    except (subprocess.SubprocessError, OSError, RuntimeError) as exc:
+        print(f"prompt-surface render failed: {exc}", file=sys.stderr)
+        head = None
+    if head is None:
+        res["surface_regenerated"] = False
+        if taken:
+            # Conflicts compare against the pre-merge fork, so the merge commit is not a head.
+            res.pop("head", None)
+            res.update(status="conflicts", conflict_files=taken,
+                       detail="the prompt-surface snapshot conflicted and could not be re-rendered")
+    else:
+        if head != res["head"]:
+            res["head"] = head
+            res["needs_ci_reviewed"] = label_required_files(cwd, res["base"], head)
+        res["surface_regenerated"] = True
+    write_result(result, **res)
+    return res
+
+
+def _render_and_amend(cwd, merge, python):
+    """The merge commit with a fresh render amended in, or None when the render fails."""
+    # Inside the step's 12 minutes, so a hung render still falls back here (its child stops at 600 s).
+    if run([python, "scripts/ci/prompt_surface.py", "render"], cwd=cwd, check=False, timeout=660).returncode != 0:
+        return None
+    if not git(cwd, "status", "--porcelain", "--", GENERATED_SURFACE):
+        return merge
+    git(cwd, "add", "-A", "--", GENERATED_SURFACE)
+    git(cwd, "-c", "user.name=github-actions[bot]", "-c",
+        "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+        "commit", "-q", "--amend", "--no-edit", "--", GENERATED_SURFACE)
+    head = git(cwd, "rev-parse", "HEAD")
+    stray = [f for f in git(cwd, "diff", "--name-only", merge, head).splitlines()
+             if not f.startswith(GENERATED_SURFACE)]
+    if stray:
+        git(cwd, "reset", "-q", "--soft", merge)  # HEAD back to the published merge commit
+        raise RuntimeError(f"the amend touched files outside the snapshot: {stray}")
+    return head
+
+
+def _merged_result(cwd, base, out, meta):
     head = git(cwd, "rev-parse", "HEAD")
     meta["fork_copies_to_review"] = fork_copies_to_review(cwd, base, head, fork_copies())
     meta["needs_ci_reviewed"] = label_required_files(cwd, base, head)
@@ -437,11 +515,24 @@ def pr_body(result, run_url, repo_url="https://github.com/NousResearch/hermes-ag
         f"`{result['cutoff'][:12]}` ({result['commits']} commits) into fork main "
         f"`{result['base'][:12]}`. Merge commit, Nous stays an ancestor.\n\n"
         f"Cutoff SHA frozen at run start: `{result['cutoff']}`.\n"
-        "Clean merge, no conflicts. Lands through the merge queue as a merge commit "
-        "(the queue merges with MERGE).\n\n"
+        + _surface_note(result) +
+        "Lands through the merge queue as a merge commit (the queue merges with MERGE).\n\n"
         f"Run: {run_url}\n\nOpened by the fork-nous-sync workflow.\n"
     ) + _label_note(result.get("needs_ci_reviewed") or []) + _copies_note(
         result.get("fork_copies_to_review") or [])
+
+
+def _surface_note(result):
+    taken = result.get("surface_taken_from_nous") or []
+    regenerated = result.get("surface_regenerated")
+    if not taken:
+        note = "Clean merge, no conflicts."
+    else:
+        note = ("No conflicts outside the generated prompt-surface snapshot, which took Nous's "
+                "copy of " + ", ".join(f"`{f}`" for f in taken) + ".")
+    if regenerated:
+        note += " `tests/fixtures/prompt_surface/` was re-rendered on the merged tree."
+    return note + " "
 
 
 def _label_note(reasons):
@@ -735,6 +826,10 @@ def main(argv=None):
     m.add_argument("--out", required=True)
     m.add_argument("--message", default="Align with Nous main (Nous upstream sync, automated)")
     m.add_argument("--cwd", default=".")
+    rs = sub.add_parser("regenerate-surface")
+    rs.add_argument("--cwd", default=".")
+    rs.add_argument("--result", required=True)
+    rs.add_argument("--python", default="", help="a Hermes runtime interpreter; empty when none")
     b = sub.add_parser("pr-body")
     b.add_argument("--result", required=True)
     b.add_argument("--run-url", required=True)
@@ -793,6 +888,11 @@ def _cmd_try_merge(args):
     return 0
 
 
+def _cmd_regenerate_surface(args):
+    regenerate_surface(args.cwd, args.result, args.python)
+    return 0
+
+
 def _cmd_pr_body(args):
     res = json.loads(Path(args.result).read_text(encoding="utf-8-sig"))
     print(pr_body(res, args.run_url))
@@ -838,6 +938,7 @@ def _cmd_finalize(args):
 
 _COMMANDS = {
     "try-merge": _cmd_try_merge,
+    "regenerate-surface": _cmd_regenerate_surface,
     "pr-body": _cmd_pr_body,
     "wait-ci": _cmd_wait_ci,
     "plugin-imports": _cmd_plugin_imports,
