@@ -3,7 +3,9 @@
 
 The fork's goal is stock Nous plus fork-only files, plugins and fleet config. An "edited Nous
 product file" is a path that exists at the Nous merge base and differs (modified or deleted) at a
-fork commit, outside tests, contributor records, docs and lockfiles (``is_product``). The count is
+fork commit, outside tests, contributor records, docs and lockfiles (``is_product``). Skills and
+other Markdown the image ships count; only doc folders, top-level Markdown and per-folder
+README/AGENTS-type files are left out. The count is
 taken against ``git merge-base <commit> <Nous main>``.
 
 On a pull request (checked out as GitHub's merge commit: HEAD^1 is the base tip) the count at
@@ -24,6 +26,7 @@ Exit 0 pass, 1 the count rose without a Nous reference, 2 usage or git error.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -37,7 +40,8 @@ NOUS_REF = re.compile(
     re.IGNORECASE,
 )
 NON_PRODUCT_PREFIXES = ("tests/", "contributors/", "docs/", "apps/docs/", "website/")
-NON_PRODUCT_SUFFIXES = (".md", ".mdx", ".lock", "package-lock.json", "pnpm-lock.yaml")
+NON_PRODUCT_SUFFIXES = (".lock", "package-lock.json", "pnpm-lock.yaml")
+DOC_NAMES = frozenset({"README.md", "CHANGELOG.md", "CONTRIBUTING.md", "AGENTS.md", "AGENT.md", "CLAUDE.md"})
 
 
 class GitError(RuntimeError):
@@ -56,7 +60,11 @@ def git(*args: str) -> str:
 
 
 def is_product(path: str) -> bool:
-    return not path.startswith(NON_PRODUCT_PREFIXES) and not path.endswith(NON_PRODUCT_SUFFIXES)
+    if path.startswith(NON_PRODUCT_PREFIXES) or path.endswith(NON_PRODUCT_SUFFIXES):
+        return False
+    name = path.rsplit("/", 1)[-1]
+    top_level_doc = "/" not in path and name.endswith((".md", ".mdx"))
+    return not top_level_doc and name not in DOC_NAMES
 
 
 def merge_base(commit: str, upstream: str) -> str:
@@ -81,7 +89,7 @@ def pr_body(repo: str | None, number: str | None, token: str | None, fallback: s
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
                 return json.load(response).get("body") or ""
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             pass
     return fallback
 

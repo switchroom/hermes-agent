@@ -75,6 +75,9 @@ jobs:
     name: Repository guards
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read # the edited-Nous-file count reads the PR body as it is now
     outputs:
       critical_findings: ${{ steps.scan.outputs.found }}
     steps:
@@ -233,19 +236,23 @@ jobs:
       # body and re-run this job. A Nous sync (it moves the merge base) is never compared.
       # Commit graph only for Nous main: the merge base itself is in the fork's history.
       # Local: `python3 scripts/ci/fork_nous_edit_ratchet.py --base origin/main --head HEAD`.
+      # Bounded well inside the job's 15 minutes; a fetch that still fails warns and skips the count.
       - name: Fetch NousResearch main (commit graph only)
         id: nous-fetch
         if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
+        timeout-minutes: 3
+        continue-on-error: true
         run: |
-          for delay in 5 15 45 0; do
-            if timeout 120 git fetch --no-tags --filter=tree:0 --quiet \
+          for delay in 10 0; do
+            if timeout 75 git fetch --no-tags --filter=tree:0 --quiet \
                 https://github.com/NousResearch/hermes-agent.git \
                 +refs/heads/main:refs/remotes/upstream/main; then
               exit 0
             fi
             [ "$delay" = 0 ] || sleep "$delay"
           done
-          echo "::warning title=Nous edit count::NousResearch main could not be fetched after 4 attempts"
+          echo "::warning title=Nous edit count::NousResearch main could not be fetched; the count is skipped"
+          exit 1
 
       - name: Edited Nous product files do not rise
         if: ${{ !cancelled() && steps.nous-fetch.outcome == 'success' }}

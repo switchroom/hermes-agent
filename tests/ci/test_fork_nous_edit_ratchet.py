@@ -101,3 +101,12 @@ def test_a_nous_sync_is_never_compared(fork):
 def test_missing_nous_main_warns_and_passes(fork, capsys):
     assert ratchet.main(["--base", "main", "--head", "main", "--upstream", "refs/remotes/nowhere/main"]) == 0
     assert "missing" in capsys.readouterr().out
+
+
+def test_shipped_markdown_counts_but_doc_markdown_does_not():
+    assert ratchet.is_product("skills/devops/sdlc-review/SKILL.md")
+    assert ratchet.is_product("gateway/platforms/ADDING_A_PLATFORM.md")
+    for doc in ("README.md", "AGENTS.md", "tools/AGENTS.md", "plugins/x/README.md", "docs/a.md",
+                "apps/docs/content/en/x.mdx", "tests/fixtures/a.json", "uv.lock", "contributors/emails/a"):
+        assert not ratchet.is_product(doc), doc
+
