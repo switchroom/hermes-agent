@@ -125,6 +125,8 @@ TY_GRANDFATHERED: frozenset[tuple[str, str, str]] = frozenset({
     *((path, _UNRESOLVED, _undefined(name))
       for path in ("tui_gateway/methods_session.py", "tui_gateway/session_registry.py")
       for name in _TUI_SERVER_NAMES),
+    # Bound onto tui_gateway.server's namespace by agent_factory.register(); Nous main reads it there twice.
+    ("tui_gateway/server.py", _UNRESOLVED, _undefined("_scoped_session_provider")),
 })
 
 
