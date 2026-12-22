@@ -21,6 +21,13 @@ inputs:
       merge_group fails open (every lane), as Fork CI's queue run needs.
     required: false
     default: 'false'
+  push-before:
+    description: >-
+      Fork only: the base a main push is scoped from instead of github.event.before. Fork Agent
+      Image passes the newest earlier commit with a published image (scripts/ci/fork_image_push_base.py),
+      or the all-zero SHA to fail open. Default "": github.event.before, as Fork CI needs.
+    required: false
+    default: ''
 
 outputs:
   python:
@@ -123,7 +130,7 @@ runs:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         # Fork-only push scoping (scripts/ci/push_changed_files.py).
-        PUSH_BEFORE: ${{ github.event.before }}
+        PUSH_BEFORE: ${{ inputs.push-before != '' && inputs.push-before || github.event.before }}
         PUSH_AFTER: ${{ github.sha }}
         PUSH_FORCED: ${{ github.event.forced }}
         MERGE_GROUP_RANGE: ${{ inputs.merge-group-range }}
@@ -140,8 +147,8 @@ runs:
           # capped or incomplete compare data deliberately selects all lanes.
           CHANGED="$(python3 -m scripts.ci.pr_changed_files)"
         elif [ "$EVENT_NAME" = "push" ] && [ "$REPO" = "switchroom/hermes-agent" ]; then
-          # Fork only: scope a main push to the pushed range
-          # (github.event.before...github.sha). The helper prints nothing —
+          # Fork only: scope a main push to PUSH_BEFORE...github.sha: github.event.before, or the
+          # caller's push-before (Fork Agent Image: the last published image). The helper prints nothing —
           # so the classifier fails open — on a first or forced push, a
           # non-fast-forward or truncated compare, or an API failure.
           CHANGED="$(python3 scripts/ci/push_changed_files.py)"
