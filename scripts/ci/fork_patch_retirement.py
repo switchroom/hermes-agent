@@ -13,8 +13,6 @@ UPSTREAM = "NousResearch/hermes-agent"
 WATCH = (
     (126895, "Text before voice", ("gateway/platforms/base.py", "gateway/platforms/auto_tts_delivery.py"),
      "tests/gateway/test_auto_voice_reply_text_first.py"),
-    (123873, "Slack thread replay", ("plugins/platforms/slack/adapter.py",),
-     "tests/gateway/test_slack_thread_root_replay.py"),
     (164715, "Speech rendering", ("speech/synthesis/text_normalize.py",),
      "tests/speech/test_tts_spoken_render_golden.py tests/speech/test_tts_text_normalize_linear_time.py"),
     (164732, "Read-only config and publication", ("pm/publication.py", "pm/plugin_eviction.py"),
