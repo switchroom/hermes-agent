@@ -32,9 +32,6 @@ _SESSION = textwrap.dedent("""\
     from browser import lightpanda as browser_lightpanda, session as browser_session, session_cloud as browser_session_cloud
     from browser import session_real_profile as rp
     chrome, src, log, gate = sys.argv[1:5]
-    from pathlib import Path
-    from tests.browser.browser_launcher_fakes import install_fake_chromium_identity
-    install_fake_chromium_identity(Path(chrome))
     real_snapshot = bc.snapshot_real_profile
 
     def note(event):
