@@ -44,6 +44,7 @@ EXEMPT_CI_JOBS: tuple[str, ...] = (
     "Image required checks pass",
     # Fork-only graph check; runtime is the upstream commit-graph fetch, not a lane.
     "Nous upstream ancestry",
+    "Desktop perf (base vs head, same VM)",
 )
 # House fork: patterns for Nous's ``(i/n)`` shard names, which the fork's matrices do not produce.
 FORK_UNUSED_BUDGET_PATTERNS = frozenset({"JS & TS checks (*/*)", "Run tests (*/*)"})
