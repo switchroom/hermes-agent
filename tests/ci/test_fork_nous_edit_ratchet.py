@@ -14,7 +14,8 @@ spec.loader.exec_module(ratchet)
 
 
 def run(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True,
+                          encoding="utf-8", timeout=60).stdout.strip()
 
 
 def commit(repo: Path, files: dict[str, str], message: str) -> str:
