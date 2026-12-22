@@ -24,8 +24,6 @@ from hermes_cli.config_read_errors import FailedConfigRead
 
 logger = logging.getLogger("approval.gate")
 
-_HARDLINE_LOG_CHARS = 4000
-
 _POLICY_UNVERIFIED_DESCRIPTION = "approvals.deny rules could not be read (config.yaml is unreadable or invalid)"
 
 
@@ -132,13 +130,7 @@ _RECOVERY_STEPS = (
 
 
 def _hardline_block_result(description: str, command: str = "") -> dict:
-    """Build the standard block result for a hardline match. The command is logged (redacted, bounded)
-    so a false positive can be diagnosed from the log: the block message alone names the rule, not the text."""
-    if command:
-        from agent.redact import redact_approval_display
-        shown = redact_approval_display(command)
-        logger.warning("Hardline block (%s): %s%s", description, shown[:_HARDLINE_LOG_CHARS],
-                       f"... [{len(shown) - _HARDLINE_LOG_CHARS} more characters]" if len(shown) > _HARDLINE_LOG_CHARS else "")
+    """Build the standard block result for a hardline match."""
     message = (
         f"BLOCKED (hardline): {description}. "
         "This command is on the unconditional blocklist and cannot "
