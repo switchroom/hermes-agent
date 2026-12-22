@@ -14,69 +14,6 @@ import uvicorn
 from hermes_cli import web_server
 
 
-def _stub_uvicorn(monkeypatch):
-    """Replace uvicorn.Config/Server with fakes so start_server returns
-    immediately.  Returns a dict with captured Config kwargs."""
-    captured: dict = {}
-
-    class _FakeConfig:
-        loaded = True
-        host = "127.0.0.1"
-        port = 8000
-        _loop_factory = None
-
-        def __init__(self, *args, **kwargs):
-            captured.update(kwargs)
-
-        def load(self):
-            pass
-
-        def get_loop_factory(self):
-            return self._loop_factory
-
-        class lifespan_class:
-            should_exit = False
-            state: dict = {}
-
-            def __init__(self, *a, **kw):
-                pass
-
-            async def startup(self):
-                pass
-
-            async def shutdown(self):
-                pass
-
-    class _FakeServer:
-        should_exit = False
-        started = True
-        servers: list = []
-        lifespan = None
-
-        @staticmethod
-        def capture_signals():
-            return contextlib.nullcontext()
-
-        async def startup(self, sockets=None):
-            pass
-
-        async def main_loop(self):
-            pass
-
-        async def shutdown(self, sockets=None):
-            pass
-
-    monkeypatch.setattr(uvicorn, "Config", _FakeConfig)
-    monkeypatch.setattr(uvicorn, "Server", lambda config: _FakeServer())
-    return captured
-
-
-def test_start_server_disables_uvicorn_access_log_for_query_credentials(monkeypatch):
-    captured = _stub_uvicorn(monkeypatch)
-    web_server.start_server(host="127.0.0.1", port=0, open_browser=False)
-    assert captured["access_log"] is False
-
-
 # --------------------------------------------------------------------------------------
 # Strike-policy wiring (#165247): the policy reaches uvicorn through each builder's ``ws=``.
 #

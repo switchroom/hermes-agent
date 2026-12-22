@@ -38,17 +38,9 @@ INSTALL_DIR="/opt/hermes"
 
 # Run "$@" as hermes: the drop tool by absolute path, the command looked up after the drop
 # and run by /bin/sh as given (env alone would read a leading word containing "=" as a variable).
-# A non-root start already runs as hermes (any other UID is refused below), and s6-setuidgid
-# cannot set the supplementary groups without root, so there the command runs as it is.
-drop_to_hermes() {
-    if [ "$(/usr/bin/id -u)" != 0 ]; then
-        /usr/bin/env PATH="$hermes_path" /bin/sh -c 'exec "$@"' sh "$@"
-        return
-    fi
-    /command/s6-setuidgid hermes /usr/bin/env PATH="$hermes_path" /bin/sh -c 'exec "$@"' sh "$@"
-}
-# The older name for drop_to_hermes, which now skips the drop itself when already non-root.
-as_hermes() { drop_to_hermes "$@"; }
+drop_to_hermes() { /command/s6-setuidgid hermes /usr/bin/env PATH="$hermes_path" /bin/sh -c 'exec "$@"' sh "$@"; }
+# drop_to_hermes, but skip the drop when already non-root.
+as_hermes() { [ "$(/usr/bin/id -u)" = 0 ] || { (PATH="$hermes_path"; exec "$@"); return; }; drop_to_hermes "$@"; }
 
 # --- Reject the unsupported `docker run --user <uid>:<gid>` start ---
 # Detect the case where the container was launched with `--user` pinned to an
@@ -377,26 +369,11 @@ fi
 #   platforms/pairing  0600 root-owned approvals leave approved users unauthorized (#10270)
 #   pairing            the legacy pairing location
 # A correctly owned tree costs one read-only walk; rootless containers warn and continue.
-# A non-root start cannot re-own another user's files, and on a volume with a large installs/ or
-# cache/uv tree the full walk alone costs tens of seconds on every boot. There it only looks one
-# level into each tree and the install locks (a root-owned install.lock is the restart loop above)
-# and names the first entry hermes does not own, so the operator can re-own it.
-if [ "$cur_uid" = 0 ]; then
-    for sub in profiles cron installs cache/uv platforms/pairing pairing; do
-        if [ -d "$HERMES_HOME/$sub" ] && tree_has_non_hermes_owner "$HERMES_HOME/$sub"; then
-            chown_hermes_tree "$HERMES_HOME/$sub"
-        fi
-    done
-else
-    _misowned=$(find "$HERMES_HOME"/installs/locks "$HERMES_HOME"/installs/*/locks \
-        "$HERMES_HOME"/profiles "$HERMES_HOME"/cron "$HERMES_HOME"/installs "$HERMES_HOME"/cache/uv \
-        "$HERMES_HOME"/platforms/pairing "$HERMES_HOME"/pairing -maxdepth 1 \
-        \( ! -user "$actual_hermes_uid" -o ! -group "$(/usr/bin/id -g hermes)" \) -print -quit 2>/dev/null) || true
-    if [ -n "$_misowned" ]; then
-        echo "[stage2] Warning: $_misowned is owned by $(stat -c %u:%g "$_misowned" 2>/dev/null || echo unknown), not hermes ($actual_hermes_uid); a non-root start cannot re-own it — chown it to hermes from the host"
+for sub in profiles cron installs cache/uv platforms/pairing pairing; do
+    if [ -d "$HERMES_HOME/$sub" ] && tree_has_non_hermes_owner "$HERMES_HOME/$sub"; then
+        chown_hermes_tree "$HERMES_HOME/$sub"
     fi
-    unset _misowned
-fi
+done
 
 # Always ensure logs/gateways is hermes-owned (#45258). Formerly healed by
 # restartable gateway log/run chown — removed due to symlink TOCTOU
@@ -758,13 +735,6 @@ elif [ -f "$HERMES_HOME/config.yaml" ]; then
         || echo "[stage2] Warning: docker_config_migrate.py failed; continuing"
 fi
 
-# A non-root start could never run the next two steps (the old drop failed without root), so a
-# volume booted that way may hold a dependency selection whose refresh rebuilds many extras before
-# any service starts. Run them there only when asked; a root start always runs them.
-# HERMES_BOOT_DEPENDENCY_REFRESH=1 / HERMES_BOOT_DEFAULT_PLUGINS=1 opt a non-root start in.
-if [ "$cur_uid" != 0 ] && [ "${HERMES_BOOT_DEPENDENCY_REFRESH:-}" != 1 ]; then
-    echo "[stage2] Non-root start: skipping the dependency refresh (HERMES_BOOT_DEPENDENCY_REFRESH=1 runs it)"
-else
 # --- Refresh the dependency generation for this image ---
 # Opt-in dependencies (lazy extras, plugin deps) live in PM generations on the
 # volume, selected by $HERMES_HOME/installs/*/facts.json. An image upgrade
@@ -791,7 +761,6 @@ print("[stage2] dependency environment:", refresh_dependencies(root))
 removed = collect_generations(root, min_age_seconds=0) + collect_runtime_generations(install_state_dir(root) / "pm-runtime")
 print("[stage2] collected", len(removed), "unused dependency generations")
 ' || echo "[stage2] Warning: dependency refresh failed; continuing"
-fi
 
 # --- Ensure default catalog plugins are installed before services start ---
 # Runs a bounded foreground pass as the hermes user so default plugins (and
@@ -802,8 +771,6 @@ fi
 # above); any non-zero exit logs a warning and continues so boot never stalls.
 if [ "$_config_backend" = "remote" ]; then
     echo "[stage2] HERMES_CONFIG_BACKEND=remote: skipping default plugins preflight"
-elif [ "$cur_uid" != 0 ] && [ "${HERMES_BOOT_DEFAULT_PLUGINS:-}" != 1 ]; then
-    echo "[stage2] Non-root start: skipping the default plugins preflight (HERMES_BOOT_DEFAULT_PLUGINS=1 runs it; the gateway's own boot pass still runs)"
 else
     drop_to_hermes "$INSTALL_DIR/.venv/bin/python" -m hermes_cli.default_plugins ensure \
         --json --timeout 300 \
