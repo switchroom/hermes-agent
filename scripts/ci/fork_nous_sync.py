@@ -46,7 +46,9 @@ directory that is not a regular .yml/.yaml file (Markdown aside).
 ``tests/fixtures/prompt_surface/`` is generated output (``scripts/ci/prompt_surface.py render``), so
 the sync never merges it by hand. ``try-merge`` resolves a conflict confined to that directory with
 Nous's copy (``surface_taken_from_nous``), and ``regenerate-surface`` then re-renders the snapshot on
-the merged tree and amends it into the merge commit. A conflict anywhere else still stops the sync.
+the merged tree and amends it into the merge commit. A conflict anywhere else still stops the sync;
+the snapshot is then listed apart (``surface_regenerates``), not among ``conflict_files``: whoever
+resolves the rest takes Nous's copy and re-renders it (``prompt_surface.py render``).
 If the render cannot run, a merge that took Nous's copy reports ``conflicts`` (the snapshot would be
 stale) and a clean merge stays ``ready`` (its PR CI runs tests/ci/test_prompt_surface.py).
 
@@ -160,7 +162,11 @@ def try_merge(cwd, cutoff, out, message):
         run(["git", "merge", "--abort"], cwd=cwd, check=False)
         # A failed merge with no conflict files is an error, not a clean sync.
         status = "conflicts" if files else "error"
-        return write_result(out, status=status, conflict_files=files,
+        # Beside a real conflict the generated snapshot is not one to resolve by hand: it is listed
+        # apart, to take from Nous and re-render once the rest is resolved.
+        real = [f for f in files if not f.startswith(GENERATED_SURFACE)]
+        surface = [f for f in files if f.startswith(GENERATED_SURFACE)] if real else []
+        return write_result(out, status=status, conflict_files=real or files, surface_regenerates=surface,
                             detail=(merged.stderr or merged.stdout)[-400:], **meta)
     return _merged_result(cwd, base, out, meta)
 
@@ -790,6 +796,7 @@ def build_result(art, merge_job, plugins_job, publish_job, run_url):
     return {"status": status, "run_url": run_url,
             "cutoff": merge.get("cutoff"), "commits": merge.get("commits"),
             "conflict_files": merge.get("conflict_files", []),
+            "surface_regenerates": merge.get("surface_regenerates", []),
             "new_workflows": merge.get("new_workflows", []),
             "fork_copies_to_review": merge.get("fork_copies_to_review", []),
             "needs_ci_reviewed": merge.get("needs_ci_reviewed", []),
