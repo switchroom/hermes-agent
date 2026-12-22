@@ -340,7 +340,8 @@ def test_detect_declares_every_lane_the_fork_gates_read():
 def test_detect_changes_scopes_fork_pushes_only():
     text = (ROOT / ".github/actions/fork-detect-changes/action.yml").read_text(encoding="utf-8")
     run = yaml.safe_load(text)["runs"]["steps"][0]
-    assert run["env"]["PUSH_BEFORE"] == "${{ github.event.before }}"
+    # Fork CI passes no push-before, so its pushes keep github.event.before (test_fork_image_push_base).
+    assert run["env"]["PUSH_BEFORE"] == "${{ inputs.push-before != '' && inputs.push-before || github.event.before }}"
     assert run["env"]["PUSH_AFTER"] == "${{ github.sha }}"
     assert run["env"]["PUSH_FORCED"] == "${{ github.event.forced }}"
     script = run["run"]
@@ -358,7 +359,7 @@ def test_fork_image_workflow_gates_build_and_publish_on_the_docker_lane():
     assert detect["if"] == "github.repository == 'switchroom/hermes-agent'"
     assert detect["outputs"] == {"docker": "${{ steps.classify.outputs.docker }}"}
     assert detect["permissions"] == {"contents": "read"}
-    assert [s.get("uses") for s in detect["steps"]][1] == "./.github/actions/fork-detect-changes"
+    assert [s.get("uses") for s in detect["steps"]][-1] == "./.github/actions/fork-detect-changes"
     for job in ("preflight", "publish", "queue-build", "prebuilt"):
         assert "detect" in wf["jobs"][job]["needs"]
         assert wf["jobs"][job]["if"].lstrip().startswith("needs.detect.outputs.docker == 'true' &&")
