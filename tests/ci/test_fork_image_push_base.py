@@ -1,0 +1,109 @@
+"""Fork Agent Image scopes a main push from the last published image, not the previous push.
+
+#479 changed the image, its publish failed, and the next push (#480) changed only tests: scoped to
+``github.event.before`` it skipped the build and #479 never shipped. These pin the replacement:
+walk first parents to the newest ``sha-<commit>`` tag in GHCR, and fail open (rebuild) when the
+lookup cannot be trusted.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import sys
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+import pytest
+
+from tests.ci import _gha_expr as gha
+
+yaml = pytest.importorskip("yaml")
+
+ROOT = Path(__file__).resolve().parents[2]
+ZERO = "0" * 40
+
+
+def _load():
+    path = ROOT / "scripts/ci/fork_image_push_base.py"
+    spec = importlib.util.spec_from_file_location("fork_image_push_base", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["fork_image_push_base"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+base_mod = _load()
+push_mod_path = ROOT / "scripts/ci/push_changed_files.py"
+
+
+def _chain(*shas: str):
+    """First parents along main: shas[0] is the head, each next one its first parent."""
+    parents = dict(zip(shas, list(shas[1:]) + [None]))
+    return lambda sha: parents[sha]
+
+
+def test_a_failed_publish_followed_by_a_test_only_push_scopes_from_the_last_published_image():
+    # main: published P <- 479 (image change, publish failed) <- 480 (tests only, the push).
+    published = {"sha-P"}
+    base = base_mod.published_base("480", _chain("480", "479", "P"), published.__contains__, max_steps=10)
+    assert base == "P", "the range must include #479's unpublished change"
+
+
+def test_a_published_parent_keeps_the_usual_one_commit_range():
+    assert base_mod.published_base("H", _chain("H", "B", "A"), {"sha-B", "sha-A"}.__contains__, 10) == "B"
+
+
+@pytest.mark.parametrize("why, chain, published, steps", [
+    ("no published image within the limit", ("H", "C", "B", "A"), set(), 2),
+    ("the root commit is reached", ("H", "A"), set(), 10),
+])
+def test_no_published_ancestor_fails_open(why, chain, published, steps):
+    with pytest.raises(base_mod.LookupFailed):
+        base_mod.published_base("H", _chain(*chain), published.__contains__, steps)
+
+
+def test_a_failed_lookup_prints_the_zero_base_that_push_changed_files_treats_as_a_first_push(monkeypatch):
+    def broken():
+        raise base_mod.LookupFailed("registry token: HTTP 503")
+
+    monkeypatch.setattr(base_mod, "registry_token", broken)
+    monkeypatch.setenv("REPO", "switchroom/hermes-agent")
+    monkeypatch.setenv("HEAD_SHA", "b" * 40)
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        assert base_mod.main([]) == 0
+    assert out.getvalue() == f"base={ZERO}\n"
+    assert "failing open" in err.getvalue()
+
+    spec = importlib.util.spec_from_file_location("push_changed_files", push_mod_path)
+    push = importlib.util.module_from_spec(spec)
+    sys.modules["push_changed_files"] = push
+    spec.loader.exec_module(push)
+    with pytest.raises(push.FailOpen):
+        push.changed_files(ZERO, "b" * 40, "false", lambda *_: {"status": "ahead", "files": []})
+
+
+def _push_before(workflow_base: str | None) -> str:
+    """PUSH_BEFORE as the detect action evaluates it on a push to main."""
+    action = yaml.safe_load((ROOT / ".github/actions/fork-detect-changes/action.yml").read_text(encoding="utf-8"))
+    expr = action["runs"]["steps"][0]["env"]["PUSH_BEFORE"]
+    ctx = {"inputs": {"push-before": workflow_base or ""}, "github": {"event": {"before": "e" * 40}}}
+    return gha.to_string(gha.evaluate(expr, ctx))
+
+
+def test_the_image_workflow_passes_the_published_base_and_fork_ci_keeps_event_before():
+    wf = yaml.safe_load((ROOT / ".github/workflows/fork-agent-image.yml").read_text(encoding="utf-8"))
+    steps = wf["jobs"]["detect"]["steps"]
+    lookup = next(s for s in steps if s.get("id") == "published")
+    detect = next(s for s in steps if s.get("uses") == "./.github/actions/fork-detect-changes")
+    assert steps.index(lookup) < steps.index(detect)
+    assert "fork_image_push_base.py" in lookup["run"]
+    assert gha.condition(lookup["if"], {"github": {"event_name": "push"}})
+    assert not gha.condition(lookup["if"], {"github": {"event_name": "merge_group"}})
+    assert detect["with"]["push-before"] == "${{ steps.published.outputs.base }}"
+
+    assert _push_before("a" * 40) == "a" * 40
+    assert _push_before(ZERO) == ZERO, "the fail-open base must not fall back to event.before"
+    assert _push_before(None) == "e" * 40, "Fork CI passes no base and keeps the pushed range"

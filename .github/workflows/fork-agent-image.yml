@@ -47,7 +47,7 @@ jobs:
   detect:
     # Classify the diff once so a change that cannot alter the image (docs,
     # tests/, website/, CI workflows — all in .dockerignore) neither builds
-    # nor republishes it. Pushes are scoped to the pushed range, merge-queue
+    # nor republishes it. Pushes are scoped from the last published image, merge-queue
     # entries to merge_group.base_sha...head_sha (merge-group-range) and PRs
     # to the PR diff; a dispatch, a forced or first push, or an unreadable or
     # capped diff fail open (``docker=true``). A queue entry that skips the
@@ -56,7 +56,7 @@ jobs:
     name: Detect image inputs
     if: github.repository == 'switchroom/hermes-agent'
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 4
     permissions:
       contents: read
     outputs:
@@ -67,12 +67,25 @@ jobs:
         with:
           persist-credentials: false
 
+      # A push is scoped from the newest earlier commit whose image is published, not from
+      # github.event.before: a failed publish followed by a push that changes no image input
+      # would otherwise never ship the earlier change. A failed lookup fails open (rebuild).
+      - name: Find the last published image
+        id: published
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python3 scripts/ci/fork_image_push_base.py >> "$GITHUB_OUTPUT"
+
       - name: Classify changed files
         id: classify
         uses: ./.github/actions/fork-detect-changes
         with:
           github-token: ${{ github.token }}
           merge-group-range: 'true'
+          push-before: ${{ steps.published.outputs.base }}
 
   preflight:
     # publish=false dispatches only. Publication builds and scans its own candidate.
