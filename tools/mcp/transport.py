@@ -42,10 +42,8 @@ from tools.mcp.runtime import (
     _orphan_stdio_pids,
     _stdio_pgids,
     _stdio_pids,
-    _stdio_spawn_markers,
     _stdio_starttimes,
     _leader_start_time,
-    _SPAWN_MARKER_ENV,
 )
 from hermes_cli.process_identity import own_process_groups, register_child, release_process_groups
 from tools.mcp.models import _resolve_tool_timeout, get_runtime_store
@@ -229,14 +227,7 @@ def _connect_inputs(server_name: str, config: dict) -> tuple[list, set]:
     return list(_stdio_launch(config)), set()
 
 
-def _stdio_launch_env(safe_env: Optional[dict], spawn_marker: str) -> dict:
-    """The env a stdio child is spawned with: the filtered *safe_env* plus this spawn's ownership
-    marker, never the parent's whole ``os.environ``. The MCP SDK layers its own default set
-    (PATH, HOME, TERM, ...) under it, as it does for upstream's ``env=None``."""
-    return {**(safe_env or {}), _SPAWN_MARKER_ENV: spawn_marker}
-
-
-def _track_spawned_children(server_name: str, new_pids: set[int], spawn_marker: str) -> None:
+def _track_spawned_children(server_name: str, new_pids: set[int]) -> None:
     """Ledger freshly spawned stdio children (pids, pgids, spawn ledger)."""
     new_pgids: dict[int, int] = {}
     new_starts: dict[int, int] = {}
@@ -254,7 +245,6 @@ def _track_spawned_children(server_name: str, new_pids: set[int], spawn_marker: 
         _stdio_pids.update(dict.fromkeys(new_pids, server_name))
         _stdio_pgids.update(new_pgids)
         _stdio_starttimes.update(new_starts)
-        _stdio_spawn_markers.update(dict.fromkeys(new_pids, spawn_marker))
     for pid in new_pids:
         try:
             register_child(pid, "mcp-helper")
@@ -278,7 +268,6 @@ def _release_spawned_children(server_name: str, new_pids: set[int]) -> None:
                 if dropped is not None:
                     released_pgids.append(dropped)
                 _stdio_starttimes.pop(pid, None)
-                _stdio_spawn_markers.pop(pid, None)
     release_process_groups(released_pgids)
 
 

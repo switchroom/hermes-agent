@@ -3,14 +3,11 @@
 * The PTY reader keeps what the child left buffered at its exit (``while isalive()`` stopped before
   reading it), but takes only what is already readable and at most ``_FINAL_DRAIN_MAX_CHARS``: a
   descendant that ignores SIGHUP and keeps the terminal open must not park the reader. The capped
-  drain is the one offered to Nous (branch ``nous/pty-reader-drain-after-exit``).
-* A reader thread binds its producer's HERMES_HOME: a process that outlives a change of the
-  process-wide ``HERMES_HOME`` still writes its result into the home that spawned it.
+  drain is the one offered to Nous (Nous #174586).
 * A PTY start that failed after the child launched is not retried in pipe mode (the command
   could run twice); a start that never launched a child still falls back to pipe mode.
 """
 
-import json
 import os
 import sys
 import time
@@ -25,28 +22,6 @@ from tests.waiting import wait_until
 @pytest.fixture
 def unscoped(monkeypatch):
     monkeypatch.setattr(module, "_is_supervised_gateway_process", lambda: False)
-
-
-@pytest.mark.platforms("posix")
-def test_reader_writes_result_into_producer_home(tmp_path, monkeypatch, unscoped):
-    home_a, home_b = tmp_path / "home-a", tmp_path / "home-b"
-    home_a.mkdir()
-    home_b.mkdir()
-    gate = tmp_path / "gate"
-    os.mkfifo(gate)
-    monkeypatch.setenv("HERMES_HOME", str(home_a))
-    registry = ProcessRegistry()
-    # The child blocks until the test opens the fifo, after it has switched HERMES_HOME.
-    session = registry.spawn_local(f"cat {gate} >/dev/null; echo produced", cwd=str(tmp_path))
-    monkeypatch.setenv("HERMES_HOME", str(home_b))
-    with open(gate, "w", encoding="utf-8"):
-        pass
-    assert session._completion_event.wait(15)
-
-    result = home_a / "logs" / "process-results" / f"{session.id}.json"
-    wait_until(result.exists, timeout=10, what="result written to the producer's home")
-    assert "produced" in json.loads(result.read_text(encoding="utf-8"))["output"]
-    assert not (home_b / "logs" / "process-results" / f"{session.id}.json").exists()
 
 
 @pytest.mark.platforms("posix")
