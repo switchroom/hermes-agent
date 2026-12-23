@@ -9,7 +9,6 @@ import importlib.util
 import json
 import logging
 import os
-import secrets
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -80,7 +79,6 @@ from tools.mcp.transport import (
     _present,
     _release_spawned_children,
     _resolve_http_read_timeout,
-    _stdio_launch_env,
     _track_spawned_children,
     _write_stderr_log_header,
 )
@@ -1249,11 +1247,9 @@ class MCPServerTask:
         inputs, _ = _connect_inputs(self.name, config)
         self._resolved_identity = _registration._identity_digest(inputs)
         command, safe_env, stdio_cwd = inputs
-        spawn_marker = secrets.token_hex(16)
-        launch_env = _stdio_launch_env(safe_env, spawn_marker)
         command, args = await _preflight_stdio_command(self.name, command, config.get("args", []))
         server_params = StdioServerParameters(
-            command=command, args=args, env=launch_env, cwd=stdio_cwd, encoding_error_handler="replace",
+            command=command, args=args, env=safe_env or None, cwd=stdio_cwd, encoding_error_handler="replace",
         )
         try:
             from hermes_cli.process_identity import attach_self_to_kill_on_close_job  # health: allow PLC0415 -- Windows-only lazy helper
@@ -1269,7 +1265,7 @@ class MCPServerTask:
             async with stdio_client(server_params, errlog=stderr.sink) as (read_stream, write_stream):
                 new_pids = _lifecycle._filter_mcp_children(_lifecycle._snapshot_child_pids() - pids_before)
                 if new_pids:
-                    _track_spawned_children(self.name, new_pids, spawn_marker)
+                    _track_spawned_children(self.name, new_pids)
                 self._stdio_child_pids = set(new_pids)
                 async with ClientSession(read_stream, write_stream, **self._session_kwargs()) as session:
                     connect_timeout = float(config.get("connect_timeout", _DEFAULT_CONNECT_TIMEOUT))
