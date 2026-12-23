@@ -5,6 +5,9 @@ from pathlib import Path
 
 import pytest
 
+# Recovery imports these on first use; load them here so tracemalloc measures the replay, not the import.
+import gateway.session_transcript
+import persistence.conversation.messages
 from gateway import shutdown_flush
 
 
