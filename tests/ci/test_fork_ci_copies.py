@@ -20,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[2]
 COPIES = json.loads((ROOT / "scripts/ci/fork_ci_copies.json").read_text(encoding="utf-8"))["copies"]
 WORKFLOW_COPIES = {u: c for u, c in COPIES.items() if u.startswith(".github/workflows/")}
 
+# Suites the fork never runs, so its copy leaves them out.
+DROPPED_JOBS = {".github/workflows/fork-tests.yml": {"e2e", "e2e-upgrade-plan", "e2e-upgrade"}}
+
 
 def _wf(rel: str) -> dict:
     return yaml.safe_load((ROOT / rel).read_text(encoding="utf-8-sig"))
@@ -40,7 +43,7 @@ def test_a_workflow_copy_is_call_only_and_keeps_the_job_ids(upstream, copy):
     # fork policy, the budgets and the push-reuse proof read. Call-only: Fork CI is its one caller.
     theirs, ours = _wf(upstream), _wf(copy)
     assert set(ours[True]) == {"workflow_call"}
-    assert set(ours["jobs"]) == set(theirs["jobs"])
+    assert set(ours["jobs"]) == set(theirs["jobs"]) - DROPPED_JOBS.get(copy, set())
     assert ours["name"] != theirs["name"], "two workflows with one name are indistinguishable in Actions"
 
 
@@ -53,7 +56,10 @@ def test_copies_are_not_in_the_disabled_list():
 def test_every_checkout_job_of_the_copies_ends_with_the_clean_worktree_step(monkeypatch):
     monkeypatch.setattr(clean_worktree, "WORKFLOWS",
                         ("fork-tests.yml", "tests-os.yml", "fork-lint.yml", "fork-js-tests.yml"))
-    clean_worktree.test_every_checkout_job_ends_with_the_clean_worktree_step()
+    jobs = list(clean_worktree._checkout_jobs())
+    assert len(jobs) >= 6, [label for label, *_ in jobs]  # tests 1, tests-os 3, lint 1, js 1
+    assert not [label for label, _, steps in jobs
+                if steps[-1].get("uses") != clean_worktree.USES or "if" in steps[-1]]
 
 
 @pytest.mark.parametrize("filename,job", [("fork-repo-guards.yml", "guards"), ("fork-lint.yml", "lint")])

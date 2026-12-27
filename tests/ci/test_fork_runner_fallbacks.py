@@ -18,33 +18,15 @@ DISABLED = {
     for line in (ROOT / "scripts/ci/fork_disabled_workflows.txt").read_text(encoding="utf-8-sig").splitlines()
     if line.split("#", 1)[0].strip()
 }
+# Surfaces the fork does not ship: Fork CI calls none of them, so they stay as Nous ships them.
+UNSHIPPED = {
+    "tests-os.yml", "rust-tests.yml", "e2e-desktop-core.yml", "e2e-desktop-update.yml",
+    "docs-site-checks.yml", "bootstrap-installer.yml",
+}
 EXPECTED = {
     ".github/workflows/fork-tests.yml": "ubuntu-latest-96-core",
     ".github/workflows/fork-js-tests.yml": "ubuntu-latest-32-core",
 }
-
-
-def _never_scheduled_on_fork() -> set[str]:
-    """Called workflows whose every caller job the fork policy leaves unselected.
-
-    They stay byte-identical to upstream (Blacksmith runners and all) because the fork never
-    starts them. Derived from the policy, so adding a lane to the fork moves it out of here.
-    """
-    from scripts.ci import ci_policy
-
-    jobs = yaml.safe_load((ROOT / ".github/workflows/fork-ci.yml").read_text(encoding="utf-8-sig"))["jobs"]
-    every_lane = {lane: "true" for lane in (
-        "python", "python_prod", "frontend", "site", "scan", "deps", "uv_lock", "npm_lock", "installer",
-        "bootstrap", "desktop_updater", "windows_arm64", "rust", "catalog", "docker_meta", "remote_backends",
-        "mcp_catalog", "e2e", "e2e_upgrade", "e2e_desktop_core", "e2e_desktop_update", "ci_review", "upgrade",
-    )}
-    selected = ci_policy.selected_jobs(every_lane, ci_policy.FORK, "pull_request", head_repository=ci_policy.FORK)
-    callers: dict[str, list[bool]] = {}
-    for name, spec in jobs.items():
-        uses = spec.get("uses", "")
-        if uses.startswith("./.github/workflows/"):
-            callers.setdefault(uses.rsplit("/", 1)[1], []).append(selected.get(name, True))
-    return {workflow for workflow, flags in callers.items() if not any(flags)}
 
 
 def _local_calls(path: Path) -> set[str]:
@@ -76,7 +58,7 @@ def _unreachable_on_fork() -> set[str]:
 
 
 def _active_workflow_files() -> list[Path]:
-    skip = DISABLED | _never_scheduled_on_fork() | _unreachable_on_fork()
+    skip = DISABLED | UNSHIPPED | _unreachable_on_fork()
     return [p for p in (ROOT / ".github/workflows").glob("*.yml") if p.name not in skip]
 
 
@@ -168,8 +150,6 @@ class ForkRunnerFallbackTests(unittest.TestCase):
                     continue
                 if not any(label in line for label in large_labels) and "matrix.runner" not in line:
                     continue
-                if path.name == "tests-os.yml":
-                    continue  # its inverse predicate explicitly selects hosted Windows on forks
                 self.assertIn(trust_guard, line, f"untrusted runner selection: {path.name}: {line.strip()}")
 
     def test_blacksmith_runners_fall_back_to_hosted_on_the_fork(self) -> None:
@@ -187,16 +167,8 @@ class ForkRunnerFallbackTests(unittest.TestCase):
                     unguarded.append(f"{path.name}: {stripped}")
         self.assertEqual(unguarded, [])
 
-    def test_unshipped_surfaces_stay_byte_identical_to_upstream(self) -> None:
-        # The fork never starts these workflows, so it must not carry edits to them.
-        # tests-os, the desktop E2E suites, rust, docs-site and the bootstrap installer
-        # are the unshipped surfaces; their upstream copies are the ones in the tree.
-        never = _never_scheduled_on_fork()
-        for name in (
-            "tests-os.yml", "rust-tests.yml", "e2e-desktop-core.yml", "e2e-desktop-update.yml",
-            "docs-site-checks.yml", "bootstrap-installer.yml",
-        ):
-            self.assertIn(name, never)
+    def test_fork_ci_calls_no_unshipped_surface(self) -> None:
+        self.assertFalse(UNSHIPPED & _local_calls(ROOT / ".github/workflows/fork-ci.yml"))
 
     def test_fork_copies_replace_the_upstream_files_they_copy(self) -> None:
         # Every fork copy exists and is what the fork runs; the upstream workflow it copies

@@ -308,7 +308,6 @@ def test_upstream_ci_and_label_rerun_are_disabled_not_edited() -> None:
     }
     assert {"ci.yaml", "label-rerun.yml"} <= disabled
     assert (ROOT / ".github/workflows/fork-ci.yml").is_file()
-    assert (ROOT / ".github/workflows/fork-label-rerun.yml").is_file()
 
 
 def test_the_nightly_run_and_durations_merge_keep_main_caches_fresh() -> None:

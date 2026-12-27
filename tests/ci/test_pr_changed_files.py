@@ -114,7 +114,7 @@ def test_exact_local_diff_is_complete_past_api_cap(tmp_path: Path) -> None:
 def _classify(files: list[str], root: Path) -> dict[str, bool]:
     from scripts.ci.fork_classify_changes import classify
 
-    return classify(files, fork=True, root=root)
+    return classify(files, fork=True)
 
 
 @pytest.mark.parametrize(
@@ -124,7 +124,7 @@ def _classify(files: list[str], root: Path) -> dict[str, bool]:
         ("rename", ["tests/test_new.py", "tests/test_old.py"]),
     ],
 )
-def test_removed_old_test_is_listed_by_path_and_counts_as_os_marked(
+def test_removed_old_test_is_listed_by_path_and_runs_python(
     tmp_path: Path, operation: str, expected: list[str]
 ) -> None:
     repo, base = _repo(tmp_path)
@@ -140,9 +140,8 @@ def test_removed_old_test_is_listed_by_path_and_counts_as_os_marked(
         compare=lambda *_: pytest.fail("API used"),
     )
     assert files == expected
-    # The old file's OS marker is gone from the checkout, so it counts as marked.
     lanes = _classify(files, repo)
-    assert lanes["os_tests"] is True
+    assert lanes["python"] is True
 
 
 def test_pure_deletion_is_not_ci_sensitive_unless_the_path_is(tmp_path: Path) -> None:
@@ -271,8 +270,7 @@ def test_composite_action_python_entrypoints_run_from_repo_root() -> None:
         capture_output=True,
         text=True,
     )
-    assert "os_tests=true" in classifier.stdout
-    assert "upgrade=true" in classifier.stdout
+    assert "python=true" in classifier.stdout
 
 
 def test_composite_action_fails_open_on_unavailable_exact_range(tmp_path: Path) -> None:
@@ -302,5 +300,3 @@ def test_composite_action_fails_open_on_unavailable_exact_range(tmp_path: Path) 
     assert "all lanes run" in result.stderr
     selected = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert selected["python"] == "true"
-    assert selected["installer"] == "true"
-    assert selected["upgrade"] == "true"
