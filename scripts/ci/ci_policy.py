@@ -126,17 +126,12 @@ def selected_jobs(
     lanes: Mapping[str, str], repository: str, event_name: str, *,
     head_repository: str = "",
     reused: bool = False,
-    tests_reused: bool = False,
 ) -> dict[str, bool]:
     """One applicability decision consumed by both CI jobs and their gate.
 
     ``reused`` means a push to main whose exact commit already passed this
     workflow as a merge-queue run (scripts/ci/fork_push_reuse.py): every lane
     already ran on those bytes, so only the cheap always-on guards repeat.
-
-    ``tests_reused`` means a merge-queue run whose exact tree already passed the
-    Python test lane in an earlier run (scripts/ci/fork_queue_reuse.py): that
-    one lane is not repeated, every other lane runs as before.
 
     ``head_repository`` is the PR head repository. On the fork, a same-repo
     PR's CI edits no longer need the ``ci-reviewed`` label: only people with
@@ -159,7 +154,7 @@ def selected_jobs(
         }
     return {
         "detect": True,
-        "tests": on("python") and not (tests_reused and fork and event_name == "merge_group"),
+        "tests": on("python"),
         "catalog-tests": on("catalog"),
         "lint": on("python") or on("frontend"),
         "js-tests": on("frontend"),
@@ -211,7 +206,6 @@ def main() -> int:
             lanes, os.environ.get("REPO", ""), os.environ.get("EVENT_NAME", ""),
             head_repository=os.environ.get("HEAD_REPO", ""),
             reused=os.environ.get("REUSED") == "true",
-            tests_reused=os.environ.get("TESTS_REUSED") == "true",
         )
         out = "selected_jobs=" + json.dumps(selected, separators=(",", ":"))
         print(out)

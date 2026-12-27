@@ -27,8 +27,7 @@ on:
 permissions:
   contents: read
 
-# PRs collapse per PR. Each queue entry has its own ref; a rebuilt entry cancels its stale run in
-# the scope job (scripts/ci/fork_queue_supersede.py), as Fork CI does.
+# PRs collapse per PR. Each queue entry has its own ref.
 concurrency:
   group: fork-linear-lanes-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -38,9 +37,6 @@ jobs:
     name: Linear lanes scope
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: write # cancel this PR's superseded merge-queue runs of this workflow
     outputs:
       run: ${{ steps.scope.outputs.run }}
       legs: ${{ steps.switchroom.outputs.legs }}
@@ -55,17 +51,6 @@ jobs:
           sparse-checkout: |
             scripts/ci/
           sparse-checkout-cone-mode: false
-      - name: Cancel this PR's superseded merge-queue runs
-        if: github.event_name == 'merge_group' && github.repository == 'switchroom/hermes-agent'
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          HEAD_REF: ${{ github.event.merge_group.head_ref }}
-          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
-        run: python3 scripts/ci/fork_queue_supersede.py
       # PR: the merge commit's first parent is the base it was merged onto. Queue entry: the queue
       # base (main), so the diff covers every entry ahead of it too. A failed fetch leaves the base
       # unknown, and an unknown diff runs every leg.

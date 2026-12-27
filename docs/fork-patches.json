@@ -1,0 +1,345 @@
+{
+  "patches": [
+    {
+      "id": "voice-reply-after-text-and-per-topic",
+      "reason": "The text reply is delivered before its auto-generated voice reply (except on Telegram's caption path), /voice can be set per Telegram topic, and reply audio is written to the profile's audio cache instead of the system temp directory.",
+      "exit": "Nous ships all three and `tests/gateway/test_auto_voice_reply_text_first.py` and `tests/gateway/test_voice_mode_topics.py` pass on stock; the open PR 126895 targets only the text-first part and its current diff differs from this edit.",
+      "upstream": [
+        "https://github.com/NousResearch/hermes-agent/pull/126895"
+      ],
+      "paths": [
+        "gateway/platforms/base.py",
+        "gateway/run_turn_persistence.py",
+        "gateway/run_voice.py",
+        "gateway/slash_commands.py"
+      ]
+    },
+    {
+      "id": "speech-rendering",
+      "reason": "Read-aloud speaks tables as sentences, links as their host name, short dates, and a plain-word name for file paths, and cleans long punctuation runs in linear time.",
+      "exit": "PR 164715 is merged and `tests/speech/test_tts_spoken_render_golden.py` and `tests/speech/test_tts_text_normalize_linear_time.py` pass on stock.",
+      "upstream": [
+        "https://github.com/NousResearch/hermes-agent/pull/164715"
+      ],
+      "paths": [
+        "speech/synthesis/text_normalize.py",
+        "apps/desktop/src/lib/speech-text.ts"
+      ]
+    },
+    {
+      "id": "slack-thread-behaviour",
+      "reason": "Slack stops re-answering an old thread root that Slack re-emits, can follow up in joined threads in listed channels without a mention, keeps one generated title per assistant DM thread, and shows long clarify prompts expanded.",
+      "exit": "PR 123873 (or equivalent) is merged and `tests/gateway/test_slack_thread_root_replay.py`, `tests/gateway/test_fork_slack_thread_require_mention.py`, `tests/gateway/test_slack_thread_titles.py` and `tests/gateway/test_fork_slack_clarify_buttons.py` pass on stock.",
+      "upstream": [
+        "https://github.com/NousResearch/hermes-agent/pull/123873"
+      ],
+      "paths": [
+        "plugins/platforms/slack/adapter.py"
+      ]
+    },
+    {
+      "id": "slack-expanded-sections",
+      "reason": "Slack reply sections are shown in full instead of collapsed behind a See more control.",
+      "exit": "`tests/gateway/test_fork_slack_block_kit.py` passes against stock Nous code.",
+      "paths": [
+        "plugins/platforms/slack/block_kit.py"
+      ]
+    },
+    {
+      "id": "slack-generated-thread-titles",
+      "reason": "A Slack assistant DM thread is renamed to the generated session title, as Telegram topics and Discord threads already are.",
+      "exit": "`tests/gateway/test_fork_session_title_rename_lane.py` passes against stock Nous code.",
+      "paths": [
+        "gateway/run_topics.py",
+        "gateway/run_turn_progress.py"
+      ]
+    },
+    {
+      "id": "fork-setting-defaults",
+      "reason": "The Slack participation-channel setting and the Kanban implementer and review model settings appear in the default configuration with their documentation.",
+      "exit": "Drop together with `slack-thread-behaviour` and `kanban-managed-card-runs`, or when stock declares equivalent keys.",
+      "paths": [
+        "hermes_cli/config_defaults.py"
+      ]
+    },
+    {
+      "id": "readonly-config-publication",
+      "reason": "Startup no longer rewrites a config.yaml whose plugin selection is already correct, so a read-only config does not strand a publication journal and block later starts.",
+      "exit": "PR 164732 is merged and `tests/pm/test_publication_readonly_config.py` and `tests/pm/test_publication_unwritable_config.py` pass on stock.",
+      "upstream": [
+        "https://github.com/NousResearch/hermes-agent/pull/164732"
+      ],
+      "paths": [
+        "pm/publication.py",
+        "hermes_cli/runtime_state.py"
+      ]
+    },
+    {
+      "id": "background-process-output-and-handoff",
+      "reason": "A PTY command keeps the output still buffered when it exits and is never run a second time in pipe mode after it started, and a process a subagent hands off stays visible to and notifies the parent's chat.",
+      "exit": "Stock passes both `tests/terminal_backends/test_process_registry_reader_fixes.py` (PR 174586 or 133468 covers the output drain) and `tests/tools/test_fork_subagent_process_handoff.py`, and a handed-off completion reaches the parent session.",
+      "upstream": [
+        "https://github.com/NousResearch/hermes-agent/pull/174586",
+        "https://github.com/NousResearch/hermes-agent/pull/133468"
+      ],
+      "paths": [
+        "terminal_backends/process_registry.py",
+        "tools/process_registry_handoff.py",
+        "gateway/run_notifications.py"
+      ]
+    },
+    {
+      "id": "webapp-install",
+      "reason": "The web dashboard can be installed as an app, with its manifest and icons served without sign-in.",
+      "exit": "PR 149077 (or equivalent) is merged and `tests/hermes_cli/test_webapp_install_manifest.py` passes on stock.",
+      "upstream": [
+        "https://github.com/NousResearch/hermes-agent/pull/149077"
+      ],
+      "paths": [
+        "hermes_cli/dashboard_auth/middleware.py",
+        "hermes_cli/web_server_dashboard.py",
+        "hermes_cli/web_server_static_assets.py"
+      ]
+    },
+    {
+      "id": "nested-model-calls-on-a-running-loop",
+      "reason": "A model call made from code already inside an event loop, such as smart approval, runs on a worker thread and returns a verdict instead of failing at once.",
+      "exit": "`tests/agent/test_relay_loop_thread_aux.py` passes against stock Nous code.",
+      "paths": [
+        "agent/async_utils.py",
+        "agent/relay_llm.py"
+      ]
+    },
+    {
+      "id": "auxiliary-client-closed-retry",
+      "reason": "An auxiliary model call no longer closes a client another thread is using, and rebuilds a closed client before retrying.",
+      "exit": "`tests/agent/test_auxiliary_client_loop_safety.py` passes against stock Nous code.",
+      "paths": [
+        "agent/auxiliary_client.py"
+      ]
+    },
+    {
+      "id": "smart-approval-for-computer-use",
+      "reason": "Under smart approval mode, computer-use actions are assessed by the guardian model before a person is asked, and set_value shows the value being entered.",
+      "exit": "`tests/tools/test_action_gate_smart_approval.py` passes against stock Nous code.",
+      "paths": [
+        "approval/gate.py",
+        "tools/computer_use/tool.py"
+      ]
+    },
+    {
+      "id": "policy-refusal-loop-guard",
+      "reason": "Repeated policy refusals of a tool are counted and halt the turn with an instruction to report the refusal rather than retry or work around it.",
+      "exit": "`tests/agent/test_plugin_refusal_loop.py` passes against stock Nous code.",
+      "paths": [
+        "agent/tool_guardrails.py",
+        "agent/tool_executor.py",
+        "agent/tool_batch_publication.py",
+        "run_agent.py"
+      ]
+    },
+    {
+      "id": "turn-lease-unsent-renewal",
+      "reason": "A turn survives a brief gateway restart because a lease renewal that was never sent is retried while the lease is still valid instead of stopping the turn.",
+      "exit": "`tests/agent/test_fork_worker_renew.py` passes against stock Nous code.",
+      "paths": [
+        "agent/runtime_session_store.py",
+        "agent/turn_facade_lease.py"
+      ]
+    },
+    {
+      "id": "delegation-repo-root-worktree",
+      "reason": "delegate_task accepts a repo_root so a coding child gets its own git worktree of that checkout even when global worktree isolation is off.",
+      "exit": "Stock delegate_task takes a per-task checkout path and `tests/agent/subagents/test_delegate_isolation_opt_in.py` passes on stock.",
+      "paths": [
+        "agent/subagents/child_run.py",
+        "agent/subagents/spawn.py",
+        "tools/delegate_task_tool.py"
+      ]
+    },
+    {
+      "id": "onepassword-headless-dbus",
+      "reason": "The 1Password CLI on a headless Linux host does not autolaunch a D-Bus daemon, and an existing session bus address is passed through.",
+      "exit": "`tests/agent/test_fork_onepassword_dbus_env.py` passes against stock Nous code.",
+      "paths": [
+        "agent/secret_sources/onepassword.py"
+      ]
+    },
+    {
+      "id": "cron-script-execution-id",
+      "reason": "A cron job script receives its own durable execution id in HERMES_CRON_EXECUTION_ID.",
+      "exit": "`tests/cron/test_fork_cron_execution_id.py` passes against stock Nous code.",
+      "paths": [
+        "cron/scheduler_script.py"
+      ]
+    },
+    {
+      "id": "system-turn-labels",
+      "reason": "Gateway-generated turns, including queued scheduled heartbeats, keep their system header and are not labelled as coming from a human sender.",
+      "exit": "In stock, internal and heartbeat turns in a shared chat carry no sender label (`tests/gateway/test_inbound_sender_prefix_brackets.py` and `tests/gateway/test_system_injection_sender_label.py` pass), including a queued heartbeat follow-up.",
+      "paths": [
+        "gateway/session.py",
+        "gateway/run_busy.py",
+        "gateway/run_inbound.py",
+        "gateway/run_turn.py"
+      ]
+    },
+    {
+      "id": "no-home-channel-platforms",
+      "reason": "A platform can declare that it has no home channel, so its users are not told to run /sethome.",
+      "exit": "`tests/gateway/test_first_contact_no_home_channel_platform.py` passes against stock Nous code.",
+      "paths": [
+        "gateway/platform_registry.py",
+        "gateway/run_turn_prepare.py"
+      ]
+    },
+    {
+      "id": "container-memory-heartbeat",
+      "reason": "The gateway heartbeat records the container's cgroup memory limit and headroom instead of the host's, so out-of-memory restarts can be diagnosed.",
+      "exit": "`tests/gateway/test_fork_lifecycle_ledger.py` passes against stock Nous code.",
+      "paths": [
+        "gateway/lifecycle_ledger.py"
+      ]
+    },
+    {
+      "id": "kanban-wake-only-artifacts",
+      "reason": "A wake-only Kanban subscription still uploads a completed or review-requested card's files to the chat once.",
+      "exit": "`tests/gateway/test_fork_kanban_notifier_wake_only_ordering.py` passes against stock Nous code.",
+      "paths": [
+        "gateway/kanban_watchers_notifier.py"
+      ]
+    },
+    {
+      "id": "kanban-managed-card-runs",
+      "reason": "Gateway-run Kanban cards stop when blocked or reclaimed, refuse stale claims, and can use separate implementer and review models so a reviewer never inherits the builder's pin.",
+      "exit": "Stock passes `tests/gateway/test_kanban_submitter_watch.py`, `tests/hermes_cli/test_kanban_review_model.py` and `tests/hermes_cli/test_fork_kanban_managed_worker_loss.py`.",
+      "paths": [
+        "agent/managed_worker.py",
+        "gateway/session_kanban.py",
+        "gateway/session_managed_worker.py",
+        "hermes_cli/kanban_worker_preflight.py"
+      ]
+    },
+    {
+      "id": "kanban-dispatcher-holds-and-crash-accounting",
+      "reason": "A card with an open pull request is released for one run when that cannot duplicate work, its hold is logged once per reason, and crashes caused by stopping the gateway do not quickly trip the failure breaker.",
+      "exit": "Stock passes `tests/hermes_cli/test_kanban_active_pr_wait.py`, `test_kanban_guard_ci_wake.py`, `test_kanban_guard_crash_resume.py`, `test_kanban_guard_dependency_wake.py` and `test_kanban_respawn_guard_pr_state.py`.",
+      "paths": [
+        "hermes_cli/kanban_db_respawn_guard.py",
+        "hermes_cli/kanban_db_dispatch.py",
+        "hermes_cli/kanban_owner_recovery.py"
+      ]
+    },
+    {
+      "id": "kanban-operator-unblock-and-stop",
+      "reason": "An operator can unblock a card that repeated blocks sent to triage or that the pull-request guard is holding, and Stop can park a queued card.",
+      "exit": "Stock passes `tests/hermes_cli/test_fork_kanban_stop_parks_queued_work.py` and `tests/hermes_cli/test_kanban_active_pr_wait.py`, and stock unblock accepts a block-loop triage card.",
+      "paths": [
+        "hermes_cli/kanban_db.py",
+        "hermes_cli/kanban.py",
+        "hermes_cli/kanban_parser.py",
+        "tools/kanban_tools_schemas.py"
+      ]
+    },
+    {
+      "id": "kanban-workspace-cleanup",
+      "reason": "Deferred cleanup removes workspaces up a chain of finished parent cards, and removals and cleanup failures are logged.",
+      "exit": "`tests/hermes_cli/test_fork_kanban_worktree_teardown.py` passes against stock Nous code.",
+      "paths": [
+        "hermes_cli/kanban_db_workspace.py"
+      ]
+    },
+    {
+      "id": "kanban-pr-acceptance-evidence",
+      "reason": "A card can be accepted from GitHub Actions results when the base branch has no required checks or the token may not read the Checks API.",
+      "exit": "`tests/hermes_cli/test_fork_kanban_pr_acceptance.py` passes against stock Nous code.",
+      "paths": [
+        "hermes_cli/kanban_pr_acceptance.py"
+      ]
+    },
+    {
+      "id": "s6-foreign-home-dispatch",
+      "reason": "Running gateway commands in a container with a different HERMES_HOME no longer starts, stops or removes the container's own supervised gateway.",
+      "exit": "`tests/hermes_cli/test_s6_foreign_home_dispatch.py` passes against stock Nous code.",
+      "paths": [
+        "hermes_cli/service_manager.py",
+        "hermes_cli/gateway.py",
+        "hermes_cli/profiles.py"
+      ]
+    },
+    {
+      "id": "bundled-left-core-plugins",
+      "reason": "A feature whose plugin already ships in the image is treated as installed, so no profile is told to install it or has it installed again.",
+      "exit": "`tests/hermes_cli/test_fork_left_core_camofox.py` passes against stock Nous code.",
+      "paths": [
+        "hermes_cli/left_core_migration/homes.py",
+        "hermes_cli/left_core_migration/migrate.py"
+      ]
+    },
+    {
+      "id": "image-runtime-reuse",
+      "reason": "An image-built environment is accepted without a rebuild when enabled plugins need nothing extra, and one with a missing interpreter is reported stale.",
+      "exit": "Stock passes `tests/pm/test_baked_selection.py` and `tests/pm/test_fork_runtime_selection.py`.",
+      "paths": [
+        "pm/install.py"
+      ]
+    },
+    {
+      "id": "sealed-payload-launcher",
+      "reason": "Sealed installs such as the Docker image build commands from their own launchers instead of a source-install path that does not exist there.",
+      "exit": "`tests/bots/desktop/test_fork_sealed_payload_launcher.py` passes against stock Nous code.",
+      "paths": [
+        "hermes_cli/_launchers.py"
+      ]
+    },
+    {
+      "id": "image-security-and-provenance",
+      "reason": "The image build upgrades selected Debian packages with a security floor for kernel headers, and lets a downstream build record its own image name and revision.",
+      "exit": "Stock's Dockerfile meets `tests/test_dockerfile_debian_security.py` and accepts image identity and revision build arguments (`tests/ci/test_fork_image_workflow.py` expectations).",
+      "paths": [
+        "Dockerfile"
+      ]
+    },
+    {
+      "id": "desktop-env-routing-only",
+      "reason": "Terminal commands receive only the display routing variables from a running Bot Desktop, so gh, git and pip keep reading the profile's own configuration.",
+      "exit": "`tests/terminal_backends/test_fork_bot_desktop_xdg_env.py` passes against stock Nous code.",
+      "paths": [
+        "terminal_backends/local.py"
+      ]
+    },
+    {
+      "id": "plugin-config-read-api",
+      "reason": "Plugins are promised a supported way to read a profile's raw configuration and find the managed configuration directory.",
+      "exit": "Stock's `hermes_cli/data/plugin_api.json` lists `read_config_doc_readonly` and `get_managed_dir`.",
+      "paths": [
+        "hermes_cli/data/plugin_api.json"
+      ]
+    },
+    {
+      "id": "dev-yaml-pin",
+      "reason": "The development dependency group pins PyYAML so the fork's CI tests can import yaml.",
+      "exit": "The dev environment installs without this line and `import yaml` still works in the fork's CI tests, or those tests stop importing it.",
+      "paths": [
+        "pyproject.toml"
+      ]
+    },
+    {
+      "id": "lint-void-markers",
+      "reason": "No runtime difference: two calls are marked void for the repository's lint gate.",
+      "exit": "Nous adds the same markers, or `scripts/ci/oxlint-check.mjs` accepts the two files restored to stock.",
+      "paths": [
+        "apps/desktop/src/plugins/hermes-bots/data.ts",
+        "web/src/pages/McpPage.tsx"
+      ]
+    },
+    {
+      "id": "no-behaviour-difference",
+      "reason": "No behaviour difference: a type-checking-only method stub that does not exist at run time.",
+      "exit": "Restore to Nous at the next sync.",
+      "paths": [
+        "terminal_backends/process_registry_output_log.py"
+      ]
+    }
+  ]
+}
