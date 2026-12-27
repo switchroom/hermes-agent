@@ -8,6 +8,7 @@ are limited to OS detection and process launch.
 """
 import json
 import os
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -27,6 +28,7 @@ def _no_running_real_profile_browser(monkeypatch):
     (never stopped: the registered pids are fakes)."""
     monkeypatch.setattr(launcher, "_browsers", {})
     monkeypatch.setattr(launcher, "_procs", {})
+    monkeypatch.setattr(rp, "_running", {})
 
 
 def _fresh_local_launch(monkeypatch) -> list:
@@ -51,18 +53,6 @@ def _auth_db(path, value=None):
             conn.execute("delete from marker")
             conn.execute("insert into marker values(?)", (value,))
         return conn.execute("select value from marker").fetchone()[0]
-
-
-class TestRealProfileResolvers:
-
-
-    def test_data_dir_unknown_browser_is_none(self):
-        import hermes_cli.browser_connect as bc
-        assert bc.real_profile_data_dir("firefox", "Windows") is None
-
-
-
-
 
 
 class TestSnapshotRealProfile:
@@ -94,17 +84,17 @@ class TestSnapshotRealProfile:
 
         dst, err = bc.snapshot_real_profile("chrome", src=str(src))
         assert err is None
-        assert dst == str(home / "browser-profile" / "chrome")
+        assert dst == str(home / "browser-profile" / "chrome@Default")
         # Auth files present
-        assert _auth_db(home / "browser-profile" / "chrome" / "Default" / "Cookies") == "sqlite-cookies"
-        assert (home / "browser-profile" / "chrome" / "Default" / "Network" / "Cookies").exists()
-        assert (home / "browser-profile" / "chrome" / "Default" / "Login Data").exists()
-        assert (home / "browser-profile" / "chrome" / "Local State").exists()
+        assert _auth_db(home / "browser-profile" / "chrome@Default" / "Default" / "Cookies") == "sqlite-cookies"
+        assert (home / "browser-profile" / "chrome@Default" / "Default" / "Network" / "Cookies").exists()
+        assert (home / "browser-profile" / "chrome@Default" / "Default" / "Login Data").exists()
+        assert (home / "browser-profile" / "chrome@Default" / "Local State").exists()
         # Caches, crash dirs, singleton leftovers excluded
-        assert not (home / "browser-profile" / "chrome" / "Default" / "Cache").exists()
-        assert not (home / "browser-profile" / "chrome" / "Code Cache").exists()
-        assert not (home / "browser-profile" / "chrome" / "Crashpad").exists()
-        assert not (home / "browser-profile" / "chrome" / "SingletonLock").exists()
+        assert not (home / "browser-profile" / "chrome@Default" / "Default" / "Cache").exists()
+        assert not (home / "browser-profile" / "chrome@Default" / "Code Cache").exists()
+        assert not (home / "browser-profile" / "chrome@Default" / "Crashpad").exists()
+        assert not (home / "browser-profile" / "chrome@Default" / "SingletonLock").exists()
 
     def test_existing_snapshot_refreshes_auth_files_only(self, tmp_path, monkeypatch):
         import hermes_cli.browser_connect as bc
@@ -117,12 +107,12 @@ class TestSnapshotRealProfile:
         # Simulate: user logs into a new site in their own browser, and the
         # copy has drifted state that must survive (History not in refresh set).
         _auth_db((src / "Default" / "Cookies"), "sqlite-cookies-v2")
-        copy_history = home / "browser-profile" / "chrome" / "Default" / "History"
+        copy_history = home / "browser-profile" / "chrome@Default" / "Default" / "History"
         copy_history.write_text("agent-session-history", encoding="utf-8")
 
         dst2, err2 = bc.snapshot_real_profile("chrome", src=str(src))
         assert err2 is None and dst2 == dst
-        assert _auth_db(home / "browser-profile" / "chrome" / "Default" / "Cookies") == "sqlite-cookies-v2"
+        assert _auth_db(home / "browser-profile" / "chrome@Default" / "Default" / "Cookies") == "sqlite-cookies-v2"
         assert copy_history.read_text(encoding="utf-8-sig") == "agent-session-history"
 
     def test_missing_source_fails_closed(self, tmp_path, monkeypatch):
@@ -140,10 +130,7 @@ class TestSnapshotRealProfile:
         session-cookie copies are group/world-readable.
         """
         import stat
-        import hermes_constants
 
-        # Exercise the ordinary host permission policy, not container mount sharing.
-        monkeypatch.setattr(hermes_constants, "_detect_container", lambda: False)
         import hermes_cli.browser_connect as bc
         src = self._make_profile(tmp_path / "real")
         home = tmp_path / "hermes-home"
@@ -169,10 +156,7 @@ class TestSnapshotRealProfile:
     def test_existing_lax_snapshot_heals_on_refresh(self, tmp_path, monkeypatch):
         """A snapshot left 0644 by an older build tightens on the next pass."""
         import stat
-        import hermes_constants
 
-        # Exercise the ordinary host permission policy, not container mount sharing.
-        monkeypatch.setattr(hermes_constants, "_detect_container", lambda: False)
         import hermes_cli.browser_connect as bc
         src = self._make_profile(tmp_path / "real")
         home = tmp_path / "hermes-home"
@@ -194,20 +178,22 @@ _SLEEPER = [getattr(sys, "_base_executable", sys.executable), "-c", "import time
 class TestRealProfileCdpLaunch:
     """The launcher-based real-profile browser in browser_session_real_profile.real_profile_cdp."""
 
-    def test_consent_off_is_noop(self):
-        with patch.object(bs_cloud, "use_real_profile", return_value=False):
-            cdp, err = rp.real_profile_cdp()
-        assert cdp is None and err is None
+    @pytest.fixture(autouse=True)
+    def _users_browser(self, tmp_path_factory, monkeypatch):
+        """Never the machine's own browser: a CI runner's Chrome may have no profile yet, which is refused."""
+        src = tmp_path_factory.mktemp("users-browser")
+        (src / "Default").mkdir()
+        monkeypatch.setattr("hermes_cli.browser_connect.real_profile_data_dir", lambda *_a, **_k: str(src))
 
     def test_non_chromium_default_fails_closed(self):
-        with patch.object(bs_cloud, "use_real_profile", return_value=True), \
+        with patch.object(bs_cloud, "browser_section", return_value={"use_real_profile": True}), \
              patch("hermes_cli.browser_connect.detect_default_chromium", return_value=None):
             cdp, err = rp.real_profile_cdp()
         assert cdp is None
         assert err
 
     def test_snapshot_failure_fails_closed(self):
-        with patch.object(bs_cloud, "use_real_profile", return_value=True), \
+        with patch.object(bs_cloud, "browser_section", return_value={"use_real_profile": True}), \
              patch("hermes_cli.browser_connect.detect_default_chromium", return_value="chrome"), \
              patch("hermes_cli.browser_connect.chromium_executable", return_value="/usr/bin/chrome"), \
              patch("hermes_cli.browser_connect.snapshot_real_profile", return_value=(None, "boom")):
@@ -235,13 +221,13 @@ class TestRealProfileCdpLaunch:
         home_a, home_b = tmp_path / "a", tmp_path / "b"
         inside_a, release_a = threading.Event(), threading.Event()
 
-        def detect_default_chromium():  # returns None (no Chromium default): answers right after the lock
+        def detect_default_chromium(system=None):  # returns None (no Chromium default): answers right after the lock
             if get_hermes_home() == home_a and not inside_a.is_set():
                 inside_a.set()
                 release_a.wait(timeout=10)
 
         result: dict = {}
-        with patch.object(bs_cloud, "use_real_profile", return_value=True), \
+        with patch.object(bs_cloud, "browser_section", return_value={"use_real_profile": True}), \
              patch.object(browser_lightpanda, "using_lightpanda_engine", return_value=False), \
              patch("hermes_cli.browser_connect.detect_default_chromium", side_effect=detect_default_chromium):
             held = threading.Thread(target=self._resolve_in, args=(home_a, result), daemon=True)
@@ -275,6 +261,7 @@ class TestRealProfileCdpLaunch:
         copy_dir = tmp_path / "copy"
         (copy_dir / "Default").mkdir(parents=True)
         (copy_dir / "Default" / "Cookies").write_text("copied-cookies", encoding="utf-8")
+        (copy_dir / ".hermes-snapshot-complete").write_text("Default", encoding="utf-8")
         records = tmp_path / "records"
         records.mkdir()
         monkeypatch.setattr(launcher, "_records_dir", lambda _home: records)
@@ -297,7 +284,7 @@ class TestRealProfileCdpLaunch:
             (copy_dir / "DevToolsActivePort").write_text("41000\n/devtools/browser/x\n", encoding="utf-8")
             return FakeChrome()
 
-        with patch.object(bs_cloud, "use_real_profile", return_value=True), \
+        with patch.object(bs_cloud, "browser_section", return_value={"use_real_profile": True}), \
              patch("hermes_cli.browser_connect.detect_default_chromium", return_value="chrome"), \
              patch("hermes_cli.browser_connect.real_profile_copy_dir", return_value=str(copy_dir)), \
              patch("hermes_cli.browser_connect.snapshot_real_profile", return_value=(str(copy_dir), None)), \
@@ -377,7 +364,7 @@ class TestRealProfileCdpLaunch:
             return FakeChrome()
 
         try:
-            with patch.object(bs_cloud, "use_real_profile", return_value=True), \
+            with patch.object(bs_cloud, "browser_section", return_value={"use_real_profile": True}), \
                  patch("hermes_cli.browser_connect.detect_default_chromium", return_value="chrome"), \
                  patch("hermes_cli.browser_connect.real_profile_copy_dir", return_value=str(copy_dir)), \
                  patch("hermes_cli.browser_connect.snapshot_real_profile", return_value=(str(copy_dir), None)), \
@@ -398,48 +385,43 @@ class TestRealProfileCdpLaunch:
             assert (copy_dir / ".hermes-snapshot-complete").exists()
 
     @pytest.mark.platforms("posix")
-    @pytest.mark.parametrize("recycled_browser_id", [None, "/devtools/browser/other"])
-    def test_reattaches_to_surviving_chrome_instead_of_overlaying_its_profile(self, tmp_path, recycled_browser_id):
-        """Reuse a live owned listener; reject a recycled port after its owner dies."""
+    @pytest.mark.parametrize("live_browser_id", ["/devtools/browser/x", "/devtools/browser/other"])
+    def test_reattaches_to_surviving_chrome_instead_of_overlaying_its_profile(self, tmp_path, live_browser_id):
+        """A Chrome from an earlier Hermes process can survive holding the copy dir: attach to it (never
+        owned, so never killed), never re-run the snapshot over its open databases. A DevToolsActivePort left
+        by a crash whose port was recycled by ANOTHER CDP server (browser id mismatch) must not be attached
+        to; the normal launch path runs."""
+        import socket
         import subprocess
-        from tests.browser.browser_launcher_fakes import install_fake_chromium_identity, kill_fake, write_fake_chromium
 
-        script = write_fake_chromium(tmp_path / "chromium")
-        install_fake_chromium_identity(script)
-        chrome = subprocess.Popen([str(script), f"--user-data-dir={tmp_path}"],
-                                  env={**os.environ, "FAKE_CHROMIUM_BROWSER_PATH": "/devtools/browser/x"})
+        (tmp_path / "DevToolsActivePort").write_text("41000\n/devtools/browser/x\n", encoding="utf-8")
+        (tmp_path / ".hermes-snapshot-complete").write_text("Default", encoding="utf-8")
+        (tmp_path / "Default").mkdir(exist_ok=True)
+        (tmp_path / "Default" / "Preferences").write_text("{}", encoding="utf-8")
+        chrome = subprocess.Popen([*_SLEEPER, f"--user-data-dir={tmp_path}"])  # the survivor holding the dir
+        os.symlink(f"{socket.gethostname()}-{chrome.pid}", tmp_path / "SingletonLock")
+        if live_browser_id != "/devtools/browser/x":  # the crash case: the dir's browser is gone, its lock stale
+            chrome.kill()
+            chrome.wait(timeout=30)
+        version = Mock()
+        version.json.return_value = {"webSocketDebuggerUrl": f"ws://127.0.0.1:41000{live_browser_id}"}
         try:
-            from tests.waiting import wait_until
-            wait_until(lambda: (tmp_path / "DevToolsActivePort").exists(), timeout=10)
-            port, marker_browser_path = (tmp_path / "DevToolsActivePort").read_text().splitlines()
-            assert marker_browser_path == "/devtools/browser/x"
-            if recycled_browser_id is not None:
-                kill_fake(chrome.pid, script)
-                chrome.wait(timeout=30)
-            version = Mock()
-            version.json.return_value = {
-                "webSocketDebuggerUrl": f"ws://127.0.0.1:{port}{recycled_browser_id or marker_browser_path}"
-            }
-            from contextlib import nullcontext
-            endpoint_patch = (patch("requests.get", return_value=version)
-                              if recycled_browser_id is not None else nullcontext())
-            with patch.object(bs_cloud, "use_real_profile", return_value=True), \
+            with patch.object(bs_cloud, "browser_section", return_value={"use_real_profile": True}), \
                  patch("hermes_cli.browser_connect.detect_default_chromium", return_value="chrome"), \
                  patch("hermes_cli.browser_connect.real_profile_copy_dir", return_value=str(tmp_path)), \
                  patch("hermes_cli.browser_connect.chromium_executable", return_value="/usr/bin/chrome"), \
                  patch("hermes_cli.browser_connect.snapshot_real_profile", return_value=(None, "boom")) as snapshot, \
-                 endpoint_patch:
+                 patch("requests.get", return_value=version):
                 cdp, err = rp.real_profile_cdp()
-            attached = launcher.get_browser(rp.real_profile_key())
+            attached = launcher.get_browser(rp.real_profile_key())  # while the stand-in still runs
         finally:
-            kill_fake(chrome.pid, script)
+            chrome.kill()
             chrome.wait(timeout=30)
-        if recycled_browser_id is None:
-            assert (cdp, err) == (f"ws://127.0.0.1:{port}{marker_browser_path}", None)
+        if live_browser_id == "/devtools/browser/x":
+            assert (cdp, err) == ("ws://127.0.0.1:41000/devtools/browser/x", None)
             snapshot.assert_not_called()
             assert attached is not None and attached.owned is False and attached.pid == chrome.pid
         else:
-            assert recycled_browser_id != marker_browser_path
             snapshot.assert_called_once()
             assert cdp is None and "boom" in err
 
@@ -450,11 +432,14 @@ class TestRealProfileCdpLaunch:
         import subprocess
 
         (tmp_path / "DevToolsActivePort").write_text("41000\n/devtools/browser/x\n", encoding="utf-8")
+        (tmp_path / ".hermes-snapshot-complete").write_text("Default", encoding="utf-8")
+        (tmp_path / "Default").mkdir(exist_ok=True)
+        (tmp_path / "Default" / "Preferences").write_text("{}", encoding="utf-8")
         chrome = subprocess.Popen([*_SLEEPER, f"--user-data-dir={tmp_path}"])
         version = Mock()
         version.json.return_value = {"webSocketDebuggerUrl": "ws://127.0.0.1:41000/devtools/browser/x"}
         try:
-            with patch.object(bs_cloud, "use_real_profile", return_value=True), \
+            with patch.object(bs_cloud, "browser_section", return_value={"use_real_profile": True}), \
                  patch("hermes_cli.browser_connect.detect_default_chromium", return_value="chrome"), \
                  patch("hermes_cli.browser_connect.real_profile_copy_dir", return_value=str(tmp_path)), \
                  patch("hermes_cli.browser_connect.chromium_executable", return_value="chrome.exe"), \
@@ -653,8 +638,6 @@ class TestBrowserExecSchemaGating:
         assert "local" not in overrides["parameters"].get("required", [])
 
 
-
-
 class TestChannelIdentity:
     """#95549 invariant: pre-release channels must NOT normalize to stable.
 
@@ -703,7 +686,7 @@ class TestChannelIdentity:
     def test_channel_sentinel_fails_closed_in_cdp(self):
         """A channel default → real_profile_cdp fails closed, never launches."""
         import hermes_cli.browser_connect as bc
-        with patch.object(bs_cloud, "use_real_profile", return_value=True), \
+        with patch.object(bs_cloud, "browser_section", return_value={"use_real_profile": True}), \
              patch("hermes_cli.browser_connect.detect_default_chromium",
                    return_value=bc.UNSUPPORTED_CHANNEL), \
              patch("hermes_cli.browser_connect.snapshot_real_profile") as snap, \
@@ -755,7 +738,6 @@ class TestSnapshotIsCredentialStore:
         assert fs.get_read_block_error(str(normal)) is None
 
 
-
 class TestReviewBugFixes:
     """Regressions for the five PR #95620 review findings."""
 
@@ -782,9 +764,9 @@ class TestReviewBugFixes:
         _dst, err = bc.snapshot_real_profile("chrome", src=str(src))
         assert err is None
         # The copy's Default must carry PROFILE 6's session, not Default's.
-        got = _auth_db(home / "browser-profile" / "chrome" / "Default" / "Cookies")
+        got = _auth_db(home / "browser-profile" / "chrome@Profile 6" / "Default" / "Cookies")
         assert got == "PROFILE6-SESSION-AUTH"
-        assert _auth_db(home / "browser-profile" / "chrome" / "Default" / "Login Data") == "profile6-logins"
+        assert _auth_db(home / "browser-profile" / "chrome@Profile 6" / "Default" / "Login Data") == "profile6-logins"
 
     def test_last_used_falls_back_to_default(self, tmp_path):
         import hermes_cli.browser_connect as bc
@@ -803,7 +785,7 @@ class TestReviewBugFixes:
         _auth_db((src / "Profile 6" / "Cookies"), "PROFILE6-REFRESHED")
         _dst, err = bc.snapshot_real_profile("chrome", src=str(src))  # refresh
         assert err is None
-        assert _auth_db(home / "browser-profile" / "chrome" / "Default" / "Cookies") == "PROFILE6-REFRESHED"
+        assert _auth_db(home / "browser-profile" / "chrome@Profile 6" / "Default" / "Cookies") == "PROFILE6-REFRESHED"
 
     # ── Bug 3: private-URL sidecar must NOT carry the real profile ──
     def test_sidecar_never_uses_real_profile(self, monkeypatch):
@@ -817,7 +799,6 @@ class TestReviewBugFixes:
         assert "real_profile" not in info["features"]
         assert info["session_name"].startswith("h_")
         assert [key for key, _kw in launches] == ["t::local"]
-
 
 
     # ── Bug 1: macOS 26 LSHandlers parser ──
@@ -835,7 +816,7 @@ class TestReviewBugFixes:
 
     # ── Bug 5: lightpanda engine + consent fails with an actionable message ──
     def test_lightpanda_engine_fails_actionably(self):
-        with patch.object(bs_cloud, "use_real_profile", return_value=True), \
+        with patch.object(bs_cloud, "browser_section", return_value={"use_real_profile": True}), \
              patch.object(browser_lightpanda, "using_lightpanda_engine", return_value=True), \
              patch("hermes_cli.browser_connect.detect_default_chromium") as det:
             cdp, err = rp.real_profile_cdp()
@@ -863,14 +844,14 @@ class TestReviewRound3:
         src = self._multi(tmp_path / "real")
         home = tmp_path / "hh"
         monkeypatch.setattr(bc, "get_hermes_home", lambda: home)
-        dst = bc.real_profile_copy_dir("chrome")
+        dst = bc.real_profile_copy_dir("chrome", "Profile 6")
         # Simulate a torn first copy: Default exists but NO done marker.
         os.makedirs(os.path.join(dst, "Default"))
         open(os.path.join(dst, "Default", "Cookies"), "w", encoding="utf-8").write("HALF-COPY-GARBAGE")  # windows-footgun: ok — write mode, not a read
         _d, err = bc.snapshot_real_profile("chrome", src=str(src))
         assert err is None
         # Rebuilt from the active profile, not treated as populated.
-        assert _auth_db(home / "browser-profile" / "chrome" / "Default" / "Cookies") == "PROFILE6-SESSION"
+        assert _auth_db(home / "browser-profile" / "chrome@Profile 6" / "Default" / "Cookies") == "PROFILE6-SESSION"
         assert os.path.isfile(os.path.join(dst, bc._SNAPSHOT_DONE_MARKER))
 
     # ── ④ only the active profile is copied, never the others ──
@@ -884,7 +865,7 @@ class TestReviewRound3:
         monkeypatch.setattr(bc, "get_hermes_home", lambda: home)
         _dst, err = bc.snapshot_real_profile("chrome", src=str(src))
         assert err is None
-        copy = home / "browser-profile" / "chrome"
+        copy = home / "browser-profile" / "chrome@Profile 6"
         # Active profile (Profile 6) landed in Default; other profiles absent.
         assert _auth_db(copy / "Default" / "Cookies") == "PROFILE6-SESSION"
         assert not (copy / "Profile 3").exists()
@@ -895,7 +876,7 @@ class TestReviewRound3:
         import hermes_cli.browser_connect as bc
         home = tmp_path / "hh"
         monkeypatch.setattr(bc, "get_hermes_home", lambda: home)
-        store = home / "browser-profile" / "chrome" / "Default"
+        store = home / "browser-profile" / "chrome@Profile 6" / "Default"
         store.mkdir(parents=True)
         (store / "Cookies").write_text("secret", encoding="utf-8")
         bc.cleanup_real_profile_snapshots()
@@ -987,7 +968,7 @@ class TestReviewRound3:
                             lambda *a: pytest.fail("must not touch the locked live profile"))
         dst, err = bc.snapshot_real_profile("chrome", src=str(src))
         assert (dst, err) == (first, None)
-        assert _auth_db(home / "browser-profile" / "chrome" / "Default" / "Cookies") == "PROFILE6-SESSION"
+        assert _auth_db(home / "browser-profile" / "chrome@Profile 6" / "Default" / "Cookies") == "PROFILE6-SESSION"
         assert not os.path.exists(os.path.join(dst, "SingletonLock"))
 
     def test_locked_profile_refuses_snapshot_of_another_profile(self, tmp_path, monkeypatch):
@@ -1007,24 +988,22 @@ class TestReviewRound3:
         assert dst is None
         assert err and err.startswith(bc._PROFILE_LOCKED_PREFIX)
 
-    def test_interrupted_profile_switch_never_reuses_stale_marker(self, tmp_path, monkeypatch):
-        """A sync from another source profile that dies mid-way must not leave the old marker
-        vouching for the mixed copy: a later locked launch refuses instead of reusing it."""
+    def test_an_interrupted_switch_leaves_no_copy_to_reuse_and_the_first_one_whole(self, tmp_path, monkeypatch):
         import hermes_cli.browser_connect as bc
         src = self._multi(tmp_path / "real")
         home = tmp_path / "hh"
         monkeypatch.setattr(bc, "get_hermes_home", lambda: home)
-        _first, err = bc.snapshot_real_profile("chrome", src=str(src))
+        first, err = bc.snapshot_real_profile("chrome", src=str(src))
         assert err is None  # completed copy of Profile 6
-        monkeypatch.setattr(bc, "_resolve_source_profile", lambda s: ("Default", None))
-        monkeypatch.setattr(bc, "_mirror_profile_auth", lambda *a: (_ for _ in ()).throw(OSError("killed")))
-        assert bc.snapshot_real_profile("chrome", src=str(src))[0] is None  # interrupted switch
-        monkeypatch.undo()
-        monkeypatch.setattr(bc, "get_hermes_home", lambda: home)
+        with monkeypatch.context() as m:
+            m.setattr(bc, "_mirror_profile_auth", lambda *a: (_ for _ in ()).throw(OSError("killed")))
+            assert bc.snapshot_real_profile("chrome", src=str(src), choice=(None, "Default"))[0] is None
         monkeypatch.setattr(bc, "_profile_is_locked", lambda s, p: True)
         monkeypatch.setattr(bc, "_real_profile_autoclose", lambda: False)
-        dst, err = bc.snapshot_real_profile("chrome", src=str(src))
+        dst, err = bc.snapshot_real_profile("chrome", src=str(src), choice=(None, "Default"))
         assert dst is None and err.startswith(bc._PROFILE_LOCKED_PREFIX)
+        assert bc.snapshot_real_profile("chrome", src=str(src)) == (first, None)
+        assert _auth_db(Path(first) / "Default" / "Cookies") == "PROFILE6-SESSION"
 
     def test_processes_holding_profile_identity_binding(self, tmp_path, monkeypatch):
         """The process matcher requires BOTH a browser binary AND this exact
@@ -1074,7 +1053,9 @@ class TestReviewRound3:
             key=rp.real_profile_key(), pid=os.getpid(), start_time=None,
             cdp_url="ws://127.0.0.1:9251/devtools/browser/rp", http_url="http://127.0.0.1:9251",
             user_data_dir=str(tmp_path), owned=False, ephemeral=False, home_key="h")
-        with patch.object(bs_cloud, "use_real_profile", return_value=True), \
+        rp._running[rp.real_profile_key()] = rp.ServedProfile(
+            "ws://127.0.0.1:9251/devtools/browser/rp", (None, None), ("chrome", "Default"))
+        with patch.object(bs_cloud, "browser_section", return_value={"use_real_profile": True}), \
              patch.object(browser_lightpanda, "using_lightpanda_engine", return_value=False), \
              patch("hermes_cli.browser_connect.detect_default_chromium", return_value="chrome"), \
              patch("hermes_cli.browser_connect.real_profile_copy_dir", return_value=str(tmp_path)), \
@@ -1114,12 +1095,12 @@ class TestWindowsLockedProfileCopy:
         finally:
             con.rollback(); con.close()
         assert err is None
-        copy_ck = str(home / "browser-profile" / "chrome" / "Default" / "Cookies")
+        copy_ck = str(home / "browser-profile" / "chrome@Default" / "Default" / "Cookies")
         t = str(tmp_path / "probe"); shutil.copy2(copy_ck, t)
         n = sqlite3.connect(t).execute("select count(*) from cookies").fetchone()[0]
         assert n == 42  # committed rows copied under the lock; uncommitted excluded
         # No stale journal/wal sidecar left next to the backed-up DB.
-        assert not (home / "browser-profile" / "chrome" / "Default" / "Cookies-journal").exists()
+        assert not (home / "browser-profile" / "chrome@Default" / "Default" / "Cookies-journal").exists()
 
     def test_copy_auth_file_backs_up_db(self, tmp_path):
         import hermes_cli.browser_connect as bc

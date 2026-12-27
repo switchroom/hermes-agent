@@ -247,3 +247,44 @@ def test_multi_config_recovery_skips_the_unchanged_entry_and_rolls_back_the_othe
     assert a.read_bytes() == a_prev
     assert b.read_bytes() == b_prev
     assert not journal.exists()
+
+
+def test_eviction_skips_a_home_whose_render_is_unchanged_and_journals_only_the_other(two_homes, monkeypatch):
+    from pm import publication
+
+    a, b, repo = two_homes
+    reindented = b"model: m\nplugins:\n    enabled:\n        - feishu\n    disabled: []\n"  # same document as CONFIG
+    eviction = _eviction(monkeypatch, repo, [(a, a.read_bytes(), reindented), (b, b.read_bytes(), b"b: new\n")])
+    journal = _journal_path(repo)
+    written, journaled = [], []
+    real = publication.durable_write_bytes
+
+    def write(path, data, *args, **kwargs):
+        if path.name == "config.yaml":
+            written.append(path)
+            row = json.loads(journal.read_bytes())
+            journaled.append([entry["config"] for entry in row.get("configs", [row])])
+        return real(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(publication, "durable_write_bytes", write)
+    eviction.publish(repo)
+    assert written == [b]  # the unchanged home is never rewritten (a read-only mount stays untouched)
+    assert journaled == [[str(b)]]  # and is not journaled for a rollback it does not need
+    assert a.read_bytes() == CONFIG and b.read_bytes() == b"b: new\n"
+
+
+def test_eviction_still_replaces_a_symlinked_config_whose_render_is_unchanged(prepared, monkeypatch):
+    """A profile whose config.yaml links to another home's gets its own document, as on main, even when
+    its render is unchanged: skipped, the link would carry the other home's edit to this profile."""
+    home, repo = prepared
+    a = home / "config.yaml"
+    other = home / "profiles" / "b"
+    other.mkdir(parents=True)
+    link = other / "config.yaml"
+    link.symlink_to(a)
+    reindented = b"model: m\nplugins:\n    enabled:\n        - feishu\n    disabled: []\n"
+    eviction = _eviction(monkeypatch, repo, [(link, a.read_bytes(), reindented), (a, a.read_bytes(), b"a: new\n")])
+    eviction.publish(repo)
+    assert not link.is_symlink()
+    assert link.read_bytes() == reindented
+    assert a.read_bytes() == b"a: new\n"

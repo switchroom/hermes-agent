@@ -92,6 +92,7 @@ def test_run_fenced_discards_a_result_crossing_a_takeover():
     result = run_fenced({"session_name": "review", "cdp_url": None, "features": {"local": True}},
                         run_then_takeover)
     assert "WHAT-THE-HUMAN-TYPED" not in json.dumps(result)
+    assert "Do not repeat" in result["error"] and "outcome is unknown" in result["error"]
 
 
 def test_real_profile_local_browser_is_fenced_by_provenance_even_without_a_live_display(monkeypatch):
@@ -144,7 +145,6 @@ def test_secret_write_re_admits_after_a_takeover_during_the_code_prompt(monkeypa
     evaluated = []
 
     class Sup:
-        browser_session_info = None
         def evaluate_runtime(self, expr, *, session_id=None, **kwargs):
             evaluated.append(expr)
             return {"ok": True, "result": "{}"}

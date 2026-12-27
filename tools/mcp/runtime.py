@@ -9,7 +9,6 @@ import errno
 import logging
 import os
 import signal as _signal
-import sys
 import threading
 import time
 from collections.abc import Generator, Iterable
@@ -18,7 +17,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
 
-from hermes_cli.process_identity import is_owner_death_supervisor, release_process_groups
+import psutil
+
+from hermes_cli.process_identity import release_process_groups
 from hermes_constants import get_hermes_home
 from tools.context import is_interrupted
 from tools.mcp.models import ServerSpec
@@ -42,18 +43,8 @@ _orphan_stdio_pids: set[int] = set()
 _orphan_stdio_pid_servers: dict[int, str] = {}
 _stdio_pgids: dict[int, int] = {}
 _stdio_starttimes: dict[int, int] = {}
-# Per-spawn marker inherited by stdio descendants. On Linux, an exited leader's
-# numeric PGID alone cannot prove ownership after the original group disappears.
-_stdio_spawn_markers: dict[int, str] = {}
-_SPAWN_MARKER_ENV = "HERMES_INTERNAL_MCP_SPAWN_ID"
 
-_NON_MCP_CHILD_CMDLINE_MARKERS: tuple[str, ...] = (
-    "tui_gateway.slash_worker",
-    "tui_gateway.entry",
-    "-dorg.eclipse.equinox.launcher",
-    "eclipse.jdt.ls",
-    "org.eclipse.equinox.launcher_",
-)
+_STDIO_SPAWN_ID = "HERMES_MCP_SPAWN_ID"
 
 
 class _LockCookie:
@@ -363,7 +354,12 @@ def _ensure_mcp_loop():
         loop = _store.loop = asyncio.new_event_loop()
         loop.set_exception_handler(_mcp_loop_exception_handler)
         _store.thread = threading.Thread(target=loop.run_forever, name="mcp-event-loop", daemon=True)
+        # A second profile must not replace the loop between start() and
+        # run_forever(). The first callback needs no store lock.
+        ready = threading.Event()
+        loop.call_soon(ready.set)
         _store.thread.start()
+        ready.wait()
 
 
 def _stop_mcp_loop(*, only_if_idle: bool = False) -> bool:
@@ -472,31 +468,34 @@ def _snapshot_child_pids() -> set[int]:
     except (FileNotFoundError, OSError, ValueError):
         pass
     try:
-        import psutil
-
         return {c.pid for c in psutil.Process(my_pid).children()}
     except Exception:
         return set()
 
 
-def _filter_mcp_children(pids: set[int]) -> set[int]:
-    if not pids:
-        return pids
-    try:
-        import psutil
-    except ImportError:
-        return pids
-    kept: set[int] = set()
-    for pid in pids:
-        try:
-            argv = psutil.Process(pid).cmdline()
-        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-            continue
-        if is_owner_death_supervisor(argv):
-            continue
-        if not any(marker in arg for arg in argv[1:] for marker in _NON_MCP_CHILD_CMDLINE_MARKERS):
-            kept.add(pid)
-    return kept
+def _stdio_spawn_pids(before: set[int], spawn_id: str) -> set[int]:
+    """The SDK returns streams, not a PID. Only this transport received this spawn ID."""
+    pending = _snapshot_child_pids() - before
+    matched = set()
+    # Linux can expose an empty environment during exec. Share one retry budget
+    # across the original candidates; never widen the snapshot or infer ownership.
+    for delay in (0, 0.005, 0.02, 0.05):
+        if not pending:
+            break
+        if delay:
+            time.sleep(delay)
+        retry = set()
+        for pid in pending:
+            try:
+                env = psutil.Process(pid).environ()
+            except (psutil.Error, OSError, SystemError):
+                continue
+            if not env:
+                retry.add(pid)
+            elif env.get(_STDIO_SPAWN_ID) == spawn_id:
+                matched.add(pid)
+        pending = retry
+    return matched if len(matched) == 1 else set()
 
 
 def _clear_connect_cooldowns(keys=None) -> None:
@@ -612,62 +611,7 @@ def shutdown_mcp_servers(*, scope: Optional[str] = None, names: Optional[set] = 
         _close_mcp_stderr_logs(scope=scope)
 
 
-def _member_has_marker(pid: int, pgid: int, marker: str) -> bool:
-    """Check both group membership and this spawn's inherited environment marker."""
-    expected = f"{_SPAWN_MARKER_ENV}={marker}".encode()
-    try:
-        if os.getpgid(pid) != pgid:
-            return False
-        with open(f"/proc/{pid}/environ", "rb") as stream:
-            return expected in stream.read().split(b"\0")
-    except (ProcessLookupError, PermissionError, OSError):
-        return False
-
-
-def _marked_group_pids(pgid: int, marker: str) -> list[int]:
-    """Find surviving members of this spawn without trusting a recyclable PGID alone."""
-    found = []
-    try:
-        entries = os.scandir("/proc")
-    except OSError:
-        return found
-    with entries:
-        for entry in entries:
-            if not entry.name.isdecimal():
-                continue
-            pid = int(entry.name)
-            if _member_has_marker(pid, pgid, marker):
-                found.append(pid)
-    return found
-
-
-def _signal_marked_group(pgid: int, marker: str, sig: int) -> bool:
-    """Signal verified descendants through pidfds so PID reuse cannot redirect a signal."""
-    pidfd_open = getattr(os, "pidfd_open", None)
-    pidfd_signal = getattr(_signal, "pidfd_send_signal", None)
-    if pidfd_open is None or pidfd_signal is None:
-        return False
-    sent = False
-    for pid in _marked_group_pids(pgid, marker):
-        try:
-            fd = pidfd_open(pid)
-        except (ProcessLookupError, PermissionError, OSError):
-            continue
-        try:
-            # Recheck after opening the stable process handle: the PID might have
-            # changed owners between the group scan and pidfd_open.
-            if _member_has_marker(pid, pgid, marker):
-                pidfd_signal(fd, sig)
-                sent = True
-        except (ProcessLookupError, PermissionError, OSError):
-            pass
-        finally:
-            os.close(fd)
-    return sent
-
-
-def _take_reapable_pids(include_active: bool, server_name: Optional[str]) -> tuple[dict[int, str], dict[int, int], dict[int, int], dict[int, str]]:
-    """Pop PIDs and their group, start-time, and marker ledgers under one lock."""
+def _take_reapable_pids(include_active: bool, server_name: Optional[str]) -> tuple[dict[int, str], dict[int, int], dict[int, int]]:
     def _owned(entries: dict[int, str]) -> dict[int, str]:
         return {pid: owner for pid, owner in entries.items() if server_name is None or owner == server_name}
 
@@ -683,20 +627,12 @@ def _take_reapable_pids(include_active: bool, server_name: Optional[str]) -> tup
                 _stdio_pids.pop(pid, None)
         pgids = {pid: _stdio_pgids.pop(pid) for pid in pids if pid in _stdio_pgids}
         starts = {pid: _stdio_starttimes.pop(pid) for pid in pids if pid in _stdio_starttimes}
-        markers = {pid: _stdio_spawn_markers.pop(pid) for pid in pids if pid in _stdio_spawn_markers}
-    return pids, pgids, starts, markers
+    return pids, pgids, starts
 
 
 def _signal_mcp_process(
-    pid: int, sig: int, server_name: str, pgid: Optional[int], my_pgid: Optional[int], expected_start: Optional[int] = None,
-    spawn_marker: Optional[str] = None,
+    pid: int, sig: int, server_name: str, pgid: Optional[int], my_pgid: Optional[int], expected_start: Optional[int] = None
 ) -> None:
-    """Signal a live leader's group when its start time matches the spawn record.
-
-    On Linux, an absent leader leaves a recyclable PGID, so signal only group
-    members carrying this spawn's marker through pidfds. A mismatched live leader
-    is never signalled. Other platforms retain the existing best-effort path."""
-    current = None
     if expected_start is not None:
         current = _leader_start_time(pid)
         if current is not None:
@@ -712,18 +648,6 @@ def _signal_mcp_process(
                     return
             except (TypeError, ValueError):
                 pass
-    if sys.platform.startswith("linux") and current is None:
-        # Without a verified leader, a recycled PGID cannot prove ownership.
-        if spawn_marker:
-            if pgid is not None and pgid != my_pgid:
-                _signal_marked_group(pgid, spawn_marker, sig)
-            return
-        if expected_start is not None:
-            from gateway.status import _pid_exists  # health: allow PLC0415 -- avoid runtime<->gateway cycle
-
-            if not _pid_exists(pid):
-                logger.debug("Skip MCP pid %d (%s): exited leader has no group ownership marker", pid, server_name)
-                return
     killpg = getattr(os, "killpg", None)
     if pgid is not None and killpg is not None:
         if my_pgid is not None and pgid == my_pgid:
@@ -748,10 +672,6 @@ def _signal_mcp_process(
 
 def _kill_windows_process_tree(pid: int, sig: int) -> None:
     try:
-        import psutil
-    except ImportError:
-        return
-    try:
         descendants = psutil.Process(pid).children(recursive=True)
     except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
         return
@@ -765,12 +685,10 @@ def _kill_windows_process_tree(pid: int, sig: int) -> None:
                 child.kill()
 
 
-def _group_alive(pgid: Optional[int], my_pgid: Optional[int], spawn_marker: Optional[str] = None) -> bool:
+def _group_alive(pgid: Optional[int], my_pgid: Optional[int]) -> bool:
     if pgid is None or pgid == my_pgid or not hasattr(os, "killpg"):
         return False
     try:
-        if sys.platform.startswith("linux"):
-            return bool(spawn_marker and _marked_group_pids(pgid, spawn_marker))
         os.killpg(pgid, 0)  # windows-footgun: ok — POSIX-only, guarded by hasattr
         return True
     except OSError:
@@ -778,7 +696,7 @@ def _group_alive(pgid: Optional[int], my_pgid: Optional[int], spawn_marker: Opti
 
 
 def _kill_orphaned_mcp_children(include_active: bool = False, server_name: Optional[str] = None) -> None:
-    pids, pgids, starts, markers = _take_reapable_pids(include_active, server_name)
+    pids, pgids, starts = _take_reapable_pids(include_active, server_name)
     if not pids:
         return
     try:
@@ -786,17 +704,15 @@ def _kill_orphaned_mcp_children(include_active: bool = False, server_name: Optio
     except (AttributeError, OSError):
         my_pgid = None
     for pid, owner in pids.items():
-        _signal_mcp_process(pid, _signal.SIGTERM, owner, pgids.get(pid), my_pgid, starts.get(pid), markers.get(pid))
+        _signal_mcp_process(pid, _signal.SIGTERM, owner, pgids.get(pid), my_pgid, starts.get(pid))
         logger.debug("Sent SIGTERM to orphaned MCP process %d (%s)", pid, owner)
     time.sleep(2)
     sigkill = getattr(_signal, "SIGKILL", _signal.SIGTERM)
     from gateway.status import _pid_exists
 
     for pid, owner in pids.items():
-        marker = markers.get(pid)
-        group_alive = (pid in starts or marker) and _group_alive(pgids.get(pid), my_pgid, marker)
-        if _pid_exists(pid) or group_alive:
-            _signal_mcp_process(pid, sigkill, owner, pgids.get(pid), my_pgid, starts.get(pid), marker)
+        if _pid_exists(pid) or _group_alive(pgids.get(pid), my_pgid):
+            _signal_mcp_process(pid, sigkill, owner, pgids.get(pid), my_pgid, starts.get(pid))
             logger.warning("Force-killed MCP process %d (%s) after SIGTERM timeout", pid, owner)
     release_process_groups(pgids.values())
 
@@ -939,13 +855,6 @@ def refresh_live_mcp_server_tools() -> None:
         _run_on_mcp_loop(_refresh_all, timeout=30.0)
     except Exception:
         logger.debug("MCP live tool refresh skipped", exc_info=True)
-
-
-def discovery_pass_lease_seconds() -> float:
-    return float(
-        _models._MCP_DISCOVERY_PASS_MAX_SEC
-        + _models._MCP_DISCOVERY_LOCK_MAX_RETRIES * _models._MCP_DISCOVERY_LOCK_RETRY_DELAY_S
-    )
 
 
 def visible_mcp_server_names(scope: Optional[str] = None) -> set[str]:

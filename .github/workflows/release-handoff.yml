@@ -114,7 +114,7 @@ jobs:
       # it writes. Pinned by commit; the step only resolves the directory.
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
+        uses: switchroom/switchroom/.github/actions/release-tools@5398a8f3b972529ad5593116396f0f44f016c3e2 # main, switchroom#733
 
       - name: Download the handoff manifest from the chosen run
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -173,7 +173,7 @@ jobs:
     steps:
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
+        uses: switchroom/switchroom/.github/actions/release-tools@5398a8f3b972529ad5593116396f0f44f016c3e2 # main, switchroom#733
 
       - name: Download the handoff manifest from the chosen run
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1

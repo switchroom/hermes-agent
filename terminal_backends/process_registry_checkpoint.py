@@ -104,8 +104,7 @@ class ProcessCheckpointMixin:
             return 0
         recovered = 0
         unresolved_scope_entries: list[dict[str, Any]] = []
-        # An older build's hosted entry: its pid is the sandbox's, never adopted or signalled here.
-        for entry in [e for e in entries if not e.get("sandbox_key")]:
+        for entry in entries:
             pid, pid_scope = entry.get("pid"), entry.get("pid_scope", "host")
             if not pid:
                 continue

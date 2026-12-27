@@ -21,7 +21,7 @@ from pathlib import Path
 _IS_WINDOWS = platform.system() == "Windows"
 from terminal_backends.hosted_scope import hosted_scope, producer_fields
 from terminal_backends.local import _append_dropped_path_entries, _find_shell, _resolve_safe_cwd, _sanitize_subprocess_env, _terminal_env, routed_terminal_base
-from hermes_cli._subprocess_compat import windows_hide_flags
+from hermes_cli._subprocess_compat import agent_job_prefix, windows_hide_flags
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -34,7 +34,7 @@ from gateway.systemd_scope import (
 
 from agent.completion_notices.rendering import (
     format_process_notification, heartbeat_output_tail, is_child_process_notification, should_surface_notification)
-from terminal_backends.process_reader_guards import guard_pipe_retry, make_reader_thread, pty_chunks
+from terminal_backends.process_reader_guards import guard_pipe_retry, pty_chunks
 from terminal_backends.process_registry_checkpoint import ProcessCheckpointMixin
 from terminal_backends.process_registry_env_scope import ProcessEnvScopeMixin
 from terminal_backends.process_registry_output_log import ProcessOutputLogMixin, open_output_log, record_exit_command, worker_output_log
@@ -711,7 +711,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         sourced, user tools on PATH), wrapped in a transient systemd scope when we are
         the supervised gateway (own cgroup: an OOM kills only the worker, not the
         gateway and its messaging control plane)."""
-        argv = [_find_shell(), "-lic", f"set +m; {safe_command}"]
+        argv = [*agent_job_prefix(safe_command), _find_shell(), "-lic", f"set +m; {safe_command}"]
         # This applies to both pipe mode and the PTY path above. See #70716.
         in_supervised_gateway = _IS_LINUX and _is_supervised_gateway_process()
         if in_supervised_gateway and _systemd_run_user_scope_available():
@@ -735,8 +735,11 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
 
     def _track_started(self, session: ProcessSession, reader_target, reader_name: str, extra_args=()) -> None:
         """Register before the reader can publish completion, even for an exited child."""
+        from contextvars import copy_context
+
         # Reader completion must retain the producer's multiplex profile scope.
-        reader = make_reader_thread(reader_target, reader_name, session, *extra_args)
+        reader = threading.Thread(target=copy_context().run, args=(reader_target, session, *extra_args),
+                                  daemon=True, name=reader_name)
         session._reader_thread = reader
         with self._lock:
             self._prune_if_needed()
@@ -871,11 +874,12 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         """Spawn a background process inside a non-local backend's sandbox: wrapped to capture its in-sandbox PID
         and log to a file later execute() calls poll (no live pipe/stdin). ``persist_on_release`` keeps it out of
         agent-lifecycle kill sweeps (#41225). ``allow_cwd_fallback`` is ``execute``'s; a fallback sets ``session.cwd``."""
+        if refusal := getattr(env, "background_refusal", ""):  # HostSandbox.supports_background is False
+            raise RuntimeError(refusal)
         session = self._new_session(command, task_id, owner_task_id, session_key, cwd, env_ref=env, pid_scope="sandbox",
                                     persist_on_release=persist_on_release)
-        temp_dir = self._env_temp_dir(env)
+        temp_dir, q = self._env_temp_dir(env), shlex.quote
         log_path, pid_path, exit_path = (f"{temp_dir}/hermes_bg_{session.id}.{ext}" for ext in ("log", "pid", "exit"))
-        q = shlex.quote
         bg_command = (
             f"mkdir -p {q(temp_dir)} && {{ set -m; ( nohup bash -lc {q(command)} > {q(log_path)} 2>&1; "  # own group
             f"rc=$?; printf '%s\\n' \"$rc\" > {q(exit_path)} ) </dev/null >/dev/null 2>&1 & "  # never holds exec's pipes
@@ -887,8 +891,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         # No PID from the wrapper (no bash in the image, sandbox gone, broken redirect): the
         # command never started, so raise like a failed Popen instead of returning a session.
         if session.pid is None:
-            raise RuntimeError(f"launch wrapper exited {result.get('returncode')} without a PID: "
-                               f"{output or '(no output)'}")
+            raise RuntimeError(f"launch wrapper exited {result.get('returncode')} without a PID: {output or '(no output)'}")
         self._track_started(
             session, self._env_poller_loop, f"proc-poller-{session.id}", (env, log_path, pid_path, exit_path))
         return session
@@ -1077,7 +1080,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
             self._ingest_output(session, text, unless_exited=True)
 
         try:
-            for chunk in pty_chunks(pty):
+            for chunk in pty_chunks(pty, drain_max=_FINAL_DRAIN_MAX_CHARS):  # to exit, then what it buffered
                 # ptyprocess returns bytes; pywinpty returns str
                 if responder is not None and isinstance(chunk, bytes):
                     chunk, replies = responder.process(chunk)

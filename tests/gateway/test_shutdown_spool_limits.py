@@ -5,6 +5,9 @@ from pathlib import Path
 
 import pytest
 
+# Recovery imports these on first use; load them here so tracemalloc measures the replay, not the import.
+import gateway.session_transcript
+import persistence.conversation.messages
 from gateway import shutdown_flush
 
 
@@ -22,12 +25,7 @@ def test_recovery_payload_memory_does_not_scale_with_backlog(
         def append(self, session_id: str, message) -> None:
             assert message.content == content
 
-    class Sessions:
-        def get(self, session_id: str):
-            return object()  # owner exists; recovery holds orphan rows otherwise
-
     class Sink:
-        sessions = Sessions()
         messages = Messages()
 
     tracemalloc.start()

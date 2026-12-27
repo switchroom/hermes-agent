@@ -31,6 +31,7 @@ from gateway.kanban_watchers_dispatcher import (
     _log_spawn_results,
     _resolve_dispatcher_settings,
 )
+from gateway.run_common import interruptible_sleep
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 _VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".3gp"}
@@ -51,12 +52,8 @@ class GatewayKanbanWatchersMixin:
         _release_singleton_lock(handle)
 
     async def _sleep_between_ticks(self, interval: float) -> None:
-        """Sleep *interval* (floored to 1s) in 1s slices so stop() never waits a full interval."""
-        interval = max(interval, 1.0)
-        slept = 0.0
-        while slept < interval and self._running:
-            await asyncio.sleep(min(1.0, interval - slept))
-            slept += 1.0
+        """Sleep *interval* (floored to 1s); stop() ends it at once."""
+        await interruptible_sleep(self, max(interval, 1.0))
 
     async def _kanban_notifier_watcher(self, interval: float = 5.0) -> None:
         """Poll ``kanban_notify_subs`` and deliver terminal events to users.
@@ -319,25 +316,14 @@ class GatewayKanbanWatchersMixin:
                     bad_ticks = bad_ticks + 1 if ready_pending and not any_spawned else 0
                 now = int(time.time())
                 if bad_ticks >= _HEALTH_WINDOW and now - last_warn_at >= 300:
-                    tick_results = [res for _slug, res in (results or [])]
-                    capacity = _kbd.describe_capacity(tick_results)
-                    if capacity:
-                        # Running workers fill the cap: ready work waits for a slot, not for a fix.
-                        logger.info(
-                            "kanban dispatcher at capacity: ready queue non-empty for %d "
-                            "consecutive ticks, running %s. Ready work starts as workers "
-                            "finish; this is not a profile-health problem.",
-                            bad_ticks, capacity,
-                        )
-                    else:
-                        held = _kbd.describe_suppression(tick_results)
-                        logger.warning(
-                            "kanban dispatcher stuck: ready queue non-empty for "
-                            "%d consecutive ticks but 0 workers spawned.%s Check "
-                            "profile health (venv, PATH, credentials) and "
-                            "`hermes kanban list --status ready`.",
-                            bad_ticks, f" Last tick held back: {held}." if held else "",
-                        )
+                    held = _kbd.describe_suppression(res for _slug, res in (results or []))
+                    logger.warning(
+                        "kanban dispatcher stuck: ready queue non-empty for "
+                        "%d consecutive ticks but 0 workers spawned.%s Check "
+                        "profile health (venv, PATH, credentials) and "
+                        "`hermes kanban list --status ready`.",
+                        bad_ticks, f" Last tick held back: {held}." if held else "",
+                    )
                     last_warn_at = now
             except asyncio.CancelledError:
                 logger.debug("kanban dispatcher: cancelled")

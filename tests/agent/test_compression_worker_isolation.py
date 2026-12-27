@@ -1,5 +1,5 @@
-"""Regressions for #76354 review F3/F4/F5 — worker isolation, durable lease
-cancellation, and session ContextVar repair.
+"""Regressions for #76354 review F3/F4 — worker isolation and durable lease
+cancellation.
 
 F3: a timed-out worker running an IN-PLACE-MUTATING context engine must not
 be able to touch the caller's live transcript — assertions run WHILE the
@@ -9,9 +9,6 @@ F4: the reviewer's exact 5-step regression — block summary indefinitely →
 host timeout → NEW compressor acquires the durable lock while the old
 summary is STILL blocked → release old worker → prove it cannot clear
 cooldown / release the new holder's lease / publish state.
-
-F5: after a successful out-of-place rotation, the CALLER's session
-ContextVar resolves to the child id (get_session_env / HERMES_SESSION_ID).
 """
 
 from __future__ import annotations
@@ -21,7 +18,6 @@ import os
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from tests.fixtures.storage_read import conversation
@@ -69,6 +65,24 @@ def _build_agent_with_db(db, session_id: str, **compressor_kwargs):
     return agent
 
 
+def _timeout_after_entry(monkeypatch, started):
+    """Start the real timeout wait after the engine reached its blocking point."""
+    from agent import conversation_compression as cc
+
+    wait = cc._await_worker_within_budget
+    futures = []
+
+    def after_entry(future, fence, **_kwargs):
+        futures.append(future)
+        assert started.wait(timeout=10)
+        fence.touch_progress()
+        return wait(future, fence, idle=0.1, ceiling=1.0, wait_started=time.monotonic())
+
+    monkeypatch.setattr(cc, "resolve_context_compression_timeouts", lambda cfg=None: (30, 60))
+    monkeypatch.setattr(cc, "_await_worker_within_budget", after_entry)
+    return futures
+
+
 def test_f3_mutating_engine_cannot_touch_live_transcript_after_timeout(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -83,15 +97,10 @@ def test_f3_mutating_engine_cannot_touch_live_transcript_after_timeout(
     agent = _build_agent_with_db(db, session_id)
     agent._cached_system_prompt = "sys"
 
-    # Fast host timeout for the owned wrapper.
-    monkeypatch.setattr(
-        "agent.conversation_compression.resolve_context_compression_timeouts",
-        lambda cfg=None: (0.6, 1.2),
-    )
-
     engine_started = threading.Event()
     release_engine = threading.Event()
     mutated_lists = []
+    futures = _timeout_after_entry(monkeypatch, engine_started)
 
     def _mutating_engine(msgs, **_kwargs):
         # Legacy/plugin-engine contract: mutate the input list IN PLACE.
@@ -125,6 +134,8 @@ def test_f3_mutating_engine_cannot_touch_live_transcript_after_timeout(
         assert live == baseline
     finally:
         release_engine.set()
+        for future in futures:
+            future.result(timeout=10)
     # After the late worker finishes, the live transcript must STILL be
     # untouched (publication only on admitted commit — which was cancelled).
     deadline = time.time() + 5
@@ -160,39 +171,13 @@ def test_host_timeout_releases_pool_slot_while_protected_provider_is_still_block
     seed_session(db, session_id, "cli")
     agent = _build_agent_with_db(db, session_id)
     agent._cached_system_prompt = "sys"
-    # A loaded CI shard can delay dispatching this worker beyond the real 50/100ms
-    # budgets. Keep the host clock at zero until the provider has actually started,
-    # then advance it past the total ceiling. This exercises the real timeout,
-    # cancellation, and admission-release paths without treating scheduler delay as
-    # provider silence.
-    clock_lock = threading.Lock()
-    clock_now = [0.0]
-
-    def _monotonic() -> float:
-        with clock_lock:
-            return clock_now[0]
-
-    def _advance_clock(seconds: float) -> None:
-        with clock_lock:
-            clock_now[0] += seconds
-
-    monkeypatch.setattr(
-        cc,
-        "time",
-        SimpleNamespace(monotonic=_monotonic, sleep=time.sleep, time=time.time),
-    )
-    monkeypatch.setattr(
-        "agent.conversation_compression.resolve_context_compression_timeouts",
-        # Allow provider-thread startup under the parallel runner before timing out.
-        lambda cfg=None: (2.0, 4.0),
-    )
 
     provider_started = threading.Event()
     release_provider = threading.Event()
+    futures = _timeout_after_entry(monkeypatch, provider_started)
 
     def _blocked_provider(_kwargs):
         provider_started.set()
-        _advance_clock(4.1)
         assert release_provider.wait(timeout=30)
         return "late-provider-result"
 
@@ -208,10 +193,10 @@ def test_host_timeout_releases_pool_slot_while_protected_provider_is_still_block
             live, "sys", approx_tokens=120_000
         )
         assert returned is live
-        assert provider_started.wait(timeout=5)
+        assert provider_started.wait(timeout=10)
         assert not release_provider.is_set()
 
-        deadline = time.time() + 5
+        deadline = time.time() + 10
         while time.time() < deadline:
             with cc._compress_admission_lock:
                 if cc._compress_admitted_count == 0:
@@ -224,6 +209,8 @@ def test_host_timeout_releases_pool_slot_while_protected_provider_is_still_block
             )
     finally:
         release_provider.set()
+        for future in futures:
+            future.result(timeout=10)
         deadline = time.time() + 5
         while time.time() < deadline:
             with cc._compress_admission_lock:
@@ -254,7 +241,6 @@ def test_f4_five_step_stale_holder_regression(tmp_path: Path) -> None:
     seed_messages(db, session_id, {"role": "user", "content": "original durable"})
 
     agent = _build_agent_with_db(db, session_id)
-    agent.compression_in_place = True
     agent._cached_system_prompt = "sys"
 
     summary_started = threading.Event()
@@ -335,50 +321,8 @@ def test_f4_five_step_stale_holder_regression(tmp_path: Path) -> None:
         "late worker released the replacement holder's durable lease (ABA)"
     )
     # Step 5c: it cannot publish stale state — transcript unchanged, no
-    # in-place compaction landed, session id did not rotate.
+    # in-place compaction landed, session id unchanged.
     post_release_rows = conversation(db, session_id)
     assert post_release_rows == pre_release_rows
     assert agent.session_id == session_id
     db.coordination.release_compression_lock(session_id=session_id, holder=new_holder)
-
-
-def test_f5_session_contextvar_rebound_after_rotation(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """Post-compression tool reads of HERMES_SESSION_ID see the CHILD id."""
-    from gateway.session_context import (
-        clear_session_vars,
-        get_session_env,
-        set_session_vars,
-    )
-
-    db = storage_handle(tmp_path)
-    parent_sid = "F5_CTXVAR_PARENT"
-    seed_session(db, parent_sid, "telegram")
-    agent = _build_agent_with_db(db, parent_sid)
-    agent.compression_in_place = False  # rotation mode
-    agent._cached_system_prompt = "sys"
-
-    # Enable the owned pooled wrapper so rotation happens on a WORKER thread
-    # (the caller's ContextVar can only be repaired by the caller).
-    monkeypatch.setattr(
-        "agent.conversation_compression.resolve_context_compression_timeouts",
-        lambda cfg=None: (5.0, 10.0),
-    )
-
-    # Simulate the gateway's bound session context for the caller.
-    tokens = set_session_vars(session_id=parent_sid, platform="telegram")
-    try:
-        assert get_session_env("HERMES_SESSION_ID") == parent_sid
-
-        messages = [{"role": "user", "content": f"m{i}"} for i in range(20)]
-        agent._compress_context(messages, "sys", approx_tokens=120_000)
-
-        assert agent.session_id != parent_sid  # rotation happened
-        # ── The F5 contract: caller-context reads resolve to the child ──
-        assert get_session_env("HERMES_SESSION_ID") == agent.session_id, (
-            "caller's session ContextVar still returns the parent id after "
-            "an out-of-place compression rotation"
-        )
-    finally:
-        clear_session_vars(tokens)

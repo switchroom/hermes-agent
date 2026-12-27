@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
-import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -105,51 +103,15 @@ def test_dock_browser_caps_its_disk_cache():
 
 def _fake_running_instance(user_data_dir, pid: int, port: int) -> None:
     (user_data_dir / "DevToolsActivePort").write_text(f"{port}\n/devtools/browser/abc\n", encoding="utf-8")
-    os.symlink(f"{socket.gethostname()}-{pid}", user_data_dir / "SingletonLock")
-
-
-@pytest.fixture
-def chromium_process(monkeypatch, tmp_path):
-    """Present this process's real listener as a Chromium with a selected profile."""
-    import psutil
-
-    real_process = psutil.Process
-    identity = {"exe": "/usr/bin/chromium", "profile": str(tmp_path), "uid": os.getuid(),
-                "owns_listener": True}
-
-    class ChromiumProcess:
-        def __init__(self, pid):
-            self.real = real_process(pid)
-
-        def exe(self):
-            return identity["exe"]
-
-        def cmdline(self):
-            return [identity["exe"], f"--user-data-dir={identity['profile']}", "--remote-debugging-port=0"]
-
-        def uids(self):
-            return SimpleNamespace(real=identity["uid"], effective=identity["uid"])
-
-        def net_connections(self, **kwargs):
-            return self.real.net_connections(**kwargs) if identity["owns_listener"] else []
-
-    monkeypatch.setattr(psutil, "Process", ChromiumProcess)
-    return identity
+    os.symlink(f"host-{pid}", user_data_dir / "SingletonLock")
 
 
 def _devtools_server():
     """A loopback server answering ``/json/version`` like the dock's Chromium (browser id ``abc``)."""
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path != "/json/version":
-                self.send_error(404)
-                return
-            if self.server.redirect:
-                self.send_response(302)
-                self.send_header("Location", "http://foreign.example/json/version")
-                self.end_headers()
-                return
-            body = json.dumps({"webSocketDebuggerUrl": self.server.endpoint}).encode()
+            port = self.server.server_address[1]
+            body = json.dumps({"webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/devtools/browser/abc"}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -160,14 +122,11 @@ def _devtools_server():
             pass
 
     server = HTTPServer(("127.0.0.1", 0), Handler)
-    server.endpoint = f"ws://127.0.0.1:{server.server_port}/devtools/browser/abc"
-    server.redirect = False
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
 
-@pytest.mark.platforms("linux")
-def test_running_instance_port_requires_live_pid_and_open_port(tmp_path, chromium_process):
+def test_running_instance_port_requires_live_pid_and_open_port(tmp_path):
     from browser import launcher
 
     server = _devtools_server()
@@ -178,14 +137,14 @@ def test_running_instance_port_requires_live_pid_and_open_port(tmp_path, chromiu
 
         # Both files outlive a closed Chromium: a dead pid must not be trusted.
         os.unlink(tmp_path / "SingletonLock")
-        os.symlink(f"{socket.gethostname()}-2147483000", tmp_path / "SingletonLock")
+        os.symlink("host-2147483000", tmp_path / "SingletonLock")
         assert launcher.running_instance(str(tmp_path)) is None
     finally:
         server.shutdown()
         server.server_close()
     # Live pid, port no longer accepting: still not attachable.
     os.unlink(tmp_path / "SingletonLock")
-    os.symlink(f"{socket.gethostname()}-{os.getpid()}", tmp_path / "SingletonLock")
+    os.symlink(f"host-{os.getpid()}", tmp_path / "SingletonLock")
     assert launcher.running_instance(str(tmp_path)) is None
     assert launcher.running_instance(str(tmp_path / "missing")) is None
 

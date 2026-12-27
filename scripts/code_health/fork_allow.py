@@ -37,6 +37,7 @@ ALLOW: dict[tuple[str, str, str], str] = {
     ("agent/auxiliary_client.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("agent/tool_executor.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("approval/gate.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
+    ("gateway/run_busy.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("gateway/run_inbound.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("gateway/run_notifications.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("gateway/session_authority.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
@@ -45,6 +46,7 @@ ALLOW: dict[tuple[str, str, str], str] = {
     ("hermes_cli/config_defaults.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("hermes_cli/kanban_db.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("hermes_cli/kanban_db_dispatch.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
+    ("terminal_backends/process_registry.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("tests/hermes_cli/test_web_server.py", "FILE_LINES", MODULE_SCOPE):
         "Nous-owned test module; Nous's session-token test is back where Nous keeps it",
 }

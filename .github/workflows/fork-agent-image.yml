@@ -47,7 +47,7 @@ jobs:
   detect:
     # Classify the diff once so a change that cannot alter the image (docs,
     # tests/, website/, CI workflows — all in .dockerignore) neither builds
-    # nor republishes it. Pushes are scoped to the pushed range, merge-queue
+    # nor republishes it. Pushes are scoped from the last published image, merge-queue
     # entries to merge_group.base_sha...head_sha (merge-group-range) and PRs
     # to the PR diff; a dispatch, a forced or first push, or an unreadable or
     # capped diff fail open (``docker=true``). A queue entry that skips the
@@ -56,7 +56,7 @@ jobs:
     name: Detect image inputs
     if: github.repository == 'switchroom/hermes-agent'
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 6
     permissions:
       contents: read
     outputs:
@@ -67,12 +67,29 @@ jobs:
         with:
           persist-credentials: false
 
+      # A push is scoped from the newest earlier commit whose image is published, not from
+      # github.event.before: a failed publish followed by a push that changes no image input
+      # would otherwise never ship the earlier change. A failed lookup fails open (rebuild).
+      - name: Find the last published image
+        id: published
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+        # A hard cap beside the script's own budget: a hung lookup must fail open, never time the
+        # job out (a failed detect skips the image). No valid base line means the zero SHA: rebuild.
+        run: |
+          base=$(timeout 90 python3 scripts/ci/fork_image_push_base.py | grep -m1 -E '^base=[0-9a-f]{40}$' || true)
+          echo "${base:-base=0000000000000000000000000000000000000000}" >> "$GITHUB_OUTPUT"
+
       - name: Classify changed files
         id: classify
         uses: ./.github/actions/fork-detect-changes
         with:
           github-token: ${{ github.token }}
           merge-group-range: 'true'
+          push-before: ${{ steps.published.outputs.base }}
 
   preflight:
     # publish=false dispatches only. Publication builds and scans its own candidate.
@@ -107,7 +124,7 @@ jobs:
       # never a branch. The step only resolves the directory; no credentials.
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
+        uses: switchroom/switchroom/.github/actions/release-tools@5398a8f3b972529ad5593116396f0f44f016c3e2 # main, switchroom#733
 
       # GITHUB_SHA is the runner's exact checkout identity, passed as quoted data.
       # .dockerignore drops only root-level __pycache__; bytecode this step
@@ -187,7 +204,7 @@ jobs:
       # image ID at the same time: ~60s + ~40s became max() not sum. Both are
       # gates; the step fails if either fails or the image ID changes.
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: switchroom/switchroom/.github/actions/agent-image-evidence@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@5398a8f3b972529ad5593116396f0f44f016c3e2 # main, switchroom#733
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json
@@ -269,7 +286,7 @@ jobs:
       # never a branch. The step only resolves the directory; no credentials.
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
+        uses: switchroom/switchroom/.github/actions/release-tools@5398a8f3b972529ad5593116396f0f44f016c3e2 # main, switchroom#733
 
       # GITHUB_SHA is the runner's exact checkout identity, passed as quoted data.
       # .dockerignore drops only root-level __pycache__; bytecode this step
@@ -348,7 +365,7 @@ jobs:
       # image ID at the same time: ~60s + ~40s became max() not sum. Both are
       # gates; the step fails if either fails or the image ID changes.
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: switchroom/switchroom/.github/actions/agent-image-evidence@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@5398a8f3b972529ad5593116396f0f44f016c3e2 # main, switchroom#733
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json
@@ -408,7 +425,7 @@ jobs:
           set -euo pipefail
           CANDIDATE_IMAGE="$IMAGE_REPOSITORY:candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           docker tag "$TEST_IMAGE" "$CANDIDATE_IMAGE"
-          digest=$(docker push "$CANDIDATE_IMAGE" 2>&1 | tee /dev/stderr | python3 "$RELEASE_TOOLS/extract-pushed-image-digest.py")
+          digest=$(python3 "$RELEASE_TOOLS/push-image-with-retry.py" "$CANDIDATE_IMAGE" | python3 "$RELEASE_TOOLS/extract-pushed-image-digest.py")
           immutable_ref="$IMAGE_REPOSITORY@$digest"
           local_image_id=$(docker image inspect --format '{{.Id}}' "$TEST_IMAGE")
           docker buildx imagetools inspect --raw "$immutable_ref" > remote-manifest.json
@@ -500,7 +517,7 @@ jobs:
 
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
+        uses: switchroom/switchroom/.github/actions/release-tools@5398a8f3b972529ad5593116396f0f44f016c3e2 # main, switchroom#733
 
       # The queue commit is the commit main will be at, with the same ancestry
       # and tags, so this stamp is byte-identical to the one a push build writes.
@@ -572,7 +589,7 @@ jobs:
 
       # Same gates as publish: SBOM and critical scan (fixable CRITICAL fails).
       - name: Generate image SBOM and scan critical vulnerabilities
-        uses: switchroom/switchroom/.github/actions/agent-image-evidence@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
+        uses: switchroom/switchroom/.github/actions/agent-image-evidence@5398a8f3b972529ad5593116396f0f44f016c3e2 # main, switchroom#733
         with:
           image: ${{ env.TEST_IMAGE }}
           sbom-output: agent-image.spdx.json
@@ -625,7 +642,7 @@ jobs:
           set -euo pipefail
           CANDIDATE_IMAGE="$IMAGE_REPOSITORY:candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           docker tag "$TEST_IMAGE" "$CANDIDATE_IMAGE"
-          digest=$(docker push "$CANDIDATE_IMAGE" 2>&1 | tee /dev/stderr | python3 "$RELEASE_TOOLS/extract-pushed-image-digest.py")
+          digest=$(python3 "$RELEASE_TOOLS/push-image-with-retry.py" "$CANDIDATE_IMAGE" | python3 "$RELEASE_TOOLS/extract-pushed-image-digest.py")
           local_image_id=$(docker image inspect --format '{{.Id}}' "$TEST_IMAGE")
           docker buildx imagetools inspect --raw "$IMAGE_REPOSITORY@$digest" > remote-manifest.json
           python3 "$RELEASE_TOOLS/verify-remote-image-config.py" --image-id "$local_image_id" --manifest remote-manifest.json
@@ -720,7 +737,7 @@ jobs:
 
       - name: Fetch pinned Switchroom release tools
         id: tools
-        uses: switchroom/switchroom/.github/actions/release-tools@8a03af5249371c79ccf0f95d54f9a809ef8621da # main, switchroom#688
+        uses: switchroom/switchroom/.github/actions/release-tools@5398a8f3b972529ad5593116396f0f44f016c3e2 # main, switchroom#733
 
       - name: Download the queue build of this commit
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1

@@ -19,9 +19,10 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from agent.compaction.stubs import elide_middle
 from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
-from hermes_cli.kanban_db_controls import _triaged_by_block_loop
+from tools.results import DEFAULT_RESULT_SIZE_CHARS, head_tail_split
 
 from utils import env_int
 
@@ -136,11 +137,12 @@ def _load_triage_task(task_id: str) -> tuple[Optional[kb.Task], str]:
 
 
 def _task_prompt_fields(task: kb.Task) -> dict[str, str]:
-    """Bounded ``task_id``/``title``/``body`` for the user prompt templates."""
+    """Bounded ``task_id``/``title``/``body`` for the user prompt templates. An oversized body keeps both
+    ends (acceptance criteria sit last); this model has no tools, so no file is named."""
     return {
         "task_id": task.id,
         "title": _truncate(task.title or "", 400),
-        "body": _truncate(task.body or "(no body)", 4000),
+        "body": elide_middle(task.body or "(no body)", *head_tail_split(DEFAULT_RESULT_SIZE_CHARS)),
     }
 
 
@@ -236,10 +238,7 @@ def specify_task(
 
 
 def list_triage_ids(*, tenant: Optional[str] = None) -> list[str]:
-    """Task ids in the triage column; ``tenant`` narrows the sweep.
-
-    A card the block-loop breaker parked there waits on a human, not on a
-    spec: the sweep skips it, while ``specify <id>`` and ``unblock`` still reach it."""
+    """Task ids in the triage column; ``tenant`` narrows the sweep."""
     with kbc.connect_closing() as conn:
         tasks = kb.list_tasks(conn, status="triage", tenant=tenant, include_archived=False)
-        return [t.id for t in tasks if not _triaged_by_block_loop(conn, t.id)]
+    return [t.id for t in tasks]

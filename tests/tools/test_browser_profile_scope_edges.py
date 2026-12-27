@@ -372,7 +372,7 @@ def test_a_browser_exec_that_routed_to_the_old_endpoint_during_a_connect_reloads
     a, _b = profiles
     monkeypatch.setattr(bu_cli, "_driven_daemons", {})
     monkeypatch.setattr(bu_cli, "_find_cli", lambda: ["browser-harness"])
-    monkeypatch.setattr(bu_cli, "_attach_vault_supervisor", lambda env, task_id, session_info=None: None)
+    monkeypatch.setattr(bu_cli, "_attach_vault_supervisor", lambda env, task_id: None)
     monkeypatch.setattr(bs_cdp, "resolve_cdp_override", lambda raw: raw)
     monkeypatch.setattr(server, "_cdp_http_reachable", lambda parsed, timeout=2.0: True)
     latched = {}  # like browser-harness: one daemon per identity latches BU_CDP_URL; --reload stops it
@@ -417,7 +417,7 @@ def test_a_connect_that_lands_while_browser_exec_spawns_its_daemon_reloads_it(pr
     a, _b = profiles
     monkeypatch.setattr(bu_cli, "_driven_daemons", {})
     monkeypatch.setattr(bu_cli, "_find_cli", lambda: ["browser-harness"])
-    monkeypatch.setattr(bu_cli, "_attach_vault_supervisor", lambda env, task_id, session_info=None: None)
+    monkeypatch.setattr(bu_cli, "_attach_vault_supervisor", lambda env, task_id: None)
     monkeypatch.setattr(bs_cdp, "resolve_cdp_override", lambda raw: raw)
     monkeypatch.setattr(server, "_cdp_http_reachable", lambda parsed, timeout=2.0: True)
     latched, connects = {}, []
@@ -460,7 +460,8 @@ def real_profile_launches(tmp_path, monkeypatch):
     monkeypatch.setattr(browser_lightpanda, "using_lightpanda_engine", lambda: False)
     monkeypatch.setattr(bc, "detect_default_chromium", lambda system=None: "chrome")
     monkeypatch.setattr(bc, "chromium_executable", lambda name, system=None: "/usr/bin/chrome")
-    monkeypatch.setattr(bc, "snapshot_real_profile", lambda name: (str(get_hermes_home() / "rp-copy"), None))
+    monkeypatch.setattr(bc, "real_profile_data_dir", lambda name, system=None: str(tmp_path / "chrome-data"))
+    monkeypatch.setattr(bc, "_snapshot_source", lambda copy_dir: "Default")  # the fake launch copies nothing
     stopped = []
     monkeypatch.setattr(launcher, "_terminate", lambda pid, start_time, proc: stopped.append(pid))
 

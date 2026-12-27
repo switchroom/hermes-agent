@@ -1,15 +1,16 @@
 """Background-process reader and PTY-start fixes the fork keeps over upstream.
 
-* The PTY reader drains to EOF: a child reaped while its last output is still buffered in the
-  PTY must not lose that output (``while isalive()`` stopped before reading it).
-* A reader thread binds its producer's HERMES_HOME: a process that outlives a change of the
-  process-wide ``HERMES_HOME`` still writes its result into the home that spawned it.
+* The PTY reader keeps what the child left buffered at its exit (``while isalive()`` stopped before
+  reading it), but takes only what is already readable and at most ``_FINAL_DRAIN_MAX_CHARS``: a
+  descendant that ignores SIGHUP and keeps the terminal open must not park the reader. The capped
+  drain is the one offered to Nous (Nous #174586).
 * A PTY start that failed after the child launched is not retried in pipe mode (the command
   could run twice); a start that never launched a child still falls back to pipe mode.
 """
 
-import json
 import os
+import sys
+import time
 
 import pytest
 
@@ -21,64 +22,6 @@ from tests.waiting import wait_until
 @pytest.fixture
 def unscoped(monkeypatch):
     monkeypatch.setattr(module, "_is_supervised_gateway_process", lambda: False)
-
-
-class _ReapedPty:
-    """A PTY whose child is already reaped while output is still buffered."""
-
-    exitstatus = 0
-
-    def __init__(self, chunks):
-        self._chunks = list(chunks)
-
-    def isalive(self):
-        return False
-
-    def read(self, _size):
-        if self._chunks:
-            return self._chunks.pop(0)
-        raise EOFError
-
-    def wait(self):
-        return 0
-
-    def write(self, _data):
-        return 0
-
-
-def test_pty_reader_drains_buffered_output_after_child_reaped():
-    registry = ProcessRegistry()
-    session = ProcessSession(id="proc_drain", command="printf done", task_id="t")
-    session._pty = _ReapedPty([b"final line one\n", b"final line two\n"])
-    registry._running[session.id] = session
-
-    registry._pty_reader_loop(session)
-
-    assert session.exited and session.exit_code == 0
-    assert "final line one" in session.output_buffer
-    assert "final line two" in session.output_buffer
-
-
-@pytest.mark.platforms("posix")
-def test_reader_writes_result_into_producer_home(tmp_path, monkeypatch, unscoped):
-    home_a, home_b = tmp_path / "home-a", tmp_path / "home-b"
-    home_a.mkdir()
-    home_b.mkdir()
-    gate = tmp_path / "gate"
-    os.mkfifo(gate)
-    monkeypatch.setenv("HERMES_HOME", str(home_a))
-    registry = ProcessRegistry()
-    # The child blocks until the test opens the fifo, after it has switched HERMES_HOME.
-    session = registry.spawn_local(f"cat {gate} >/dev/null; echo produced", cwd=str(tmp_path))
-    monkeypatch.setenv("HERMES_HOME", str(home_b))
-    with open(gate, "w", encoding="utf-8"):
-        pass
-    assert session._completion_event.wait(15)
-
-    result = home_a / "logs" / "process-results" / f"{session.id}.json"
-    wait_until(result.exists, timeout=10, what="result written to the producer's home")
-    assert "produced" in json.loads(result.read_text(encoding="utf-8"))["output"]
-    assert not (home_b / "logs" / "process-results" / f"{session.id}.json").exists()
 
 
 @pytest.mark.platforms("posix")
@@ -117,3 +60,54 @@ def test_pty_start_failure_before_launch_falls_back_to_pipe(tmp_path, monkeypatc
     assert session._completion_event.wait(15)
     assert session.pty_fallback.startswith(reason)
     assert session.exit_code == 0 and marker.read_text(encoding="utf-8").count("once") == 1
+
+
+@pytest.mark.platforms("posix")
+def test_slow_consumer_keeps_the_last_output(tmp_path, monkeypatch, unscoped):
+    pytest.importorskip("ptyprocess")
+    monkeypatch.setattr("hermes_cli.process_identity._update_supervised_pgids", lambda verb, pgids: None)
+    registry = ProcessRegistry()
+    # Each chunk takes a while to hand on, so the child finishes writing and exits mid-stream.
+    monkeypatch.setattr(registry, "_emit_output", lambda *_args, **_kwargs: time.sleep(0.05))  # health: allow HX013 -- a slow consumer is the condition under test
+    script = tmp_path / "emit.py"
+    script.write_text("import sys\nsys.stdout.write('L' * 20000)\nsys.stdout.write('END')\n", encoding="utf-8")
+    session = registry.spawn_local(f"{sys.executable} {script}; printf DONE", cwd=str(tmp_path), use_pty=True)
+    assert session._completion_event.wait(30)
+    assert session.output_buffer.endswith("ENDDONE")
+    assert session.output_buffer.count("L") == 20000
+
+
+@pytest.mark.platforms("posix")
+def test_a_descendant_that_ignores_hangup_does_not_park_the_reader(tmp_path, monkeypatch, unscoped):
+    """The shell exits while a background loop that ignores SIGHUP keeps the terminal open. Draining
+    to EOF never returned here (the loop holds the slave open); the reader must still complete."""
+    pytest.importorskip("ptyprocess")
+    monkeypatch.setattr("hermes_cli.process_identity._update_supervised_pgids", lambda verb, pgids: None)
+    marker = tmp_path / "holder-stop"
+    holder = f"(trap '' HUP; while [ ! -e {marker} ]; do echo held || exit; sleep 0.05; done) &"
+    session = ProcessRegistry().spawn_local(f"{holder} printf DONE", cwd=str(tmp_path), use_pty=True)
+    try:
+        assert session._completion_event.wait(15), "the reader stayed parked on a terminal a descendant holds open"
+        assert "DONE" in session.output_buffer
+    finally:
+        marker.touch()
+
+
+@pytest.mark.platforms("posix")
+def test_the_reader_bounds_its_post_exit_drain(tmp_path, monkeypatch, unscoped):
+    """The reader passes the registry's final-drain bound: without it a descendant that writes faster than
+    the reader takes would keep the post-exit drain going forever."""
+    pytest.importorskip("ptyprocess")
+    monkeypatch.setattr("hermes_cli.process_identity._update_supervised_pgids", lambda verb, pgids: None)
+    real = module.pty_chunks
+    seen = []
+
+    def spy(pty, *args, **kwargs):
+        seen.append(kwargs.get("drain_max"))
+        return real(pty, *args, **kwargs)
+
+    monkeypatch.setattr(module, "pty_chunks", spy)
+    session = ProcessRegistry().spawn_local("printf DONE", cwd=str(tmp_path), use_pty=True)
+    assert session._completion_event.wait(30)
+    assert session.output_buffer.endswith("DONE")
+    assert seen == [module._FINAL_DRAIN_MAX_CHARS]
