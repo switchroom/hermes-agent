@@ -1388,8 +1388,7 @@ _ACTIONS: dict[str, _ActionSpec] = {
     "set_value": _input(lambda backend, action, args, **_: (
         json.dumps({"error": "set_value requires `value`"}) if args.get("value") is None
         else backend.set_value(value=str(args["value"]), element=args.get("element"))),
-        summarize=lambda a, args, fg: (f"set_value {str(args.get('value', ''))[:60]!r}"
-                                       + ("..." if len(str(args.get("value", ""))) > 60 else "")
+        summarize=lambda a, args, fg: (f"set_value {(v := str(args.get('value', '')))[:60]!r}{'...' if v[60:] else ''}"
                                        + (f" on element #{args['element']}" if args.get("element") is not None else ""))),
     "focus_app": _ActionSpec(lambda backend, action, args, **_: (
         json.dumps({"error": "focus_app requires `app`"}) if not args.get("app")
