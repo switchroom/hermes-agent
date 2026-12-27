@@ -4,7 +4,7 @@ Hermes Agent uses a dual compression system and Anthropic prompt caching to
 manage context window usage efficiently across long conversations.
 
 Source files: `agent/context_engine.py` (ABC), `agent/context_compressor.py` (default engine),
-`agent/prompt_caching.py`, `gateway/run_turn_hygiene.py` (session hygiene), `agent/compaction/compression_facade.py` (search for `_compress_context`)
+`agent/prompt_caching.py`, `gateway/run_turn_hygiene.py` (session hygiene), `agent/compaction/turn/runtime_bridge.py` (search for `_compress_context`)
 
 
 ## Bedrock context window cache
@@ -107,7 +107,7 @@ API-reported token counts.
 #### Token accounting: provider anchors and explicit heuristic fallbacks
 
 Every compaction gate (turn-start preflight, idle, pre-API pressure, post-tool)
-asks the **usage anchor** first (`agent/compaction/usage_anchor.py`): the provider's last
+asks the **usage anchor** first (`agent/compaction/context_accounting.py`): the provider's last
 prompt and completion token counts plus a rough estimate of ONLY the messages appended since
 that response. The anchor identifies the priced transcript by a content
 fingerprint, so it survives the gateway re-reading history from the DB every
@@ -143,7 +143,7 @@ never-estimate acceptance. The following policies remain unchanged:
 - Pre-agent gateway hygiene retains its rough-history fallback and hard-message
   safety valve. The replay harness's `gateway` shape reloads transcript dictionaries;
   it does **not** exercise that separate hygiene policy.
-- Post-tool usage-less fallback, micro-compaction, summary/tail sizing, pruning and
+- Post-tool usage-less fallback, summary/tail sizing, pruning and
   overflow progress checks still use local estimates. Native compaction keeps its
   provider-specific ownership and checkpoint latch.
 
@@ -171,7 +171,7 @@ saved before the count existed fall back to a per-provider estimate from the
 ciphertext length.
 
 Images are priced at the per-image cost **learned from the provider's usage**
-(`agent/compaction/image_token_cost.py`), not a vendor formula: on a response whose delta
+(`agent/compaction/context_accounting.py`), not a vendor formula: on a response whose delta
 since the previous anchor introduced N images, the residual between the real
 `prompt_tokens` and the text-only projection is N × the provider's price. The
 value is kept per `model@host` in `~/.hermes/cache/image_token_costs.json` and
@@ -281,8 +281,7 @@ text, the focus topic or error messages.
 The opt-in `hermes.compression.count` shared metric keeps coarse triggers
 (`auto`, `manual`, `overflow`) and counts only attempts the local compressor
 ran; blocked and Codex-routed attempts appear in the log line only. When the
-NeMo Relay runtime is live, the same record, plus micro-compaction passes and
-committed proactive prunes, is also emitted as a `hermes.compaction` mark (see
+NeMo Relay runtime is live, the same record, plus committed proactive prunes, is also emitted as a `hermes.compaction` mark (see
 [NeMo Relay Shared Metrics](./relay-shared-metrics.md#compaction-marks)).
 
 
@@ -727,7 +726,7 @@ in memory, so a rebuilt agent starts unpaused (`agent/compaction/attempt.py`).
 A turn can need more tool output visible at once than fits under the threshold, such as six
 8K-token files in a 64K window. Each summary then drops some of them, the model reads them again,
 and the refill triggers the next summary, so the turn never answers. Every summary clears plenty of
-room, so the rapid-refill pause does not see it. `agent/compaction/turn_compaction_guard.py` judges progress by
+room, so the rapid-refill pause does not see it. `agent/compaction/turn/preflight_flow.py` judges progress by
 tool output instead: it fingerprints each normalized line of tool output seen this turn (a bounded
 set), and an elective (pre-API or post-tool) compaction after a cycle whose output was almost all
 already-seen content is a strike. Re-reads with identical or slightly different arguments return the
@@ -741,6 +740,14 @@ manual `/compress` still run, and each user turn starts with a fresh guard on it
 working set larger than the whole window is not solved by the pause.
 
 ### Prepared compaction
+
+When a tool result jumps from below the preparation band across the trigger and local offload
+cannot make the request fit below the trigger, Hermes can start the summary immediately and
+continue with the original context while it runs. To start a new background pass, Hermes
+requires a warm cache and a reported cache read covering at least 75% of the estimated next
+input. Otherwise it compacts inline. This check limits extra input processing, but does not
+guarantee a cache hit. The request must fit with room for output, and Hermes checks the
+assembled request again before sending.
 
 With `compression.prepare_ahead` on (the default; read at agent construction, so it takes effect on the next
 session or gateway agent rebuild), `agent/compaction/prepared_compaction.py` writes the next summary before
@@ -809,7 +816,7 @@ it as growing the transcript and strike the anti-thrash breaker, so that compact
 fresh window inline instead. Pass log lines carry `session=<id>`, and
 opt-in shared metrics count adoption and every pass and splice outcome
 (`hermes.prepared_compaction.count`, see the shared-metrics guide). Plugin context engines,
-Codex app-server sessions, native Responses compaction and micro-compaction are not prepared.
+Codex app-server sessions and native Responses compaction are not prepared.
 
 
 ## Before/After Example
