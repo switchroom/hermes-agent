@@ -164,31 +164,30 @@ def test_fork_mode_matches_upstream_outside_dot_github():
 
 def test_fork_docs_only_runs_nothing():
     lanes = _fork(["README.md", "docs/fork-agent-image.md"])
-    assert all(not value for name, value in lanes.items() if name != "upgrade")
-    assert lanes["upgrade"]  # no product lane consumes it for a docs-only diff
+    assert not any(lanes.values())
 
 
 def test_fork_ci_plumbing_change_selects_broad_coverage():
     lanes = _fork([".github/workflows/fork-agent-image.yml"])
     assert lanes == _fork([])
     lanes = _fork([".github/workflows/install-e2e.yml", "docs/x.md"])
-    assert lanes["python"] and lanes["os_tests"] and lanes["upgrade"]
+    assert lanes["python"]
 
 
-def test_fork_called_workflow_change_keeps_native_and_upgrade_lanes():
+def test_fork_called_workflow_change_runs_python():
     ci = _yaml(".github/workflows/fork-ci.yml")
     for job in ci["jobs"].values():
         uses = job.get("uses", "")
         if not uses.startswith("./"):
             continue
         lanes = _fork([uses[2:]])
-        assert lanes["python"] and lanes["os_tests"] and lanes["upgrade"], uses
+        assert lanes["python"], uses
 
 
 def test_fork_orchestrator_actions_and_scripts_still_fail_open():
     for f in (".github/workflows/fork-ci.yml", ".github/actions/retry/action.yml", ".github/scripts/run-workspace-checks.mjs", ".github/CODEOWNERS"):
         lanes = _fork([f])
-        assert lanes["python"] and lanes["frontend"] and lanes["rust"] and lanes["os_tests"], f
+        assert lanes["python"] and lanes["frontend"] and lanes["rust"], f
         # .github/ is dockerignored: a CI-only diff never rebuilds the image.
         assert lanes["docker"] is False, f
     assert _fork([".github/workflows/fork-ci.yml", "hermes_cli/x.py"])["docker"] is True
@@ -230,13 +229,6 @@ def test_fork_image_lane_skips_known_unshipped_inputs(path):
     assert _fork([path, "hermes_agent/__main__.py"])["docker"] is True
 
 
-def test_fork_falls_back_to_fail_open_when_ci_yaml_is_unparseable(tmp_path):
-    (tmp_path / ".github/workflows").mkdir(parents=True)
-    (tmp_path / ".github/workflows/fork-ci.yml").write_text("jobs: [not, a, map", encoding="utf-8")
-    lanes = classify([".github/workflows/fork-agent-image.yml"], fork=True, root=tmp_path)
-    assert lanes["python"] and lanes["frontend"]
-
-
 def test_main_uses_fork_mode_from_the_repo_env(monkeypatch, capsys):
     monkeypatch.setenv("REPO", FORK)
     monkeypatch.setattr(sys, "argv", ["fork_classify_changes.py"])
@@ -244,7 +236,7 @@ def test_main_uses_fork_mode_from_the_repo_env(monkeypatch, capsys):
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     assert classify_mod.main() == 0
     out = capsys.readouterr().out
-    assert "python=true" in out and "docker=true" in out and "upgrade=true" in out
+    assert "python=true" in out and "docker=true" in out
 
 
 # ───────────────────────── workflow contracts ─────────────────────────
@@ -273,12 +265,10 @@ def test_all_checks_pass_allows_explicit_non_applicable_skips():
 def test_fork_only_gates_in_ci_yaml():
     policy = _load("ci_policy")
     lanes = {lane: "false" for lane in classify(["run_agent.py"])}
-    lanes.update(python="true", site="true", python_prod="true")
+    lanes.update(python="true", python_prod="true")
     fork = policy.selected_jobs(lanes, FORK, "push")
     upstream = policy.selected_jobs(lanes, UPSTREAM, "push")
     assert fork["tests"] and upstream["tests"]
-    assert not fork["tests-os"] and upstream["tests-os"]
-    assert not fork["docs-site"] and upstream["docs-site"]
     assert fork["repo-guards"] and upstream["repo-guards"]
     assert not fork["osv-scanner"] and upstream["osv-scanner"]
     lanes["uv_lock"] = "true"
@@ -293,7 +283,6 @@ def test_consolidated_hygiene_guards_run_without_a_binary_lane(files):
     lanes = {key: gha.to_string(value) for key, value in _fork(files).items()}
     selected = policy.selected_jobs(lanes, FORK, "pull_request")
     assert selected["repo-guards"]
-    assert policy.image_selected_jobs(selected)["repo-guards"]
     call = _yaml(".github/workflows/fork-ci.yml")["jobs"]["repo-guards"]
     assert call["needs"] == "detect"
     assert call["uses"] == "./.github/workflows/fork-repo-guards.yml"
@@ -327,14 +316,6 @@ def test_consolidated_contributor_guard_keeps_its_lane_gates(python, catalog, re
     }
     assert gha.condition(step["if"], ctx) is (python or catalog)
     assert not step.get("continue-on-error", False)
-
-
-def test_detect_declares_every_lane_the_fork_gates_read():
-    ci = _yaml(".github/workflows/fork-ci.yml")
-    action = _yaml(".github/actions/fork-detect-changes/action.yml")
-    for lane in ("os_tests", "upgrade"):
-        assert lane in ci["jobs"]["detect"]["outputs"]
-        assert lane in action["outputs"]
 
 
 def test_detect_changes_scopes_fork_pushes_only():

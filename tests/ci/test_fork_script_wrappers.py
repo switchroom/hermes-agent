@@ -37,7 +37,7 @@ def _load(rel: str, name: str):
 
 
 def test_every_pair_names_existing_files_and_a_fork_only_wrapper():
-    assert WRAPPERS and REGISTRY["test_copies"]
+    assert WRAPPERS
     for upstream, forks in WRAPPERS.items():
         assert (ROOT / upstream).is_file(), upstream
         assert "fork_" not in Path(upstream).name

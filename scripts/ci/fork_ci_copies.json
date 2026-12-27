@@ -10,10 +10,7 @@
     ".github/workflows/repo-guards.yml": ".github/workflows/fork-repo-guards.yml",
     ".github/workflows/tests.yml": ".github/workflows/fork-tests.yml"
   },
-  "test_copies": {
-    "tests/ci/test_update_ci_routing.py": "tests/ci/test_fork_update_ci_routing.py",
-    "tests/ci/test_update_transitive_routing.py": "tests/ci/test_fork_update_transitive_routing.py"
-  },
+  "test_copies": {},
   "wrappers": {
     "scripts/audit_pr_attribution.py": [
       "scripts/fork_audit_pr_attribution.py"

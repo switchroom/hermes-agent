@@ -15,7 +15,7 @@ with `python3 scripts/ci/disable_fork_upstream_workflows.py` (needs `gh` admin).
 | `workflows/fork-agent-image.yml` | Build, scan, gate, publish and attest the Agent image. The merge queue builds and scans it; the push promotes that digest (`scripts/ci/fork_image_prebuild.py`). |
 | `workflows/fork-agent-image-cache.yml` | Refreshes main's Docker layer cache for the queue build; publishes nothing. |
 | `workflows/release-handoff.yml` | Opens the Fleet pin PR from the published manifest; a 10-minute catch-up re-runs a handoff that gave up. |
-| `workflows/review-labels.yml`, `installer-tests.yml`, `test-durations-merge.yml` | Fork review gate, installer tests, duration cache merge. |
+| `workflows/review-labels.yml`, `test-durations-merge.yml` | Fork review gate, duration cache merge. |
 | `scripts/ci/ci_policy.py`, `fork_push_reuse.py`, ... | Selection policy and the merge-queue proof lookup. |
 | `scripts/ci/fork_queue_reuse.py` | Merge-queue runs skip the Python test lane when the identical tree already passed it. |
 | `scripts/ci/upstream_ancestry_guard.py` | `Nous upstream ancestry` job: a queue entry that would squash a Nous sync fails (commit graph only; the hard gate), and main, nightly and dispatch runs alert (never fail) when the latest sync's upstream commit is not an ancestor. Syncs must land as true merges: queue method MERGE. |
@@ -110,7 +110,7 @@ upstream file stays byte-identical to Nous, so a Nous sync cannot conflict in it
 
 | Upstream file (untouched) | Fork copy (what runs here) | What the copy carries |
 |---|---|---|
-| `workflows/tests.yml` | `workflows/fork-tests.yml` | Hosted runners, 16 slices, duration-cache slicing, upgrade partitions, nightly cache refresh, one quiet re-run of a failed slice's failing files (`scripts/ci/fork_rerun_failed_tests.py`). |
+| `workflows/tests.yml` | `workflows/fork-tests.yml` | Hosted runners, 16 slices, duration-cache slicing, nightly cache refresh, one quiet re-run of a failed slice's failing files (`scripts/ci/fork_rerun_failed_tests.py`). |
 | `workflows/js-tests.yml` | `workflows/fork-js-tests.yml` | `checks` + three `ui` shards on 4-core runners, two-process cap, Nous-sync lint base. |
 | `workflows/lint.yml` | `workflows/fork-lint.yml` | Hosted runner; the ratchet runs `python scripts/check` with `CI_PR_HEAD_REPOSITORY`. |
 | `workflows/repo-guards.yml` | `workflows/fork-repo-guards.yml` | Hosted runner, `critical_findings` output for the review gate, install-hook scan, instruction-file guard. |

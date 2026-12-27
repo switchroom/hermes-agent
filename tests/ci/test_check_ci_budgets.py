@@ -47,7 +47,13 @@ EXEMPT_CI_JOBS: tuple[str, ...] = (
     "Desktop perf (base vs head, same VM)",
 )
 # House fork: patterns for Nous's ``(i/n)`` shard names, which the fork's matrices do not produce.
-FORK_UNUSED_BUDGET_PATTERNS = frozenset({"JS & TS checks (*/*)", "Run tests (*/*)"})
+FORK_UNUSED_BUDGET_PATTERNS = frozenset({
+    "JS & TS checks (*/*)", "Run tests (*/*)",
+    # Suites Fork CI does not call; ci_budgets.json stays as Nous ships it.
+    "macOS-only tests", "Windows-only tests", "Windows-only tests (arm64)", "docs-site-checks",
+    "cargo test (bootstrap installer)", "install.sh protocol + small fresh-install E2E",
+    "install.ps1 protocol surface",
+})
 
 
 def test_real_budget_config_is_valid_and_passes_recent_main_timings(tmp_path):

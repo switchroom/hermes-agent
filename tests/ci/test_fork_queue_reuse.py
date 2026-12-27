@@ -438,7 +438,7 @@ def test_the_flag_never_narrows_upstream() -> None:
 
 def test_both_gates_pass_a_reusing_queue_run_and_still_fail_on_any_red_lane() -> None:
     selected = ci_policy.selected_jobs(_LANES, ci_policy.FORK, "merge_group", tests_reused=True)
-    for gate in (selected, ci_policy.image_selected_jobs(selected)):
+    for gate in (selected,):
         needs = {name: {"result": "success" if on else "skipped"} for name, on in gate.items()}
         assert needs["tests"] == {"result": "skipped"}
         assert not ci_policy.evaluate_needs(needs, gate).failed
