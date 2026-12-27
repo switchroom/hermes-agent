@@ -210,10 +210,12 @@ def test_followers_survive_compression_and_restart_in_order_exactly_once(tmp_pat
         assert executed(compacting['text'][:12]) == before['compacting_requests'], 'compacted turn replayed'
         wire = next(r['wire'] for r in peer.requests if r['text'] == BATCH)
         # What the compaction folded into its summary depends on where the token trigger fell (the system
-        # prompt carries this run's paths), so read it from the transcripts committed before the restart:
-        # every message of the closed root the compacted continuation no longer carries verbatim.
+        # prompt carries this run's paths), so read it from the rows the in-place
+        # compaction archived on this session that the compacted transcript no longer carries verbatim.
         kept = {str(c) for _, _, c in before['compacted']}
-        folded = [str(c) for _, role, c in transcript(sid) if role in ('user', 'assistant') and str(c) not in kept]
+        folded = [str(r['content']) for r in rows(
+            "SELECT content FROM messages WHERE session_id=? AND active=0 AND compacted=1 "
+            "AND role IN ('user','assistant') ORDER BY id", (sid,)) if str(r['content']) not in kept]
         assert folded and any(str(c).startswith('PRESSURE_0 ') for c in kept), [c[:14] for c in kept]
         # protect_first_n keeps PRESSURE_0 verbatim; the compacted middle is only inside the summary.
         turns = {str(m.get('content', '')) for m in json.loads(wire)}
