@@ -1,7 +1,7 @@
 # Upstream workflows that are disabled on switchroom/hermes-agent instead of edited.
 # They stay byte-identical to Nous so a sync never conflicts with them. Fork behaviour
-# lives in fork-only files: fork-ci.yml replaces ci.yaml, label-rerun.yml has no fork
-# replacement (after adding ci-reviewed, re-run the Review label gate job by hand). They are not called by the fork's selected CI jobs. A renamed upstream
+# lives in fork-only files: fork-ci.yml replaces ci.yaml, fork-label-rerun.yml replaces
+# label-rerun.yml. They are not called by the fork's selected CI jobs. A renamed upstream
 # file arrives enabled; re-run scripts/ci/disable_fork_upstream_workflows.py.
 archive-inputs.yml
 bootstrap-installer-build.yml
