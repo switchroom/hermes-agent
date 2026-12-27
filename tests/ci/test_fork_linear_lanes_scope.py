@@ -60,7 +60,7 @@ def test_a_change_to_core_the_linear_lanes_load_runs_them(paths: list[str]) -> N
         ["web/src/main.tsx", "ui-tui/src/app.tsx", "website/docs/x.md"],
         ["tests/agent/test_turn_loop.py", "tests/hermes_cli/test_config.py"],
         ["skills/foo/SKILL.md", "optional-skills/bar/SKILL.md"],
-        ["scripts/ci/fork_queue_reuse.py", ".github/workflows/fork-ci.yml"],
+        ["scripts/ci/fork_push_reuse.py", ".github/workflows/fork-ci.yml"],
         ["docs/switchroom-fork.md", "Dockerfile", "LICENSE", "AGENTS.md", "README.zh-CN.md", "justfile"],
     ],
 )

@@ -262,6 +262,13 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: python3 scripts/ci/fork_nous_edit_ratchet.py --base HEAD^1 --head HEAD
 
+      # Advisory: a Nous sync that takes a fix upstream leaves an entry to delete, not a red sync.
+      - name: Check the fork patch register against the diff
+        if: ${{ !cancelled() && inputs.event_name == 'pull_request' && steps.nous-fetch.outcome == 'success' }}
+        run: |
+          python3 scripts/fork_patches.py --check ||
+            echo "::warning title=Fork patch register::docs/fork-patches.json differs from the diff; see the step log"
+
       # ── python or catalog lane: contributor attribution ───────────────────────────────────
 
       - name: Check for unmapped contributor emails

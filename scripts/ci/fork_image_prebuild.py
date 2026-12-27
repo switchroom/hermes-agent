@@ -50,7 +50,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.ci.fork_push_reuse import find_proof
-from scripts.ci.fork_queue_reuse import (
+from scripts.ci.fork_push_reuse import (
     LOOKUP_ERRORS,
     QUEUE_BRANCH_PREFIX,
     SHA_RE,
