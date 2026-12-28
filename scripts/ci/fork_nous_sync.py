@@ -44,8 +44,8 @@ GREEN = {"noop", "dry_run", "merged"}
 
 
 def run(*args, cwd=None, check=True, timeout=900):
-    return subprocess.run(args, cwd=cwd, check=check, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=timeout)
+    return subprocess.run(args, cwd=cwd, check=check, capture_output=True, timeout=timeout,
+                          text=True, encoding="utf-8", errors="replace")
 
 
 def git(cwd, *args, check=True):
