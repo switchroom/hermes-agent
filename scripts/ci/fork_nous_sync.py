@@ -22,8 +22,8 @@ import re
 import subprocess
 import sys
 import time
-import unittest
 from pathlib import Path
+from typing import Any
 
 REPO = "switchroom/hermes-agent"
 REQUIRED_CHECK = "All required checks pass"
@@ -136,9 +136,10 @@ def plugin_imports(core, switchroom, private, require_private, out):
     os.environ["HERMES_AGENT_SRC"] = str(Path(core).resolve())
     path = Path(switchroom) / "tests" / "test_plugin_core_imports.py"
     spec = importlib.util.spec_from_file_location("switchroom_plugin_core_imports", path)
+    assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    case: unittest.TestCase = module.PluginCoreImportTests("test_public_plugin_core_imports_resolve")
+    case = module.PluginCoreImportTests("test_public_plugin_core_imports_resolve")
     trees = {"switchroom": Path(switchroom) / "plugins"}
     if private and (Path(private) / "image" / "plugins").is_dir():
         trees["private"] = Path(private) / "image" / "plugins"
@@ -184,6 +185,12 @@ def tag_blockers(cwd, tag, disabled):
     ref = f"refs/nous-tags/{tag}"
     return sorted(name for name in workflow_files(cwd, ref) - disabled
                   if starts_on_tag(git(cwd, "show", f"{ref}:{WORKFLOWS}{name}")))
+
+
+def disabled_on_github():
+    """What GitHub has disabled, not what the list says should be: this decides what a push runs."""
+    listed = gh_json("workflow", "list", "-R", REPO, "--all", "--limit", "200", "--json", "path,state")
+    return {Path(w["path"]).name for w in listed if w["state"].startswith("disabled")}
 
 
 def copy_tags(cwd, upstream, roots, disabled, dry_run, out):
@@ -300,25 +307,21 @@ def main(argv=None):
     command("wait", "--pr", "--head", "--timeout-min", "--out")
     command("report", "--art", "--run-url", "--out", "--summary")
     a = parser.parse_args(argv)
-    if a.command == "try-merge":
-        try_merge(a.cwd, a.cutoff, a.out)
-    elif a.command == "render":
-        render(a.cwd, a.result, a.python)
-    elif a.command == "plugin-imports":
-        result = plugin_imports(a.core, a.switchroom, a.private, a.require_private, a.out)
-        return int(result["status"] != "plugin_imports_ok")
-    elif a.command == "copy-tags":
-        # What GitHub has disabled, not what the list says should be: this decides what a push runs.
-        listed = gh_json("workflow", "list", "-R", REPO, "--all", "--limit", "200", "--json", "path,state")
-        off = {Path(w["path"]).name for w in listed if w["state"].startswith("disabled")}
-        return int(copy_tags(a.cwd, a.upstream, a.root, off, a.dry_run, a.out)["status"] == "held")
-    elif a.command == "pr-body":
-        print(pr_body(read(a.result), a.run_url))
-    elif a.command == "wait":
-        return int(wait(REPO, int(a.pr), a.head, int(a.timeout_min), a.out)["status"] != "merged")
-    else:
-        return report(a.art, a.run_url, a.out, a.summary)
-    return 0
+    steps = {
+        "try-merge": lambda: try_merge(a.cwd, a.cutoff, a.out),
+        "render": lambda: render(a.cwd, a.result, a.python),
+        "plugin-imports": lambda: plugin_imports(a.core, a.switchroom, a.private, a.require_private, a.out),
+        "copy-tags": lambda: copy_tags(a.cwd, a.upstream, a.root, disabled_on_github(), a.dry_run, a.out),
+        "pr-body": lambda: print(pr_body(read(a.result), a.run_url)),
+        "wait": lambda: wait(REPO, int(a.pr), a.head, int(a.timeout_min), a.out),
+        "report": lambda: report(a.art, a.run_url, a.out, a.summary),
+    }
+    result: Any = steps[a.command]()
+    if a.command == "report":
+        return result
+    # The other commands hand their status to the next job; these turn their own step red.
+    passing = {"plugin-imports": {"plugin_imports_ok"}, "copy-tags": {"none", "copied", "dry_run"}, "wait": {"merged"}}
+    return int(a.command in passing and result["status"] not in passing[a.command])
 
 
 if __name__ == "__main__":
