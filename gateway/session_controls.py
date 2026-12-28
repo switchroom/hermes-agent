@@ -1129,6 +1129,11 @@ class AuthorityConnection:
                           and staged_key not in self._admitted_staged)
         consumed_staged = list(submission.payload.get('attachments') or ()) if records_staged else []
         self.authority.authorize(self.actor, ref, 'session:submit')
+        from gateway.session_clarify_typed import answer_submit, is_typed_submit
+        if is_typed_submit(params) and not submission.payload.get('attachments'):
+            answered = await answer_submit(self, ref, submission.request_id, params.get('text'))
+            if answered is not None:
+                return answered  # consumed by the waiting question: nothing is admitted
         from gateway.session_inbox import continue_if_inbox
         await continue_if_inbox(self, ref)  # a finished inbox run becomes this client's chat, once
         # The interactive WS is the one surface a restart's after-turn wait admits (#139041). The

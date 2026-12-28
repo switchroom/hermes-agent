@@ -14,6 +14,7 @@ const requestGatewayMock = vi.hoisted(() => vi.fn())
 
 const { $activeSessionId, $sessions, setSessions } = await import('@/store/session')
 const { $confirmRequest, settleConfirm } = await import('@/store/confirm')
+const { clearClarifyRequest, setClarifyRequest } = await import('@/store/clarify')
 
 const { $sessionStates, $sessionTiles, clearAllSessionStates, publishSessionState, setSessionTileDelegate } =
   await import('@/store/session-states')
@@ -169,6 +170,16 @@ describe('useSessionTileActions sleep/wake session recovery', () => {
     expect(calls[1]?.params).toMatchObject({ session_id: STORED_SESSION_ID, source: 'desktop', omit_messages: true })
     expect(calls[2]?.params).toEqual({ session_id: RECOVERED_SESSION_ID, [USER_STOP]: true })
     expect($sessionTiles.get()[0]?.runtimeId).toBe(RECOVERED_SESSION_ID)
+  })
+
+  // The owner reads a steer as the open question's answer, so a note the app writes itself must queue.
+  it('hands back a tile note while a question is open instead of steering it', async () => {
+    setClarifyRequest({ sessionId: RUNTIME_SESSION_ID, requestId: 'q1', questions: [] })
+    const { result } = renderTileActions()
+    const ok = await act(async () => result.current.injectHiddenPrompt('background job finished'))
+    clearClarifyRequest('q1', RUNTIME_SESSION_ID)
+    expect(ok).toBe(false)
+    expect(requestGatewayMock).not.toHaveBeenCalled()
   })
 
   it.each(['interrupt', 'steer'] as const)('rejects tile %s RPC failure without converting it to a queue signal', async mode => {

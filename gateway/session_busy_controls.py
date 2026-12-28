@@ -351,6 +351,11 @@ async def correct(connection, ref, params, *, verb):
         return {'voice_stopped': True}
     authority = connection.authority
     generation = params['execution_generation']
+    # Text cannot reach the agent while it waits on a question, so it is that question's answer.
+    from gateway.session_clarify_typed import answer_waiting
+    if attachments is None and answer_waiting(connection, ref, generation, params['text']):
+        return {'status': {'steer': 'queued', 'redirect': 'redirected'}[verb], 'text': params['text'],
+                'execution_generation': generation, 'authority_epoch': authority.epoch}
     from gateway.session_control_actions import has_running_goal, pause_interrupted_goal
     yield_goal = verb == 'steer' and not voice and await asyncio.to_thread(has_running_goal, authority, ref)
     delivered_text = params['text']

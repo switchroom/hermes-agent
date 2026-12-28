@@ -323,6 +323,20 @@
       ]
     },
     {
+      "id": "typed-clarify-reply",
+      "reason": "A message a person types in an app answers the clarify question the chat is waiting on, as it already does in Telegram and Slack, instead of waiting behind it until the timeout (the mobile app can lose the card on a reconnect).",
+      "exit": "Nous issue 145101 is fixed for `prompt.submit`, `session.steer` and `session.redirect` on the session owner.",
+      "upstream": "https://github.com/NousResearch/hermes-agent/issues/145101",
+      "paths": [
+        "apps/desktop/src/app/chat/session-tile-actions.ts",
+        "apps/desktop/src/app/session/hooks/use-prompt-actions/index.ts",
+        "gateway/session_busy_controls.py",
+        "gateway/session_clarify_typed.py",
+        "gateway/session_controls.py",
+        "tests/gateway/test_fork_typed_clarify_reply.py"
+      ]
+    },
+    {
       "id": "no-behaviour-difference",
       "reason": "No behaviour difference: a type-checking-only method stub that does not exist at run time.",
       "exit": "Restore to Nous at the next sync.",
