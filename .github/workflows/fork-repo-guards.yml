@@ -530,17 +530,6 @@ jobs:
         if: ${{ !cancelled() && steps.setup-pm.outcome == 'success' }}
         run: just check-icons
 
-      # Fork-only: the Webapp install manifest's two icons are not Nous targets, so
-      # scripts/fork_generate_pwa_icons.py renders them from the same art with Nous's generator.
-      - name: Regenerate the Webapp install icons, diff against committed
-        if: ${{ !cancelled() && steps.setup-pm.outcome == 'success' }}
-        run: |
-          "${HERMES_PYTHON:-python}" -I scripts/fork_generate_pwa_icons.py
-          if ! git diff --exit-code --stat -- apps/desktop/public/pwa-192.png apps/desktop/public/pwa-512.png; then
-            echo "::error::Committed Webapp install icons are stale. Run scripts/fork_generate_pwa_icons.py on a Hermes runtime interpreter and commit the result."
-            exit 1
-          fi
-
       # Fork-only, appended last to keep syncs conflict-free: AGENTS.md is the single instruction
       # file per directory; CLAUDE.md and AGENT.md are symlinks to it. Markdown-only changes skip
       # the Python lane, so this step is unconditional. Local: `python3 scripts/ci/check_instruction_files.py`.

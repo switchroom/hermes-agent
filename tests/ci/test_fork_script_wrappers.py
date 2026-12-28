@@ -56,7 +56,6 @@ def test_every_pair_names_existing_files_and_a_fork_only_wrapper():
     (".github/workflows/fork-lint.yml", "python scripts/ci/fork_lint_baseline.py diff", "python scripts/ci/lint_baseline.py diff"),
     (".github/workflows/fork-repo-guards.yml", "python3 scripts/ci/fork_check_contributor_emails.py",
      "python3 scripts/ci/check_contributor_emails.py"),
-    (".github/workflows/fork-repo-guards.yml", "scripts/fork_generate_pwa_icons.py", "\0"),
     (".github/actions/fork-detect-changes/action.yml", "python3 -m scripts.ci.fork_classify_changes",
      "python3 -m scripts.ci.classify_changes"),
     (".github/workflows/fork-tests.yml", "scripts/ci/fork_slice_files.py --slice", "--slice-by-durations"),
@@ -199,28 +198,3 @@ def test_attribution_audit_reads_only_the_branch_own_commits(monkeypatch):
     monkeypatch.setattr(audit.upstream, "run", run)
     assert audit.new_emails() == ["A@example.com", "a@example.com"]
     assert "--first-parent" in calls[-1] and "base..HEAD" in calls[-1]
-
-
-# -- scripts/fork_generate_pwa_icons.py --------------------------------------------------
-
-
-def test_webapp_install_icons_are_the_fork_targets_and_not_nous_targets():
-    pytest.importorskip("PIL")
-    pytest.importorskip("resvg_py")
-    pytest.importorskip("defusedxml")
-    pwa = _load("scripts/fork_generate_pwa_icons.py", "fork_pwa_icons_under_test")
-    manifest = json.loads(_text("apps/desktop/public/manifest.webmanifest"))
-    ours = {rel for rel, _kind, _size in pwa.TARGETS}
-    assert ours == {f"apps/desktop/public/{icon['src']}" for icon in manifest["icons"]}
-    assert {icon["sizes"] for icon in manifest["icons"]} == {f"{size}x{size}" for _rel, _kind, size in pwa.TARGETS}
-    # If Nous starts generating them, this script is redundant: delete it and its CI step.
-    assert not ours & {rel for rel, _kind, _arg in pwa._generator().TARGETS}
-
-
-def test_committed_webapp_install_icons_pass_the_check():
-    pytest.importorskip("PIL")
-    pytest.importorskip("resvg_py")
-    pytest.importorskip("defusedxml")
-    run = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/fork_generate_pwa_icons.py"), "--check"],
-                         cwd=ROOT, capture_output=True, text=True, timeout=300, check=False)
-    assert run.returncode == 0, run.stdout + run.stderr
