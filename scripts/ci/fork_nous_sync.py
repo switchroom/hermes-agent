@@ -269,7 +269,7 @@ def label_required_files(cwd, base, head):
         if lines is None:
             raise RuntimeError("git could not list the merge's files")
         files = classifier.changed_paths(lines)
-        lanes = classifier.classify(files, fork=True, root=Path(cwd))
+        lanes = classifier.classify(files, fork=True)
         reviewed = review.ci_review_files(files)
         flags = {lane: str(on).lower() for lane, on in lanes.items()}
         flags["ci_review_files"] = json.dumps(reviewed)

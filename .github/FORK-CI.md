@@ -15,9 +15,8 @@ with `python3 scripts/ci/disable_fork_upstream_workflows.py` (needs `gh` admin).
 | `workflows/fork-agent-image.yml` | Build, scan, gate, publish and attest the Agent image. The merge queue builds and scans it; the push promotes that digest (`scripts/ci/fork_image_prebuild.py`). |
 | `workflows/fork-agent-image-cache.yml` | Refreshes main's Docker layer cache for the queue build; publishes nothing. |
 | `workflows/release-handoff.yml` | Opens the Fleet pin PR from the published manifest; a 10-minute catch-up re-runs a handoff that gave up. |
-| `workflows/review-labels.yml`, `installer-tests.yml`, `test-durations-merge.yml` | Fork review gate, installer tests, duration cache merge. |
+| `workflows/review-labels.yml`, `test-durations-merge.yml` | Fork review gate, duration cache merge. |
 | `scripts/ci/ci_policy.py`, `fork_push_reuse.py`, ... | Selection policy and the merge-queue proof lookup. |
-| `scripts/ci/fork_queue_reuse.py` | Merge-queue runs skip the Python test lane when the identical tree already passed it. |
 | `scripts/ci/upstream_ancestry_guard.py` | `Nous upstream ancestry` job: a queue entry that would squash a Nous sync fails (commit graph only; the hard gate), and main, nightly and dispatch runs alert (never fail) when the latest sync's upstream commit is not an ancestor. Syncs must land as true merges: queue method MERGE. |
 | `scripts/ci/fork_nous_edit_ratchet.py` | Step in `fork-repo-guards.yml` (PRs): fails when the PR raises the number of edited Nous product files (modified or deleted against the merge base with NousResearch main; tests, contributors, doc folders, top-level and README/AGENTS-type Markdown and lockfiles excluded; skills count), unless the PR body names a Nous issue or PR (`NousResearch/hermes-agent#<n>`). Edit the body and re-run the job. A Nous sync moves the merge base and is not compared. |
 
@@ -62,20 +61,6 @@ it still gates publication on the exact-SHA push run's `Image required checks pa
 pinned `verify-exact-main-ci.py`, so provenance stays bound to the main SHA. Nothing in the
 build, scan, attestation or publish steps changed.
 
-Queue runs skip one lane on the same kind of proof. A queue commit whose tree is byte-identical to a
-tree that already passed the Python tests does not run the sixteen shards again
-(`fork_queue_reuse.py`, about 9 minutes instead of 21 to 24, and about 230 runner-minutes less). The
-proof is the PR's own run when main has not moved since it ran, or an earlier queue run of the same
-tree. It must be a recent green same-repository run of `fork-ci.yml`; the commit it tested (the one
-GitHub loaded its reusable workflows from) must have exactly the queue commit's tree; every test shard
-and both aggregate jobs must be green; and a queue entry that changes `.github/` never reuses a PR
-run. Lint, JS, catalog, remote-backend, guard and ancestry jobs still run in the queue. The push that
-follows looks the same proof up again before it reuses the queue run. Main has to stand still between
-the PR's run and its queue entry for the trees to match. Replayed over 20 December, when main moved
-under most PRs, 2 of 13 queue runs would have reused. The four entries queued alone on 19 and 20
-December all had the PR's tree; three changed nothing under `.github/` (the fourth was a Nous sync,
-which always runs in full).
-
 The image is built in the merge queue, beside the queue's Fork CI (`queue-build` in
 `fork-agent-image.yml`). It pushes a candidate tag only after the queue CI proof of its exact
 commit; on the push, `promote` tags, attests and hands off that digest instead of building again.
@@ -110,7 +95,7 @@ upstream file stays byte-identical to Nous, so a Nous sync cannot conflict in it
 
 | Upstream file (untouched) | Fork copy (what runs here) | What the copy carries |
 |---|---|---|
-| `workflows/tests.yml` | `workflows/fork-tests.yml` | Hosted runners, 16 slices, duration-cache slicing, upgrade partitions, nightly cache refresh, one quiet re-run of a failed slice's failing files (`scripts/ci/fork_rerun_failed_tests.py`). |
+| `workflows/tests.yml` | `workflows/fork-tests.yml` | Hosted runners, 16 slices, duration-cache slicing, nightly cache refresh, one quiet re-run of a failed slice's failing files (`scripts/ci/fork_rerun_failed_tests.py`). |
 | `workflows/js-tests.yml` | `workflows/fork-js-tests.yml` | `checks` + three `ui` shards on 4-core runners, two-process cap, Nous-sync lint base. |
 | `workflows/lint.yml` | `workflows/fork-lint.yml` | Hosted runner; the ratchet runs `python scripts/check` with `CI_PR_HEAD_REPOSITORY`. |
 | `workflows/repo-guards.yml` | `workflows/fork-repo-guards.yml` | Hosted runner, `critical_findings` output for the review gate, install-hook scan, instruction-file guard. |
@@ -130,17 +115,3 @@ Job ids and job names in a copy must stay the same as upstream's: check names ar
 fork until it is ported to the copy. The sync reports the copies to look at
 (`fork_copies_to_review` in the result and a line in the sync PR body). It is a follow-up, never a
 blocker.
-
-## Superseded merge-queue runs
-
-When the queue drops or rebuilds an entry it starts a new `merge_group` run for each rebuilt entry
-and leaves the old run going to the end, holding its hosted runners. On 20 Dec (Melbourne) such
-runs kept going for about 860 runner-minutes after their entry was rebuilt, while the rebuilt
-entries waited for runners. A `concurrency` group cannot be keyed on the PR number (Actions
-expressions cannot cut it out of `gh-readonly-queue/<base>/pr-<N>-<sha>`), so the first step of
-`detect` does it through the API: `scripts/ci/fork_queue_supersede.py` cancels the older unfinished
-`merge_group` runs of `fork-ci.yml` for the same base and PR on another commit. Push, release,
-nightly, dispatch and PR runs are never touched. A cancelled run cannot pass: its gate fails on the
-cancelled jobs and `fork_push_reuse.py` accepts only a completed `success` run. The step is
-advisory (`continue-on-error`). An entry that leaves the queue and is not rebuilt keeps its run
-until the PR is queued again.

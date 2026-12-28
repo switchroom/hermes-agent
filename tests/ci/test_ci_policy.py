@@ -77,9 +77,6 @@ def test_selection_uses_boolean_values_and_fork_scope() -> None:
             "python",
             "python_prod",
             "frontend",
-            "os_tests",
-            "installer",
-            "bootstrap",
             "uv_lock",
             "ci_review",
             "mcp_catalog",
@@ -87,34 +84,22 @@ def test_selection_uses_boolean_values_and_fork_scope() -> None:
             "deps",
             "npm_lock",
             "docker_meta",
-            "rust",
-            "site",
         )
     }
     selected = _mod.selected_jobs(lanes, "switchroom/hermes-agent", "pull_request")
     assert selected["tests"] is False
-    assert selected["tests-os"] is False
-    assert selected["installer-tests"] is False
     assert selected["repo-guards"] is True
     lanes["python"] = "true"
-    lanes["os_tests"] = "true"
-    assert (
-        _mod.selected_jobs(lanes, "switchroom/hermes-agent", "pull_request")[
-            "tests-os"
-        ]
-        is False
-    )
+    assert _mod.selected_jobs(lanes, "switchroom/hermes-agent", "pull_request")["tests"] is True
 
 
 @pytest.mark.parametrize("repository", ["switchroom/hermes-agent", "NousResearch/hermes-agent"])
 @pytest.mark.parametrize("event", ["pull_request", "push"])
-@pytest.mark.parametrize("release", [False, True])
 @pytest.mark.parametrize("catalog", [False, True])
-def test_catalog_lane_uses_shared_selection(repository, event, release, catalog) -> None:
+def test_catalog_lane_uses_shared_selection(repository, event, catalog) -> None:
     selected = _mod.selected_jobs(
-        {"catalog": str(catalog).lower()}, repository, event, release=release)
+        {"catalog": str(catalog).lower()}, repository, event)
     assert selected.get("catalog-tests") is catalog
-    assert _mod.image_selected_jobs(selected).get("catalog-tests") is catalog
     import yaml
 
     jobs = yaml.safe_load((_PATH.parents[2] / ".github/workflows/fork-ci.yml").read_text(encoding="utf-8-sig"))["jobs"]
@@ -122,13 +107,10 @@ def test_catalog_lane_uses_shared_selection(repository, event, release, catalog)
 
 
 @pytest.mark.parametrize("catalog", [False, True])
-@pytest.mark.parametrize("image", [False, True])
 @pytest.mark.parametrize("result", ["success", "skipped", "failure", "cancelled", "missing", None])
-def test_catalog_gate_requires_explicit_applicable_result(catalog, image, result) -> None:
+def test_catalog_gate_requires_explicit_applicable_result(catalog, result) -> None:
     selected = _mod.selected_jobs(
         {"catalog": str(catalog).lower()}, "switchroom/hermes-agent", "push")
-    if image:
-        selected = _mod.image_selected_jobs(selected)
     needs = {name: {"result": "success" if required else "skipped"}
              for name, required in selected.items()}
     if result is not None:
@@ -150,77 +132,10 @@ def test_selection_covers_each_orchestrator_prerequisite() -> None:
     assert set(selected) == expected == set(jobs["all-checks-pass"]["needs"])
 
 
-def test_image_gate_keeps_runtime_failures_and_excludes_only_other_surfaces() -> None:
-    import yaml
-
-    jobs = yaml.safe_load((_PATH.parents[2] / ".github/workflows/fork-ci.yml").read_text())["jobs"]
-    selected = {name: True for name in jobs["all-checks-pass"]["needs"]}
-    image = _mod.image_selected_jobs(selected)
-    assert set(image) == set(jobs["image-checks-pass"]["needs"])
-    assert set(selected) - set(image) == {
-        "native-install-tests",
-        "tests-os", "installer-tests", "rust-tests", "bootstrap-installer",
-        "e2e-desktop-core", "e2e-desktop-update", "docs-site",
-    }
-    assert image["repo-guards"] is True
-    needs = {name: {"result": "success"} for name in image}
-    assert not _mod.evaluate_needs(needs, image).failed
-    for name in image:
-        for result in ("failure", "cancelled", "skipped", "missing"):
-            broken = {**needs, name: {"result": result}}
-            assert _mod.evaluate_needs(broken, image).failed == [name]
-    # New lanes are required unless explicitly classified as another surface.
-    expanded = _mod.image_selected_jobs({**selected, "new-runtime-check": True})
-    assert _mod.evaluate_needs(needs, expanded).failed == ["new-runtime-check"]
-
-
-def test_upgrade_applicability_reaches_real_upgrade_suite() -> None:
-    yaml = pytest.importorskip("hermes_yaml")
-    ci = yaml.safe_load((_PATH.parents[2] / ".github/workflows/fork-ci.yml").read_text())
-    tests = yaml.safe_load(
-        (_PATH.parents[2] / ".github/workflows/fork-tests.yml").read_text()
-    )
-    assert (
-        ci["jobs"]["tests"]["with"]["upgrade"]
-        == "${{ github.repository != 'switchroom/hermes-agent' && needs.detect.outputs.upgrade == 'true' }}"
-    )
-    assert (
-        ci["jobs"]["tests"]["with"]["e2e"]
-        == "${{ github.repository != 'switchroom/hermes-agent' && needs.detect.outputs.e2e == 'true' }}"
-    )
-    assert tests[True]["workflow_call"]["inputs"]["upgrade"]["default"] is True
-    assert tests["jobs"]["e2e-upgrade-plan"]["if"] == "inputs.upgrade"
-    assert tests["jobs"]["e2e-upgrade"]["if"] == "inputs.upgrade"
-    # No duplicate units/E2E in the native call; both partitions are required
-    # for ordinary fork source merges, while releases retain the combined run.
-    native = ci["jobs"]["native-install-tests"]
-    assert native["with"] == {"commit": "${{ inputs.commit }}", "unit": False, "e2e": False, "upgrade": True, "upgrade_partition": "native"}
-    assert native["if"] == "${{ fromJSON(needs.detect.outputs.selected_jobs).native-install-tests }}"
-    assert ci["jobs"]["tests"]["with"]["upgrade_partition"] == "${{ github.repository == 'switchroom/hermes-agent' && inputs.release != true && 'runtime' || 'all' }}"
-    assert tests[True]["workflow_call"]["inputs"]["unit"]["default"] is True
-    assert tests[True]["workflow_call"]["inputs"]["upgrade_partition"]["default"] == "all"
-    assert tests["jobs"]["test"]["if"] == "inputs.unit"
-    assert "inputs.upgrade_partition" in tests["concurrency"]["group"]
-    lanes = {"python": "true", "upgrade": "true"}
-    for repo, release, expected in (("switchroom/hermes-agent", False, False),
-                                    ("switchroom/hermes-agent", True, False),
-                                    ("NousResearch/hermes-agent", False, False)):
-        selected = _mod.selected_jobs(lanes, repo, "push", release=release)
-        assert selected["native-install-tests"] is expected
-        needs = {name: {"result": "success" if required else "skipped"} for name, required in selected.items()}
-        assert not _mod.evaluate_needs(needs, selected).failed
-        if expected:
-            needs["native-install-tests"]["result"] = "failure"
-            assert _mod.evaluate_needs(needs, selected).failed == ["native-install-tests"]
-
-
-@pytest.mark.parametrize("image", [False, True])
 @pytest.mark.parametrize("result", ["success", "skipped", "failure", "cancelled", None])
-def test_review_label_gate_uses_critical_finding_result(image, result) -> None:
+def test_review_label_gate_uses_critical_finding_result(result) -> None:
     needs = {} if result is None else {"review-labels": {"result": result}}
     selected = {"review-labels": False}
-    if image:
-        selected = _mod.image_selected_jobs(selected)
     expected = [] if result in {"success", "skipped"} else ["review-labels"]
     assert _mod.evaluate_needs(needs, selected).failed == expected
     critical_expected = [] if result == "success" else ["review-labels"]
@@ -236,19 +151,14 @@ def test_critical_findings_require_review_even_when_selection_omits_it() -> None
 
 @pytest.mark.parametrize("repository", [_mod.FORK, "NousResearch/hermes-agent"])
 @pytest.mark.parametrize("event", ["pull_request", "push"])
-@pytest.mark.parametrize("release", [False, True])
-def test_repo_guards_are_always_selected_for_source_and_image(repository, event, release) -> None:
-    selected = _mod.selected_jobs({}, repository, event, release=release)
+def test_repo_guards_are_always_selected_for_source_and_image(repository, event) -> None:
+    selected = _mod.selected_jobs({}, repository, event)
     assert selected["repo-guards"] is True
-    assert _mod.image_selected_jobs(selected)["repo-guards"] is True
 
 
-@pytest.mark.parametrize("image", [False, True])
 @pytest.mark.parametrize("result", ["success", "skipped", "failure", "cancelled", "missing", None])
-def test_repo_guards_fail_closed_when_missing_or_skipped(image, result) -> None:
+def test_repo_guards_fail_closed_when_missing_or_skipped(result) -> None:
     selected = _mod.selected_jobs({}, _mod.FORK, "pull_request")
-    if image:
-        selected = _mod.image_selected_jobs(selected)
     needs = {name: {"result": "success" if required else "skipped"}
              for name, required in selected.items()}
     if result is None:
@@ -267,7 +177,13 @@ def test_repo_guards_fail_closed_when_missing_or_skipped(image, result) -> None:
 def test_fork_osv_scanner_remains_dependency_scoped(lanes, expected) -> None:
     selected = _mod.selected_jobs(lanes, _mod.FORK, "pull_request")
     assert selected["osv-scanner"] is expected
-    assert _mod.image_selected_jobs(selected)["osv-scanner"] is expected
+
+
+def test_both_gates_require_the_same_jobs() -> None:
+    import yaml
+
+    jobs = yaml.safe_load((_PATH.parents[2] / ".github/workflows/fork-ci.yml").read_text(encoding="utf-8-sig"))["jobs"]
+    assert set(jobs["image-checks-pass"]["needs"]) == set(jobs["all-checks-pass"]["needs"])
 
 
 def test_both_gates_consume_consolidated_critical_findings() -> None:
@@ -300,10 +216,9 @@ def test_policy_file_runs_as_the_aggregate_job_entrypoint(tmp_path: Path) -> Non
     assert output_path.read_text(encoding="utf-8") == 'needs-json={"tests":"success"}\n'
 
 
-@pytest.mark.parametrize("image", [False, True])
-def test_aggregate_entrypoint_refuses_skipped_review_for_critical_findings(image) -> None:
+def test_aggregate_entrypoint_refuses_skipped_review_for_critical_findings() -> None:
     result = subprocess.run(
-        [sys.executable, str(_PATH), *(["--image"] if image else [])],
+        [sys.executable, str(_PATH)],
         input=json.dumps({"repo-guards": {"result": "success"},
                           "review-labels": {"result": "skipped"}}),
         text=True,
@@ -314,25 +229,6 @@ def test_aggregate_entrypoint_refuses_skipped_review_for_critical_findings(image
     )
     assert result.returncode == 1
     assert "job(s) did not pass: review-labels" in result.stdout
-
-
-def test_fork_sync_does_not_select_unshipped_surfaces() -> None:
-    lanes = {key: "true" for key in (
-        "python", "python_prod", "frontend", "os_tests", "installer", "bootstrap",
-        "rust", "site", "upgrade", "e2e", "e2e_upgrade",
-        "uv_lock", "npm_lock", "scan", "deps", "docker_meta", "ci_review",
-    )}
-    selected = _mod.selected_jobs(lanes, "switchroom/hermes-agent", "push", release=True)
-    for job in (
-        "native-install-tests", "tests-os", "installer-tests", "rust-tests",
-        "bootstrap-installer", "e2e-desktop-core", "e2e-desktop-update",
-        "docs-site",
-    ):
-        assert selected[job] is False
-    assert selected["tests"] is True
-    assert selected["lint"] is True
-    assert selected["js-tests"] is True
-    assert selected["repo-guards"] is True
 
 
 def test_disabled_upstream_workflows_are_not_fork_selected_calls() -> None:
@@ -366,7 +262,7 @@ def test_workflow_selection_output_is_boolean_json(tmp_path: Path) -> None:
         env={
             **os.environ,
             "GITHUB_OUTPUT": str(output_path),
-            "LANES": '{"python":"false","python_prod":"true","frontend":"false","upgrade":"false"}',
+            "LANES": '{"python":"false","python_prod":"true","frontend":"false"}',
             "REPO": "switchroom/hermes-agent",
             "EVENT_NAME": "pull_request",
         },
@@ -375,10 +271,6 @@ def test_workflow_selection_output_is_boolean_json(tmp_path: Path) -> None:
     assert result.stdout.strip() == line
     selected = json.loads(line.removeprefix("selected_jobs="))
     assert selected["tests"] is False
-    assert selected["e2e-desktop-core"] is False
-    assert selected["e2e-desktop-update"] is False
-    assert selected["native-install-tests"] is False
-    assert selected["tests-os"] is False
 
 
 @pytest.mark.parametrize(
@@ -464,7 +356,7 @@ def test_ci_script_edits_are_not_an_unknown_file_list(files, same_repo_label, cr
     review_files = importlib.import_module("scripts.ci.fork_review_files").ci_review_files
     lanes = {k: str(v).lower() for k, v in classify(files, fork=True).items()}
     lanes["ci_review_files"] = json.dumps(review_files(files))
-    assert lanes["python"] == "true" and lanes["os_tests"] == "true"
+    assert lanes["python"] == "true"
 
     def label(head: str) -> bool:
         return _mod.selected_jobs(lanes, _mod.FORK, "pull_request", head_repository=head)["review-labels"]
@@ -491,7 +383,7 @@ def test_upstream_ancestry_guard_runs_where_fork_commits_land(repository, event,
 
 
 def test_reused_main_push_still_checks_upstream_ancestry() -> None:
-    selected = _mod.image_selected_jobs(_mod.selected_jobs({}, _mod.FORK, "push", reused=True))
+    selected = _mod.selected_jobs({}, _mod.FORK, "push", reused=True)
     assert selected["upstream-ancestry"] is True
     needs = {name: {"result": "success" if on else "skipped"} for name, on in selected.items()}
     assert not _mod.evaluate_needs(needs, selected).failed

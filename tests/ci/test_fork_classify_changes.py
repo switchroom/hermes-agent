@@ -1,7 +1,7 @@
 """Fork-only: the fork's change classifier (scripts/ci/fork_classify_changes.py).
 
 Nous's classifier and its tests (tests/ci/test_classify_changes.py) are byte-identical to Nous.
-The fork runs a wrapper that keeps every Nous lane and adds the lanes only the fork reads; these
+The fork runs a wrapper that keeps every Nous lane and adds the review lanes only the fork reads; these
 tests hold the wrapper to that, and rerun Nous's wiring invariants on the fork's own workflows.
 """
 from __future__ import annotations
@@ -21,24 +21,10 @@ from scripts.ci import fork_classify_changes as fork
 from tests.ci import test_classify_changes as nous_tests
 
 _REPO = Path(__file__).resolve().parents[2]
-FORK_LANES = ("mcp_catalog", "ci_review", "installer", "os_tests", "upgrade")
+FORK_LANES = ("mcp_catalog", "ci_review")
 
-# Changed files -> the fork lanes they turn on besides ``upgrade`` (always on without the fork policy).
+# Changed files -> the fork lanes they turn on.
 FORK_LANE_CASES = {
-    ('plugins/platforms/whatsapp/adapter.py',): ('os_tests',),
-    ('pyproject.toml',): ('os_tests',),
-    ('uv.lock',): ('os_tests',),
-    ('tests/agent/test_foo.py',): ('os_tests',),
-    ('scripts/install.ps1',): ('installer', 'os_tests'),
-    ('scripts/tests/test-install-ps1-longpath.ps1',): ('installer', 'os_tests'),
-    ('tests/scripts/install/test_install_ps1_managed_python_provenance.py',): ('os_tests',),
-    ('scripts/desktop-update/windows.ps1',): ('os_tests',),
-    ('scripts/desktop-update/ui.html',): ('os_tests',),
-    ('tests/scripts/desktop_update/test_desktop_update_windows_progress.py',): ('os_tests',),
-    ('apps/desktop/electron/updater-process.ts',): ('os_tests',),
-    ('tests/conftest.py',): ('os_tests',),
-    ('tests/_fixtures/platform_gating.py',): ('os_tests',),
-    ('tests/agent/test_foo.py', 'agent/x.py'): ('os_tests',),
     ('evil.pth',): ('ci_review',),
     ('apps/desktop/oxlint.config.ts',): ('ci_review',),
     ('oxlint.config.shared.mts',): ('ci_review',),
@@ -47,20 +33,7 @@ FORK_LANE_CASES = {
     ('apps/shared/oxlint.config.ts',): ('ci_review',),
     ('apps/bootstrap-installer/oxlint.config.ts',): ('ci_review',),
     ('.oxfmtrc.json',): ('ci_review',),
-    ('terminal_backends/ssh.py',): ('os_tests',),
-    ('terminal_backends/docker.py',): ('os_tests',),
-    ('tests/e2e/core/sqlite/test_torture.py',): ('os_tests',),
-    ('tests/e2e/core/upgrade/pm/test_pm_lifecycle.py',): ('os_tests',),
-    ('hermes_cli/update_cmd_git.py',): ('os_tests',),
-    ('pm/environments.py',): ('os_tests',),
-    ('hermes_platform/host/facts.py',): ('os_tests',),
-    ('hermes_cli/main_desktop.py',): ('os_tests',),
-    ('hermes_cli/windows_ssh_runtime.py',): ('os_tests',),
-    ('scripts/windows-build-deps.ps1',): ('os_tests',),
-    ('scripts/build/windows-deps.ps1',): ('os_tests',),
-    ('hermes_cli/desktop_update_verify.py',): ('os_tests',),
-    ('apps/desktop/electron/handoff-result.ts',): ('os_tests',),
-    ('tests/docker/test_image_smoke.py',): ('os_tests',),
+    ('scripts/install.ps1',): (),
 }
 
 
@@ -80,7 +53,7 @@ def test_every_nous_lane_is_exactly_what_nous_decides(files, expected):
 @pytest.mark.parametrize("files,on", FORK_LANE_CASES.items(), ids=[" ".join(f) for f in FORK_LANE_CASES])
 def test_fork_lanes_follow_their_paths(files, on):
     lanes = fork.classify(list(files))
-    assert {lane for lane in FORK_LANES if lanes[lane]} == {*on, "upgrade"}
+    assert {lane for lane in FORK_LANES if lanes[lane]} == set(on)
 
 
 @pytest.mark.parametrize("files", [[], ["", "  "], [".github/workflows/typecheck.yml"],
@@ -89,7 +62,7 @@ def test_no_diff_or_a_ci_definition_runs_every_fork_lane_but_the_catalog_review(
     assert all(nous.classify(files).values()), "not one of Nous's run-everything cases any more"
     lanes = fork.classify(files)
     assert {lane: lanes[lane] for lane in FORK_LANES} == {
-        "mcp_catalog": False, "ci_review": True, "installer": True, "os_tests": True, "upgrade": True}
+        "mcp_catalog": False, "ci_review": True}
 
 
 @pytest.mark.parametrize("files", [["README.md"], ["gateway/run.py"], ["apps/desktop/src/app.tsx"]])
@@ -97,54 +70,6 @@ def test_run_e2e_label_reaches_nous_slow_lanes_through_the_wrapper(files):
     labelled = fork.classify(files, run_e2e=True)
     assert all(labelled[lane] for lane in nous_tests.SLOW_LANES)
     assert {k: labelled[k] for k in FORK_LANES} == {k: fork.classify(files)[k] for k in FORK_LANES}
-
-
-@pytest.mark.parametrize("spec", ["windows", "macos", "posix", "any", "not linux"])
-def test_modern_platform_marker_keeps_native_lanes(tmp_path: Path, spec: str) -> None:
-    path = tmp_path / "tests" / "agent" / "test_runtime.py"
-    path.parent.mkdir(parents=True)
-    path.write_text(f'import pytest\n@pytest.mark.platforms("{spec}")\ndef test_runtime(): pass\n')
-    assert fork.classify(["tests/agent/test_runtime.py"], fork=True, root=tmp_path)["os_tests"]
-
-
-@pytest.mark.parametrize("path", [
-    "hermes_cli/update_cmd.py", "hermes_cli/update_runtime.py",
-    "pm/workspace.py", "tools/environments/local.py",
-    "hermes_cli/_launchers.py", "scripts/build/launcher_wrapper.py",
-])
-def test_shared_update_and_runtime_paths_keep_native_lanes(path: str) -> None:
-    assert fork.classify([path], fork=True)["os_tests"]
-
-
-@pytest.mark.parametrize("path", [
-    "gateway/platforms/telegram.py", "plugins/kanban/commands.py",
-    "tests/agent/test_skill_bundles.py",
-])
-def test_known_backend_only_change_omits_fork_upgrade(path: str) -> None:
-    lanes = fork.classify([path], fork=True)
-    assert lanes["python"]
-    assert not lanes["upgrade"]
-
-
-@pytest.mark.parametrize("path", [
-    "hermes_cli/update_cmd.py", "scripts/install.sh", "pm/workspace.py",
-    "tools/environments/local.py", "pyproject.toml", "uv.lock",
-    "tests/conftest.py", ".github/workflows/tests.yml", "Makefile",
-])
-def test_shared_or_unknown_change_keeps_fork_upgrade(path: str) -> None:
-    assert fork.classify([path], fork=True)["upgrade"]
-
-
-def test_unrelated_backend_file_cannot_hide_an_installer_change() -> None:
-    lanes = fork.classify(["gateway/platforms/telegram.py", "scripts/install.sh"], fork=True)
-    assert lanes["upgrade"] and lanes["bootstrap"] and lanes["python"]
-
-
-@pytest.mark.parametrize("path", ["scripts/ci/classify_changes.py", "scripts/ci/fork_classify_changes.py"])
-def test_fork_ci_selection_plumbing_rearms_native_and_installer_lanes(path: str) -> None:
-    lanes = fork.classify([path], fork=True)
-    assert lanes["python"] and lanes["os_tests"]
-    assert lanes["installer"] and lanes["bootstrap"] and lanes["upgrade"]
 
 
 def test_an_instruction_file_runs_python_under_the_fork_policy_only() -> None:
@@ -174,11 +99,6 @@ def test_main_prints_every_lane_and_the_review_file_list(monkeypatch, capsys):
     assert {k: v for k, v in out.items() if k != "ci_review_files"} == {
         k: str(v).lower() for k, v in lanes.items()}
     assert json.loads(out["ci_review_files"]) == ["evil.pth"]
-
-
-def test_main_without_the_fork_policy_keeps_upgrade_on(monkeypatch, capsys):
-    out = _run_main(monkeypatch, capsys, "gateway/platforms/telegram.py\n", [])
-    assert out["upgrade"] == "true" and "docker" in out
 
 
 def test_every_lane_reaches_the_fork_composite_action():
@@ -227,9 +147,7 @@ def test_fork_ci_jobs_only_gate_on_detect_outputs_that_detect_declares():
 
 
 @pytest.mark.parametrize("job,called,lane", [
-    ("tests", "fork-tests.yml", "e2e_upgrade"),
-    ("tests-os", "tests-os.yml", "e2e_upgrade"),
-    ("e2e-desktop-update", "e2e-desktop-update.yml", "e2e_desktop_update"),
+    ("tests", "fork-tests.yml", "selected_jobs"),
     ("remote-backends", "fork-remote-backends.yml", "remote_backends"),
     ("catalog-tests", "fork-catalog-tests.yml", "catalog"),
 ])

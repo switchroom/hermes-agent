@@ -12,14 +12,6 @@ from typing import Mapping
 
 FORK = "switchroom/hermes-agent"
 
-# These products are not shipped in the fork's Linux runtime image. All other
-# selected lanes, including Python/runtime E2E and bundled web/TUI JS, still gate it.
-_NON_IMAGE_JOBS = frozenset({
-    "native-install-tests",
-    "tests-os", "installer-tests", "rust-tests", "bootstrap-installer",
-    "e2e-desktop", "e2e-desktop-core", "e2e-desktop-update", "docs-site",
-})
-
 _FORK_IMAGE_WORKFLOW = ".github/workflows/fork-agent-image.yml"
 # The final Docker stage copies the build context, including runtime Python and
 # the browser-hosted Desktop. Only known .dockerignore exclusions may skip it;
@@ -31,10 +23,6 @@ _FORK_NON_IMAGE_FILES = {
     "flake.nix", "flake.lock", ".gitignore", ".gitmodules", ".envrc",
     ".gitattributes", ".hadolint.yaml", ".mailmap",
 }
-_FORK_UPGRADE_UNRELATED_PREFIXES = (
-    "gateway/platforms/", "plugins/kanban/", "tests/agent/test_",
-    "tests/gateway/platforms/test_", "website/docs/",
-)
 
 
 _INSTRUCTION_FILES = frozenset({
@@ -74,22 +62,18 @@ def is_fork(argv: list[str] | None = None, environ: Mapping[str, str] | None = N
 
 
 def apply_fork_classification(files: list[str], lanes: Mapping[str, bool]) -> dict[str, bool]:
-    """Apply the maintained fork's image and upgrade policy to shared lanes.
+    """Apply the maintained fork's image policy to shared lanes.
 
     Shared path classification stays in classify_changes. These decisions are
     deployment policy for the fork's smaller runners and image contents.
     """
     result = dict(lanes)
-    result["upgrade"] = not files or any(
-        not path.startswith(_FORK_UPGRADE_UNRELATED_PREFIXES) for path in files
-    )
-    ci_change = any(path.startswith("scripts/ci/") for path in files)
-    if ci_change:
+    if any(path.startswith("scripts/ci/") for path in files):
         # A classifier/policy edit runs every test lane. The review gates are not test lanes:
         # ci_review stays keyed on its own files (fork_review_files), so a same-repo PR that
         # touches only scripts/ci/ is not mistaken for one whose file list is unknown.
         for lane in result:
-            if lane not in {"mcp_catalog", "ci_review", "upgrade"}:
+            if lane not in {"mcp_catalog", "ci_review"}:
                 result[lane] = True
     result["docker"] = not files or any(_fork_image_input(path) for path in files)
     return result
@@ -129,10 +113,8 @@ def _label_exempt_files(lanes: Mapping[str, str]) -> bool:
 
 
 _ALL_JOBS = (
-    "detect", "tests", "catalog-tests", "native-install-tests", "tests-os", "lint", "js-tests",
-    "installer-tests", "rust-tests", "bootstrap-installer", "e2e-desktop-core",
-    "e2e-desktop-update", "docs-site", "repo-guards", "review-labels", "osv-scanner",
-    "remote-backends", "upstream-ancestry",
+    "detect", "tests", "catalog-tests", "lint", "js-tests", "repo-guards",
+    "review-labels", "osv-scanner", "remote-backends", "upstream-ancestry",
 )
 
 # Fork only: Nous ancestry matters where a commit lands or is about to land. A PR's
@@ -141,20 +123,15 @@ _ANCESTRY_EVENTS = frozenset({"merge_group", "push", "schedule", "workflow_dispa
 
 
 def selected_jobs(
-    lanes: Mapping[str, str], repository: str, event_name: str, *, release: bool = False,
+    lanes: Mapping[str, str], repository: str, event_name: str, *,
     head_repository: str = "",
     reused: bool = False,
-    tests_reused: bool = False,
 ) -> dict[str, bool]:
     """One applicability decision consumed by both CI jobs and their gate.
 
     ``reused`` means a push to main whose exact commit already passed this
     workflow as a merge-queue run (scripts/ci/fork_push_reuse.py): every lane
     already ran on those bytes, so only the cheap always-on guards repeat.
-
-    ``tests_reused`` means a merge-queue run whose exact tree already passed the
-    Python test lane in an earlier run (scripts/ci/fork_queue_reuse.py): that
-    one lane is not repeated, every other lane runs as before.
 
     ``head_repository`` is the PR head repository. On the fork, a same-repo
     PR's CI edits no longer need the ``ci-reviewed`` label: only people with
@@ -170,11 +147,6 @@ def selected_jobs(
 
     fork = repository == FORK
     pr = event_name == "pull_request"
-    product = on("python_prod") or on("frontend")
-    # Unshipped surfaces stay upstream-owned. A full sync that turns every
-    # classifier lane true must not schedule them on the fork. ``release`` does
-    # not opt the fork back in; image publication is its own dispatch.
-    _ = release
     if reused and fork and event_name == "push":
         return {
             name: name in {"detect", "repo-guards", "upstream-ancestry"}
@@ -182,18 +154,10 @@ def selected_jobs(
         }
     return {
         "detect": True,
-        "tests": on("python") and not (tests_reused and fork and event_name == "merge_group"),
+        "tests": on("python"),
         "catalog-tests": on("catalog"),
-        "native-install-tests": False,
-        "tests-os": on("python") and not fork,
         "lint": on("python") or on("frontend"),
         "js-tests": on("frontend"),
-        "installer-tests": on("installer") and not fork,
-        "rust-tests": on("rust") and not fork,
-        "bootstrap-installer": on("bootstrap") and not fork,
-        "e2e-desktop-core": product and not fork,
-        "e2e-desktop-update": product and not fork,
-        "docs-site": on("site") and not fork,
         # One always-required job contains the repository/runtime/security guards.
         "repo-guards": True,
         "review-labels": pr and (
@@ -206,10 +170,6 @@ def selected_jobs(
         "remote-backends": on("remote_backends"),
         "upstream-ancestry": fork and event_name in _ANCESTRY_EVENTS,
     }
-
-
-def image_selected_jobs(selected: Mapping[str, bool]) -> dict[str, bool]:
-    return {name: required for name, required in selected.items() if name not in _NON_IMAGE_JOBS}
 
 
 def evaluate_needs(
@@ -244,10 +204,8 @@ def main() -> int:
         lanes = json.loads(os.environ.get("LANES", "{}"))
         selected = selected_jobs(
             lanes, os.environ.get("REPO", ""), os.environ.get("EVENT_NAME", ""),
-            release=os.environ.get("RELEASE") == "true",
             head_repository=os.environ.get("HEAD_REPO", ""),
             reused=os.environ.get("REUSED") == "true",
-            tests_reused=os.environ.get("TESTS_REUSED") == "true",
         )
         out = "selected_jobs=" + json.dumps(selected, separators=(",", ":"))
         print(out)
@@ -260,8 +218,6 @@ def main() -> int:
         selected = json.loads(os.environ.get("SELECTED_JOBS", "{}"))
     except json.JSONDecodeError:
         selected = {}
-    if "--image" in sys.argv[1:]:
-        selected = image_selected_jobs(selected)
     summary = evaluate_needs(
         needs, selected, critical_findings=os.environ.get("CRITICAL_FINDINGS") == "true"
     )

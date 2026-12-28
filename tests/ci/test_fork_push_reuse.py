@@ -12,7 +12,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from scripts.ci import ci_policy, fork_push_reuse as reuse, fork_queue_reuse
+from scripts.ci import ci_policy, fork_push_reuse as reuse
 
 REPO = "switchroom/hermes-agent"
 SHA = "a" * 40
@@ -71,9 +71,6 @@ def _api(runs: list[dict[str, Any]], jobs: list[dict[str, Any]]):
         if "/jobs" in path:
             assert f"/runs/{RUN_ID}/attempts/1/jobs" in path
             return {"jobs": jobs if "page=1" in path else []}
-        if "/git/commits/" in path:
-            # No other run proves this tree (tests/ci/test_fork_queue_reuse.py covers the ones that do).
-            raise RuntimeError("no such commit")
         raise AssertionError(path)
 
     return api
@@ -296,7 +293,7 @@ def test_the_image_gate_reads_the_fork_orchestrator_and_its_image_aggregate() ->
 
 def test_the_reuse_script_names_the_orchestrator_the_gate_reads() -> None:
     assert reuse.WORKFLOW_FILE == "fork-ci.yml" and reuse.WORKFLOW_PATH == ".github/workflows/fork-ci.yml"
-    assert set(fork_queue_reuse.AGGREGATE_JOBS) == {
+    assert set(reuse.AGGREGATE_JOBS) == {
         _wf("fork-ci.yml")["jobs"][job]["name"] for job in ("all-checks-pass", "image-checks-pass")
     }
 
@@ -331,3 +328,8 @@ def test_the_lint_baseline_is_saved_even_when_a_push_skips_the_lint_lane() -> No
     lint = (ROOT / ".github/workflows/fork-lint.yml").read_text(encoding="utf-8-sig")
     assert 'lint_baseline.py key --base-sha "$(git rev-parse HEAD)"' in lint
     assert 'lint_baseline.py key --base-sha "$(git rev-parse HEAD)"' in "\n".join(str(s.get("run", "")) for s in steps)
+
+
+def test_the_reused_test_lane_name_matches_what_the_lane_reports() -> None:
+    name = f"{_wf('fork-ci.yml')['jobs']['tests']['name']} / {_wf('fork-tests.yml')['jobs']['test']['name']}"
+    assert name == reuse.REQUIRED_LANE_PREFIXES[0]

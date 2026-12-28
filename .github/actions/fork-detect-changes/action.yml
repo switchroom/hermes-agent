@@ -75,9 +75,6 @@ outputs:
   npm_lock:
     description: Post/update the semantic JS lockfile (pnpm-lock.yaml / package-lock.json) diff PR comment.
     value: ${{ steps.classify.outputs.npm_lock }}
-  installer:
-    description: Run the PowerShell installer tests on a Windows runner.
-    value: ${{ steps.classify.outputs.installer }}
   bootstrap:
     description: Run the bootstrap installer lane (install.sh sandbox + stamp verification).
     value: ${{ steps.classify.outputs.bootstrap }}
@@ -99,12 +96,6 @@ outputs:
   ci_review_files:
     description: JSON list of CI-sensitive files changed by the pull request.
     value: ${{ steps.classify.outputs.ci_review_files }}
-  os_tests:
-    description: Run the macOS / Windows pytest lanes (fork consumes; upstream gates them on python).
-    value: ${{ steps.classify.outputs.os_tests }}
-  upgrade:
-    description: Run real install/upgrade and packaged Desktop update E2E on the fork unless paths are known backend-only.
-    value: ${{ steps.classify.outputs.upgrade }}
   remote_backends:
     description: Run the SSH and Docker terminal backends against a real sshd and Docker daemon.
     value: ${{ steps.classify.outputs.remote_backends }}
