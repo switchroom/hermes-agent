@@ -1,22 +1,11 @@
 name: Linear plugin lanes
 
-# Fork-only. Runs switchroom/switchroom's real-Agent Linear legs (its CI `runtime` matrix:
-# input 1/3..3/3, kanban 1/3..3/3, origin, native) against this PR's own Core, before merge.
-# The legs come from switchroom main (`scripts/source-ci.py legs`) and run through its
-# scripts/run-runtime-leg.sh, the script its own CI runs, with this checkout as the Agent source
-# and its commit pinned as the candidate revision.
+# Runs switchroom/switchroom's real-Agent Linear legs against this change's own Core before it
+# lands. #446 passed Fork CI and then blocked three Agent pin PRs in that repository for an hour.
+# "Linear plugin lanes pass" is a required check, so it always reports; a change that only touches
+# files the legs never load skips them.
 #
-# Why: #446 restored stock gateway.run imports in three gateway modules. Fork CI passed, and the
-# next three Agent pin PRs in switchroom/switchroom then failed `runtime (input 1/3..3/3)` for an
-# hour until that repository fixed its harness. A Core change that breaks the Linear plugin now
-# fails here instead of blocking the release at the pin PR.
-#
-# Scope: scripts/ci/fork_linear_lanes_scope.py (the import closure of the Linear lanes). A PR or
-# queue entry that changes nothing the lanes load skips the legs, and `Linear plugin lanes pass`
-# reports success in seconds. There is no path filter, so that job always reports and can be a
-# required check, on pull_request and merge_group alike.
-#
-# SECURITY: runs PR-controlled code with a read-only token. No secrets, no app credentials.
+# SECURITY: runs pull-request code with a read-only token. No secrets, no App credentials.
 
 on:
   pull_request:
@@ -42,34 +31,32 @@ jobs:
       legs: ${{ steps.switchroom.outputs.legs }}
       switchroom_commit: ${{ steps.switchroom.outputs.commit }}
     steps:
-      # Commit graph and trees only, plus the scope script: the diff needs no blobs.
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
           filter: blob:none
-          sparse-checkout: |
-            scripts/ci/
-          sparse-checkout-cone-mode: false
-      # PR: the merge commit's first parent is the base it was merged onto. Queue entry: the queue
-      # base (main), so the diff covers every entry ahead of it too. A failed fetch leaves the base
-      # unknown, and an unknown diff runs every leg.
+          sparse-checkout: .github/workflows/
+      # Skip only when every changed file is known not to reach the legs. Anything new runs them.
       - name: Decide scope
         id: scope
         env:
-          EVENT: ${{ github.event_name }}
-          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          BASE: ${{ github.event.merge_group.base_sha }}
         run: |
-          base=
-          case "$EVENT" in
-            pull_request) base=$(git rev-parse HEAD^1 2>/dev/null || true) ;;
-            merge_group)
-              if timeout 120 git fetch --no-tags --depth=1 --filter=blob:none --quiet origin "$QUEUE_BASE"; then
-                base=$QUEUE_BASE
-              fi ;;
-          esac
-          python3 scripts/ci/fork_linear_lanes_scope.py scope --event "$EVENT" --base "$base" --head HEAD \
-            | tee -a "$GITHUB_OUTPUT"
+          inert='^(\.github|apps|assets|contributors|docker|docs|evals|nix|optional-skills|plugin-catalog|skills|tests-js|ui-tui|web|website)/'
+          inert+='|^scripts/(ci/|[^/]+$)|^tests/(ci|scripts|docker)/|^[^/]+\.md$|^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|Dockerfile|justfile|flake\.(nix|lock))$'
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then BASE=$(git rev-parse HEAD^1)
+          elif [ -n "$BASE" ]; then git fetch --no-tags --depth=1 --filter=blob:none --quiet origin "$BASE"; fi
+          if [ -n "$BASE" ]; then
+            files=$(git diff --name-only --no-renames "$BASE" HEAD)
+            reach=$(grep -vE "$inert" <<<"$files" || true)
+            printf 'Files that may reach the Linear legs:\n%s\n' "${reach:-none}"
+            if [ -n "$files" ] && [ -z "$reach" ] && ! grep -Fxq .github/workflows/fork-linear-lanes.yml <<<"$files"; then
+              run=false
+            fi
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
       # switchroom main at its current head; every leg checks out this exact commit. Break glass:
       # the repository variable SWITCHROOM_LANES_REF points the lanes at another switchroom ref
       # (a fix branch or a known-good commit) while switchroom main itself is broken.
@@ -139,17 +126,7 @@ jobs:
         env:
           LANE: ${{ matrix.lane }}
           SHARD: ${{ matrix.shard }}
-          LINEAR_QUARANTINE_RETRIES: ${{ runner.temp }}/quarantine-retries.jsonl
         run: scripts/run-runtime-leg.sh "$LANE" "$SHARD" "$GITHUB_WORKSPACE/agent-source"
-      - name: Keep retried quarantine ids
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: quarantine-retries-${{ matrix.lane }}-${{ strategy.job-index }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/quarantine-retries.jsonl
-          if-no-files-found: ignore
-          retention-days: 30
 
   pass:
     name: Linear plugin lanes pass
@@ -163,16 +140,9 @@ jobs:
           SCOPE: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
           LEGS: ${{ needs.leg.result }}
-          SWITCHROOM_REF: ${{ vars.SWITCHROOM_LANES_REF || 'main' }}
-          SWITCHROOM_COMMIT: ${{ needs.scope.outputs.switchroom_commit }}
         run: |
           echo "scope=$SCOPE run=$RUN legs=$LEGS"
-          [[ "$SCOPE" == success ]] || { echo "::error::Linear lanes scope did not succeed ($SCOPE)"; exit 1; }
-          case "$RUN" in
-            true)
-              echo "::notice::Linear lanes ran switchroom/switchroom $SWITCHROOM_REF at $SWITCHROOM_COMMIT: $LEGS"
-              [[ "$LEGS" == success ]] || { echo "::error::A Linear lane did not pass ($LEGS)"; exit 1; } ;;
-            false) [[ "$LEGS" == skipped ]] || { echo "::error::Out of scope, yet the legs ran ($LEGS)"; exit 1; }
-                   echo "::notice::No change to the Core the Linear lanes load; legs skipped." ;;
-            *) echo "::error::Linear lanes scope gave no decision ($RUN)"; exit 1 ;;
+          case "$SCOPE/$RUN/$LEGS" in
+            success/true/success | success/false/skipped) ;;
+            *) echo "::error::The Linear lanes did not pass"; exit 1 ;;
           esac
