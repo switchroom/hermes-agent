@@ -222,8 +222,8 @@
     },
     {
       "id": "kanban-dispatcher-holds-and-crash-accounting",
-      "reason": "A card with an open pull request is released for one run when that cannot duplicate work, its hold is logged once per reason, and crashes caused by stopping the gateway do not quickly trip the failure breaker.",
-      "exit": "Stock passes `tests/hermes_cli/test_kanban_active_pr_wait.py`, `test_kanban_guard_ci_wake.py`, `test_kanban_guard_crash_resume.py`, `test_kanban_guard_dependency_wake.py` and `test_kanban_respawn_guard_pr_state.py`.",
+      "reason": "A card with an open pull request gets one run after an unblock, a reviewer hand-back, its own dependency wait or a gateway restart, its hold is logged once per reason, and crashes caused by stopping the gateway are free retries.",
+      "exit": "Stock passes `tests/hermes_cli/test_kanban_active_pr_wait.py`, `test_kanban_guard_crash_resume.py`, `test_kanban_guard_dependency_wake.py`, `test_fork_kanban_unblock_and_hand_back.py` and `test_fork_kanban_managed_worker_loss.py`.",
       "paths": [
         "hermes_cli/kanban_db_respawn_guard.py",
         "hermes_cli/kanban_db_dispatch.py",
@@ -232,13 +232,10 @@
     },
     {
       "id": "kanban-operator-unblock-and-stop",
-      "reason": "An operator can unblock a card that repeated blocks sent to triage or that the pull-request guard is holding, and Stop can park a queued card.",
-      "exit": "Stock passes `tests/hermes_cli/test_fork_kanban_stop_parks_queued_work.py` and `tests/hermes_cli/test_kanban_active_pr_wait.py`, and stock unblock accepts a block-loop triage card.",
+      "reason": "An operator can unblock a card that repeated blocks sent to triage, and Stop can park a queued card.",
+      "exit": "Stock passes `tests/hermes_cli/test_fork_kanban_stop_parks_queued_work.py` and `tests/hermes_cli/test_fork_kanban_unblock_and_hand_back.py`.",
       "paths": [
-        "hermes_cli/kanban_db.py",
-        "hermes_cli/kanban.py",
-        "hermes_cli/kanban_parser.py",
-        "tools/kanban_tools_schemas.py"
+        "hermes_cli/kanban_db.py"
       ]
     },
     {
@@ -247,14 +244,6 @@
       "exit": "`tests/hermes_cli/test_fork_kanban_worktree_teardown.py` passes against stock Nous code.",
       "paths": [
         "hermes_cli/kanban_db_workspace.py"
-      ]
-    },
-    {
-      "id": "kanban-pr-acceptance-evidence",
-      "reason": "A card can be accepted from GitHub Actions results when the base branch has no required checks or the token may not read the Checks API.",
-      "exit": "`tests/hermes_cli/test_fork_kanban_pr_acceptance.py` passes against stock Nous code.",
-      "paths": [
-        "hermes_cli/kanban_pr_acceptance.py"
       ]
     },
     {

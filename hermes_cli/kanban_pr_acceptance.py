@@ -16,8 +16,6 @@ import subprocess
 from pathlib import Path
 from urllib.parse import quote
 
-from hermes_cli.kanban_addons import actions as _actions
-
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)")
 
@@ -47,7 +45,7 @@ def _api(endpoint: str, *, query: str | None = None, paginate: bool = False,
         # code + endpoint, never gh's stderr (credentials/host details).
         denied = re.search(r"HTTP (40[134])", exc.stderr or "")
         if denied:
-            raise _GateAuthError(f"HTTP {denied[1]} on {endpoint.split('?')[0]}", status=denied[1]) from None
+            raise _GateAuthError(f"HTTP {denied[1]} on {endpoint.split('?')[0]}") from None
         if exc.returncode == 4:  # gh's authentication-required exit: this profile has no login
             raise _GateAuthError(f"gh has no login for {endpoint.split('?')[0]}") from None
         raise
@@ -61,10 +59,6 @@ class _GateAuthError(RuntimeError):
     """gh was refused at HTTP 401/403/404 (or GraphQL returned no repository):
     this profile's login cannot see the repo — an identity problem to fix, not
     an infrastructure blip to retry."""
-
-    def __init__(self, message: str, *, status: str | None = None):
-        super().__init__(message)
-        self.status = status
 
 
 # Every key gh can read a login from, github.com and GitHub Enterprise alike. All of them are
@@ -179,13 +173,16 @@ def collect_acceptance(contract: str, published_pr: str | None,
                                     for r in rule["parameters"]["required_status_checks"])
         receipt["required"] = [{"context": c, "app_id": a} for c, a in sorted(required, key=str)]
         if not required:
-            outcomes = _actions.unprotected_actions_runs(_api, receipt, repo, sha, profile_home)
-            runs, statuses = [], []
-        else:
-            runs = _check_evidence(receipt, repo, sha, profile_home)
-            statuses = [{**s, "sha": sha} for page in _api(f"repos/{repo}/commits/{sha}/statuses?per_page=100",
-                                                           paginate=True, profile_home=profile_home) for s in page]
-            outcomes = []
+            receipt["detail"] = "No repository-required checks are configured; explicitly use a local-only contract for non-CI tasks."
+            return receipt
+        pages = _api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=latest",
+                     paginate=True, profile_home=profile_home)
+        runs = [run for page in pages for run in page["check_runs"]]
+        if len({r["id"] for r in runs}) != pages[0]["total_count"]:
+            raise ValueError("Incomplete check-run pagination")
+        statuses = [{**s, "sha": sha} for page in _api(f"repos/{repo}/commits/{sha}/statuses?per_page=100",
+                                                       paginate=True, profile_home=profile_home) for s in page]
+        outcomes = []
         for context, app_id in sorted(required, key=str):
             matching = [r for r in runs if r["name"] == context and
                         (app_id in (None, -1) or r["app"]["id"] == app_id)]
@@ -196,8 +193,6 @@ def collect_acceptance(contract: str, published_pr: str | None,
             if not selected:
                 if latest and app_id is not None and app_id != -1:
                     outcomes.append(_record_unverifiable_status(receipt, latest, sha, app_id))
-                elif app_id is not None and _actions.cannot_attest(receipt, app_id):
-                    outcomes.append(_actions.record_unverifiable_check(receipt, context, sha, app_id))
                 else:
                     outcomes.append("missing")
                     receipt["checks"].append({"name": context, "classification": "missing", "head_sha": sha})
@@ -228,24 +223,6 @@ def collect_acceptance(contract: str, published_pr: str | None,
         # Never persist gh stderr (credentials/host details); the failed phase is actionable.
         receipt.update(classification="infra", detail="GitHub acceptance evidence unavailable or incomplete; check gh authentication/API access and retry.")
         return receipt
-
-
-def _check_evidence(receipt: dict, repo: str, sha: str, profile_home: str | None) -> list[dict]:
-    """Use Actions jobs only when GitHub refuses this profile's Checks read."""
-    try:
-        pages = _api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=latest",
-                     paginate=True, profile_home=profile_home)
-    except _GateAuthError as exc:
-        if exc.status != "403":
-            raise
-        jobs = _actions.latest_jobs(_api, repo, sha, profile_home)
-        receipt["evidence_source"] = "actions_jobs"
-        return jobs
-    runs = [run for page in pages for run in page["check_runs"]]
-    if len({r["id"] for r in runs}) != pages[0]["total_count"]:
-        raise ValueError("Incomplete check-run pagination")
-    receipt["evidence_source"] = "checks"
-    return runs
 
 
 def _record_unverifiable_status(receipt: dict, status: dict, sha: str, app_id: int) -> str:
