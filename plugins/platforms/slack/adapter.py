@@ -4189,10 +4189,7 @@ class SlackAdapter(AssistantThreadTitles, SlackSocketLifecycleMixin, SlackVaultC
                     strip_bot_mention=False)
                 if parent_text and f"<@{bot_uid}>" in parent_text:
                     # Remember so later replies skip the fetch.
-                    if (
-                        not self._slack_strict_mention()
-                        or channel_id in self._slack_thread_participation_channels()
-                    ):
+                    if not self._slack_strict_mention():
                         self._register_mentioned_thread(event_thread_ts, team_id=team_id)
                     return True
         return False
@@ -4260,27 +4257,11 @@ class SlackAdapter(AssistantThreadTitles, SlackSocketLifecycleMixin, SlackVaultC
             logger.debug(
                 "[Slack] Ignoring message addressed to another user in channel %s", channel_id)
             return False
-        participation_only_thread = (
-            not is_dm
-            and is_thread_reply
-            and not is_mentioned
-            and channel_id in self._slack_thread_participation_channels()
-        )
-        thread_gated = (
-            self._slack_thread_require_mention()
-            and is_thread_reply
-            and not is_mentioned
-            and not participation_only_thread
-        )
+        thread_gated = self._slack_thread_require_mention() and is_thread_reply and not is_mentioned
         if force_process:
             return True
         free_channel = self._slack_is_free_channel(channel_id)
-        if (
-            not free_channel
-            and self._slack_strict_mention()
-            and not is_mentioned
-            and not participation_only_thread
-        ):
+        if not free_channel and self._slack_strict_mention() and not is_mentioned:
             return False  # Strict mode: ignore until @-mentioned again
         if thread_gated:
             logger.debug(
@@ -4288,11 +4269,6 @@ class SlackAdapter(AssistantThreadTitles, SlackSocketLifecycleMixin, SlackVaultC
                 "(thread_require_mention=true): channel=%s thread_ts=%s", channel_id,
                 event_thread_ts)
             return False
-        if participation_only_thread:
-            return await self._should_wake_on_unmentioned_message(
-                event_thread_ts=event_thread_ts, channel_id=channel_id, user_id=user_id,
-                team_id=team_id, is_thread_reply=is_thread_reply,
-                chat_type="dm" if is_dm else "group")
         if free_channel:
             return True
         if not is_mentioned:
@@ -4684,8 +4660,7 @@ class SlackAdapter(AssistantThreadTitles, SlackSocketLifecycleMixin, SlackVaultC
 
     def _apply_bot_mention(
         self, text: str, original_text: str, command_probe_text: str, is_command_text: bool,
-        bot_uid: str, thread_ts: Optional[str], team_id: str, channel_id: str,
-    ) -> tuple[str, str, str, bool]:
+        bot_uid: str, thread_ts: Optional[str], team_id: str) -> tuple[str, str, str, bool]:
         """Strip our mention, re-probe for a command hidden behind it, remember the thread.
         Returns updated ``(text, original_text, command_probe_text, is_command_text)``."""
         text = text.replace(f"<@{bot_uid}>", "").strip()
@@ -4702,13 +4677,9 @@ class SlackAdapter(AssistantThreadTitles, SlackSocketLifecycleMixin, SlackVaultC
         # Remember the thread so follow-ups auto-trigger (skipped under strict_mention /
         # thread_require_mention, which it would defeat). Session-scoped ``thread_ts`` because a
         # top-level @mention STARTS a thread whose replies must trigger too.
-        if thread_ts and (
-            (
-                not self._slack_strict_mention()
-                and not self._slack_thread_require_mention()
-            )
-            or channel_id in self._slack_thread_participation_channels()
-        ):
+        if (
+            thread_ts and not self._slack_strict_mention()
+            and not self._slack_thread_require_mention()):
             self._register_mentioned_thread(thread_ts, team_id=team_id)
         return text, original_text, command_probe_text, is_command_text
 
@@ -4810,7 +4781,7 @@ class SlackAdapter(AssistantThreadTitles, SlackSocketLifecycleMixin, SlackVaultC
         if is_mentioned:
             text, original_text, command_probe_text, is_command_text = self._apply_bot_mention(
                 text, original_text, command_probe_text, is_command_text, bot_uid, thread_ts,
-                team_id, channel_id)
+                team_id)
         # Thread history stays out of ``text``: prepending would push a command off char zero.
         (
             channel_context, thread_root_media_urls, thread_root_media_types,
@@ -6554,8 +6525,6 @@ class SlackAdapter(AssistantThreadTitles, SlackSocketLifecycleMixin, SlackVaultC
         "ignore_other_user_mentions", "SLACK_IGNORE_OTHER_USER_MENTIONS")
     _slack_thread_require_mention = _extra_or_env_flag_getter(
         "thread_require_mention", "SLACK_THREAD_REQUIRE_MENTION")
-    _slack_thread_participation_channels = _extra_or_env_channel_set_getter(
-        "thread_participation_channels", "SLACK_THREAD_PARTICIPATION_CHANNELS", coerce_scalar=True)
     _slack_disable_dms = _extra_or_env_flag_getter("disable_dms", "SLACK_DISABLE_DMS", strip=True)
 
     def _slack_message_addressed_to_other_user(self, text: str, self_uids: set) -> bool:
@@ -7071,7 +7040,6 @@ _YAML_BRIDGE = (  # (yaml key, env var, kind) for apply_yaml_bridge
     ("thread_followup_silence", "SLACK_THREAD_FOLLOWUP_SILENCE", "lower"),
     ("reactions", "SLACK_REACTIONS", "lower"), ("disable_dms", "SLACK_DISABLE_DMS", "lower"),
     ("free_response_channels", "SLACK_FREE_RESPONSE_CHANNELS", "csv"),
-    ("thread_participation_channels", "SLACK_THREAD_PARTICIPATION_CHANNELS", "csv"),
     ("require_mention_channels", "SLACK_REQUIRE_MENTION_CHANNELS", "csv"),
     ("reaction_triggers", "SLACK_REACTION_TRIGGERS", "csv"), ("reaction_trigger_target", "SLACK_REACTION_TRIGGER_TARGET", "str"),
     ("allowed_channels", "SLACK_ALLOWED_CHANNELS", "csv"), ("ignored_channels", "SLACK_IGNORED_CHANNELS", "csv"),

@@ -28,8 +28,8 @@
     },
     {
       "id": "slack-thread-behaviour",
-      "reason": "Slack stops re-answering an old thread root that Slack re-emits, can follow up in joined threads in listed channels without a mention, keeps one generated title per assistant DM thread, and shows long clarify prompts expanded.",
-      "exit": "PR 123873 (or equivalent) is merged and `tests/gateway/test_slack_thread_root_replay.py`, `tests/gateway/test_fork_slack_thread_require_mention.py`, `tests/gateway/test_slack_thread_titles.py` and `tests/gateway/test_fork_slack_clarify_buttons.py` pass on stock.",
+      "reason": "Slack stops re-answering an old thread root that Slack re-emits, keeps one generated title per assistant DM thread, and shows long clarify prompts expanded.",
+      "exit": "PR 123873 (or equivalent) is merged and `tests/gateway/test_slack_thread_root_replay.py`, `tests/gateway/test_slack_thread_titles.py` and `tests/gateway/test_fork_slack_clarify_buttons.py` pass on stock.",
       "upstream": [
         "https://github.com/NousResearch/hermes-agent/pull/123873"
       ],
@@ -56,8 +56,8 @@
     },
     {
       "id": "fork-setting-defaults",
-      "reason": "The Slack participation-channel setting and the Kanban implementer and review model settings appear in the default configuration with their documentation.",
-      "exit": "Drop together with `slack-thread-behaviour` and `kanban-managed-card-runs`, or when stock declares equivalent keys.",
+      "reason": "The Kanban implementer and review model settings appear in the default configuration with their documentation.",
+      "exit": "Drop together with `kanban-managed-card-runs`, or when stock declares equivalent keys.",
       "paths": [
         "hermes_cli/config_defaults.py"
       ]
