@@ -315,10 +315,7 @@ jobs:
       - name: uv.lock is up to date
         run: python3 scripts/ci/verify_uv_lock.py
       - name: Committed icons match their generators
-        run: |
-          just check-icons
-          "${HERMES_PYTHON:-python}" -I scripts/fork_generate_pwa_icons.py
-          git diff --exit-code --stat -- apps/desktop/public/pwa-192.png apps/desktop/public/pwa-512.png
+        run: just check-icons
 
   all-checks-pass:
     name: All required checks pass

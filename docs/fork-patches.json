@@ -2,8 +2,8 @@
   "patches": [
     {
       "id": "voice-reply-after-text-and-per-topic",
-      "reason": "The text reply is delivered before its auto-generated voice reply (except on Telegram's caption path), /voice can be set per Telegram topic, and reply audio is written to the profile's audio cache instead of the system temp directory.",
-      "exit": "Nous ships all three and `tests/gateway/test_auto_voice_reply_text_first.py` and `tests/gateway/test_voice_mode_topics.py` pass on stock; the open PR 126895 targets only the text-first part and its current diff differs from this edit.",
+      "reason": "The text reply is delivered before its auto-generated voice reply (except on Telegram's caption path), and /voice can be set per Telegram topic.",
+      "exit": "Nous ships both and `tests/gateway/test_auto_voice_reply_text_first.py` and `tests/gateway/test_voice_mode_topics.py` pass on stock; the open PR 126895 targets only the text-first part and its current diff differs from this edit.",
       "upstream": [
         "https://github.com/NousResearch/hermes-agent/pull/126895"
       ],
@@ -28,8 +28,8 @@
     },
     {
       "id": "slack-thread-behaviour",
-      "reason": "Slack stops re-answering an old thread root that Slack re-emits, can follow up in joined threads in listed channels without a mention, keeps one generated title per assistant DM thread, and shows long clarify prompts expanded.",
-      "exit": "PR 123873 (or equivalent) is merged and `tests/gateway/test_slack_thread_root_replay.py`, `tests/gateway/test_fork_slack_thread_require_mention.py`, `tests/gateway/test_slack_thread_titles.py` and `tests/gateway/test_fork_slack_clarify_buttons.py` pass on stock.",
+      "reason": "Slack stops re-answering an old thread root that Slack re-emits, keeps one generated title per assistant DM thread, and shows long clarify prompts expanded.",
+      "exit": "PR 123873 (or equivalent) is merged and `tests/gateway/test_slack_thread_root_replay.py`, `tests/gateway/test_slack_thread_titles.py` and `tests/gateway/test_fork_slack_clarify_buttons.py` pass on stock.",
       "upstream": [
         "https://github.com/NousResearch/hermes-agent/pull/123873"
       ],
@@ -56,8 +56,8 @@
     },
     {
       "id": "fork-setting-defaults",
-      "reason": "The Slack participation-channel setting and the Kanban implementer and review model settings appear in the default configuration with their documentation.",
-      "exit": "Drop together with `slack-thread-behaviour` and `kanban-managed-card-runs`, or when stock declares equivalent keys.",
+      "reason": "The Kanban implementer and review model settings appear in the default configuration with their documentation.",
+      "exit": "Drop together with `kanban-managed-card-runs`, or when stock declares equivalent keys.",
       "paths": [
         "hermes_cli/config_defaults.py"
       ]
@@ -86,19 +86,6 @@
         "terminal_backends/process_registry.py",
         "tools/process_registry_handoff.py",
         "gateway/run_notifications.py"
-      ]
-    },
-    {
-      "id": "webapp-install",
-      "reason": "The web dashboard can be installed as an app, with its manifest and icons served without sign-in.",
-      "exit": "PR 149077 (or equivalent) is merged and `tests/hermes_cli/test_webapp_install_manifest.py` passes on stock.",
-      "upstream": [
-        "https://github.com/NousResearch/hermes-agent/pull/149077"
-      ],
-      "paths": [
-        "hermes_cli/dashboard_auth/middleware.py",
-        "hermes_cli/web_server_dashboard.py",
-        "hermes_cli/web_server_static_assets.py"
       ]
     },
     {
@@ -222,8 +209,8 @@
     },
     {
       "id": "kanban-dispatcher-holds-and-crash-accounting",
-      "reason": "A card with an open pull request is released for one run when that cannot duplicate work, its hold is logged once per reason, and crashes caused by stopping the gateway do not quickly trip the failure breaker.",
-      "exit": "Stock passes `tests/hermes_cli/test_kanban_active_pr_wait.py`, `test_kanban_guard_ci_wake.py`, `test_kanban_guard_crash_resume.py`, `test_kanban_guard_dependency_wake.py` and `test_kanban_respawn_guard_pr_state.py`.",
+      "reason": "A card with an open pull request gets one run after an unblock, a reviewer hand-back, its own dependency wait or a gateway restart, its hold is logged once per reason, and crashes caused by stopping the gateway are free retries.",
+      "exit": "Stock passes `tests/hermes_cli/test_kanban_active_pr_wait.py`, `test_kanban_guard_crash_resume.py`, `test_kanban_guard_dependency_wake.py`, `test_fork_kanban_unblock_and_hand_back.py` and `test_fork_kanban_managed_worker_loss.py`.",
       "paths": [
         "hermes_cli/kanban_db_respawn_guard.py",
         "hermes_cli/kanban_db_dispatch.py",
@@ -232,13 +219,10 @@
     },
     {
       "id": "kanban-operator-unblock-and-stop",
-      "reason": "An operator can unblock a card that repeated blocks sent to triage or that the pull-request guard is holding, and Stop can park a queued card.",
-      "exit": "Stock passes `tests/hermes_cli/test_fork_kanban_stop_parks_queued_work.py` and `tests/hermes_cli/test_kanban_active_pr_wait.py`, and stock unblock accepts a block-loop triage card.",
+      "reason": "An operator can unblock a card that repeated blocks sent to triage, and Stop can park a queued card.",
+      "exit": "Stock passes `tests/hermes_cli/test_fork_kanban_stop_parks_queued_work.py` and `tests/hermes_cli/test_fork_kanban_unblock_and_hand_back.py`.",
       "paths": [
-        "hermes_cli/kanban_db.py",
-        "hermes_cli/kanban.py",
-        "hermes_cli/kanban_parser.py",
-        "tools/kanban_tools_schemas.py"
+        "hermes_cli/kanban_db.py"
       ]
     },
     {
@@ -247,14 +231,6 @@
       "exit": "`tests/hermes_cli/test_fork_kanban_worktree_teardown.py` passes against stock Nous code.",
       "paths": [
         "hermes_cli/kanban_db_workspace.py"
-      ]
-    },
-    {
-      "id": "kanban-pr-acceptance-evidence",
-      "reason": "A card can be accepted from GitHub Actions results when the base branch has no required checks or the token may not read the Checks API.",
-      "exit": "`tests/hermes_cli/test_fork_kanban_pr_acceptance.py` passes against stock Nous code.",
-      "paths": [
-        "hermes_cli/kanban_pr_acceptance.py"
       ]
     },
     {
@@ -331,14 +307,6 @@
       "paths": [
         "apps/desktop/src/plugins/hermes-bots/data.ts",
         "web/src/pages/McpPage.tsx"
-      ]
-    },
-    {
-      "id": "no-behaviour-difference",
-      "reason": "No behaviour difference: a type-checking-only method stub that does not exist at run time.",
-      "exit": "Restore to Nous at the next sync.",
-      "paths": [
-        "terminal_backends/process_registry_output_log.py"
       ]
     }
   ]

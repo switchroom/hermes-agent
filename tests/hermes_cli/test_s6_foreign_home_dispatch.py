@@ -137,3 +137,15 @@ def test_unreadable_container_identity_keeps_slot_dispatch(monkeypatch, tmp_path
 
     assert gw._dispatch_via_service_manager_if_s6("stop") is True
     assert rec.calls == [("stop", "gateway-default")]
+
+
+@pytest.mark.parametrize("serves", [True, False])
+def test_status_reports_the_container_slot_only_to_the_home_it_serves(monkeypatch, tmp_path, container, serves):
+    from hermes_cli import gateway as gw
+
+    root, _rec = container
+    foreign = tmp_path / "disposable-test-root"
+    foreign.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(root if serves else foreign))
+
+    assert (gw._s6_gateway_snapshot(()) is not None) is serves

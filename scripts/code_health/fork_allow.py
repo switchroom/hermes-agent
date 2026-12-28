@@ -80,7 +80,7 @@ def _not_on_none(attribute: str) -> str:
 
 def _unresolved_on_crash_sweep(attribute: str) -> str:
     return (f"Unresolved attribute `{attribute}` on type `def detect_crashed_workers(conn: Connection, "
-            "board: str | None = None, failure_limit: int | None = None) -> list[str]`")
+            "board: str | None = None) -> list[str]`")
 
 
 def _probe_argument(function: str, expected_first: str, found_first: str) -> str:
@@ -124,6 +124,7 @@ TY_GRANDFATHERED: frozenset[tuple[str, str, str]] = frozenset({
      "Argument expression after ** must be a mapping type: Found `dict[str, Any] | list[Any]`"),
     ("plugins/context_engine/__init__.py", _UNRESOLVED, _undefined("ContextEngine")),
     ("plugins/cron_providers/__init__.py", _UNRESOLVED, _undefined("CronScheduler")),
+    ("terminal_backends/process_registry_output_log.py", _MIXIN, _self_lacks("_log_reader_loop", "_finish_reader")),
     *((path, _UNRESOLVED, _undefined(name))
       for path in ("tui_gateway/methods_session.py", "tui_gateway/session_registry.py")
       for name in _TUI_SERVER_NAMES),

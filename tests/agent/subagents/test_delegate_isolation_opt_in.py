@@ -148,3 +148,34 @@ def test_child_cd_does_not_move_the_gateway_parent(gateway_parent):
     assert moved["output"].strip() == str(gateway_parent.repo / "sub")
     assert get_session_cwd(SESSION_KEY) == str(gateway_parent.repo)
     assert get_session_cwd(run.child_task_id) == str(gateway_parent.repo / "sub")
+
+
+def _build_batch(task):
+    """The spawn path ``delegate_task`` takes for one task, with the child agent itself a stand-in."""
+    from unittest.mock import MagicMock, patch
+
+    from tests.tools.test_delegate import _make_mock_parent
+    route = SimpleNamespace(
+        error=None, routing_cfg={}, reasoning_effort=None, profile_home=None, report=lambda: None,
+        creds={"provider": None, "base_url": None, "api_key": None, "api_mode": None,
+               "request_overrides": None, "command": None, "args": None, "model": None})
+    with patch("run_agent.AIAgent", return_value=MagicMock()):
+        return spawn._build_children(
+            [task], [None], [route], top_role="leaf", max_iterations=1,
+            parent_agent=_make_mock_parent(depth=0), live_deleg_id=None, live_writers=[])
+
+
+def test_a_tasks_repo_root_reaches_its_child_and_a_wrong_one_fails_the_spawn(tmp_path):
+    from tools.delegate_task_tool import DELEGATE_TASK_SCHEMA
+    task_fields = DELEGATE_TASK_SCHEMA["parameters"]["properties"]["tasks"]["items"]["properties"]
+    assert "repo_root" in task_fields  # the model can ask for it
+
+    repo = _make_repo(tmp_path)
+    children, error = _build_batch({"goal": "g", "repo_root": str(repo)})
+    assert error is None
+    assert Path(children[0][2]._delegate_repo_root).resolve() == repo.resolve()
+
+    not_a_repo = tmp_path / "plain"
+    not_a_repo.mkdir()
+    children, error = _build_batch({"goal": "g", "repo_root": str(not_a_repo)})
+    assert children == [] and "repo_root is not a git checkout" in error
