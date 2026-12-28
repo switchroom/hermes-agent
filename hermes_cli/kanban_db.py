@@ -3286,6 +3286,10 @@ def request_review(
                 implementer = arow["profile"] if arow else None
             if implementer is None and trow["assignee"] != reviewer:
                 implementer = trow["assignee"]
+            if implementer is None and trow["assignee"] is None:
+                # A parked review handed back (unassigned, no run): keep the earlier handoff's implementer.
+                prior = _json_dict(_row_get(_latest_event(conn, task_id, "review_requested"), "payload"))
+                implementer = _nonblank_str(prior.get("implementer"))
             assignee_sql = ", assignee = ?" if reviewer is not None else ""
             run_guard = "" if expected_run_id is None else " AND current_run_id = ?"
             params: tuple[Any, ...] = (
