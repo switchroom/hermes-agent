@@ -126,3 +126,37 @@ def test_a_retry_after_an_ordinary_transient_error_keeps_the_healthy_client(monk
     client, _, rebuilt = _retry_client(monkeypatch, failed, "connection reset by peer")
 
     assert client is failed and rebuilt == [] and len(aux._client_cache) == 1
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_call_whose_client_was_closed_under_it_succeeds_on_a_fresh_client(monkeypatch, is_async):
+    """End to end through ``call_llm`` / ``async_call_llm``: the retry goes out on the rebuilt client."""
+    sent = []
+
+    def client(name, outcome):
+        def create(**_kwargs):
+            sent.append(name)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        async def acreate(**kwargs):
+            return create(**kwargs)
+        return SimpleNamespace(
+            base_url="https://openrouter.ai/api/v1", api_key="k",
+            chat=SimpleNamespace(completions=SimpleNamespace(create=acreate if is_async else create)))
+
+    reply = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))])
+    dead = client("dead", ConnectionError("Connection error: the client is closed"))
+    live = client("live", reply)
+    monkeypatch.setattr(aux, "_TRANSIENT_RETRY_BACKOFF_BASE", 0.0)
+    monkeypatch.setattr(aux, "_resolve_task_provider_model", lambda *_a, **_k: ("openrouter", "m", None, None, None))
+    monkeypatch.setattr(aux, "_get_cached_client", lambda *_a, **_k: (dead, "m"))
+    monkeypatch.setattr(aux, "_validate_llm_response", lambda resp, _task, **_k: resp)
+    monkeypatch.setattr(aux, "_prepare_same_provider_retry", lambda **_k: (live, {}, "openrouter"))
+
+    kwargs = {"task": "title_generation", "messages": [{"role": "user", "content": "hi"}]}
+    result = asyncio.run(aux.async_call_llm(**kwargs)) if is_async else aux.call_llm(**kwargs)
+
+    assert result is reply
+    assert sent == ["dead", "live"]

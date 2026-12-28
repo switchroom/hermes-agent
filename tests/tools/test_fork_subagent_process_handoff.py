@@ -36,6 +36,8 @@ def test_handoff_routes_to_the_parent_gateway_session_key(clean_queue):
         assert out["status"] == "handed_off"
         assert handed.owner_task_id == "parent-turn-1"
         assert handed.session_key == parent._gateway_session_key != parent.session_id
+        # Desktop's process.list / process.stop select by spawning session: the parent's, not the gone child's.
+        assert handed.parent_session_id == parent.session_id
     finally:
         if handed is not None:
             process_registry.kill_process(handed.id)

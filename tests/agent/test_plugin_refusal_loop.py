@@ -153,3 +153,56 @@ def test_parallel_refusals_do_not_lose_failure_counts():
     assert agent._tool_guardrails._exact_failure_counts[signature] == 2
     assert agent._tool_guardrail_halt_decision.should_halt
     assert agent._tool_guardrails._turn_web_search_count == 0
+
+
+@pytest.mark.parametrize("executor", ["sequential", "concurrent"])
+def test_a_refused_call_is_not_counted_as_an_identical_result_stall(executor):
+    """The call never ran, so its refusal is not a repeated result to stub out."""
+    agent = _make_agent("delegate_task", config=_hard_stop_config())
+    agent._stall_guards = True
+    refusal = "blocked by policy"
+    messages = []
+    with (
+        patch("hermes_cli.plugins._dispatch_pre_tool_call_hooks", return_value=(refusal, None)),
+        patch.object(agent._tool_guardrails, "observe_call", wraps=agent._tool_guardrails.observe_call) as observe,
+    ):
+        call = _mock_tool_call("delegate_task", json.dumps({"tasks": [{"goal": "Read the CI status"}]}), "refused")
+        getattr(agent, f"_execute_tool_calls_{executor}")(
+            SimpleNamespace(content="", tool_calls=[call]), messages, "refusal-test")
+    observe.assert_not_called()
+    assert refusal in messages[0]["content"]
+
+
+def test_a_refusal_that_finishes_before_an_earlier_sibling_still_counts_as_a_refusal():
+    """A concurrent slot held for call order is observed later, and must keep that it was refused."""
+    import threading
+
+    from agent.tool_batch_publication import _HeldSlot
+
+    agent = _make_agent("web_search", config=_hard_stop_config())
+    held = threading.Event()
+    defer = _HeldSlot.defer_observation
+
+    def deferring(self, *args, **kwargs):
+        result = defer(self, *args, **kwargs)
+        held.set()
+        return result
+
+    def gate(_name, args, *_rest, **_kw):
+        return ("blocked by policy" if args.get("query") == "refused" else None), None
+
+    def slow(*_args, **_kwargs):
+        assert held.wait(timeout=30), "the refused sibling was never held"
+        return json.dumps({"ok": True})
+
+    calls = [_mock_tool_call("web_search", json.dumps({"query": query}), query) for query in ("slow", "refused")]
+    messages = []
+    with (
+        patch("hermes_cli.plugins._dispatch_pre_tool_call_hooks", side_effect=gate),
+        patch("model_tools.handle_function_call", side_effect=slow),
+        patch.object(_HeldSlot, "defer_observation", deferring),
+        patch.object(agent._tool_guardrails, "after_refusal", wraps=agent._tool_guardrails.after_refusal) as refused,
+    ):
+        agent._execute_tool_calls_concurrent(SimpleNamespace(content="", tool_calls=calls), messages, "refusal-test")
+    assert [m["tool_call_id"] for m in messages] == ["slow", "refused"]
+    assert [c.args[1] for c in refused.call_args_list] == [{"query": "refused"}]

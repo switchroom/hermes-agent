@@ -92,3 +92,15 @@ async def test_queued_followup_keeps_scheduled_heartbeat_flag(heartbeat):
         response="resp", result={"interrupted": True, "messages": []}, stream_task=None,
     )
     assert runner._run_agent.await_args.kwargs["scheduled_heartbeat"] is heartbeat
+
+
+@pytest.mark.parametrize("make_event,labelled", [
+    pytest.param(lambda src: MessageEvent(text=ASYNC_DONE, source=src, internal=True), False, id="async-delegation"),
+    pytest.param(_heartbeat_poller_event, False, id="heartbeat"),
+    pytest.param(lambda src: MessageEvent(text="hello", source=src), True, id="human"),
+])
+def test_a_system_turn_steered_into_a_busy_session_has_no_human_sender_prefix(make_event, labelled):
+    event = make_event(_slack_source())
+    steered = _runner()._steer_text_with_origin(event.text, event)
+    assert ("[Lisa | Slack user" in steered) is labelled
+    assert steered.endswith(event.text)

@@ -79,6 +79,7 @@ def test_an_unchanged_selection_writes_nothing_and_leaves_no_journal(readonly_ho
         change = PluginSelection({"home": str(home), "enabled": ["feishu", "qqbot"], "disabled": []})
         assert change.proposed != _CONFIG  # the render alone would re-sort and re-indent
         change.publish(repo)
+        assert not _journal(repo).exists()  # nothing to write, so nothing to recover from
         finish_publication(repo)
         recover_publication(repo)
 
