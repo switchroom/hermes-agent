@@ -15,7 +15,7 @@ message is not compared: plugins rewrite text in place, and a summary written
 before such a rewrite still summarises the same messages. Only a message that
 has no uid on one side (caller-supplied history that is never persisted) is
 compared by text, since nothing else can tell it from a different message. A summary no smaller than the
-messages it would replace never splices either (the window it was planned on was smaller than the one
+messages it would replace (original text, not the prune's stubs) never splices either (the window it was planned on was smaller than the one
 compaction now sees): the commit would refuse the grown transcript and strike the anti-thrash breaker,
 so the compaction summarises its fresh window inline instead. On a hit the summary replaces
 ``messages[start:candidate_end]`` and every message after the candidate
@@ -400,7 +400,7 @@ def _from_saved_row(row: Any) -> Optional[PreparedSummary]:
 def _no_shrink(entry: PreparedSummary, messages: list[dict[str, Any]], start: int) -> Optional[_Miss]:
     """Why *entry* must not splice although its messages match: its summary is no smaller than the window it
     replaces, so the commit would refuse the compaction as growing the transcript and strike the anti-thrash
-    breaker. The window was planned when it was smaller; the fresh window is summarised inline instead."""
+    breaker. *messages* must be the unpruned rows, which is what the commit measures. The window was planned when it was smaller; the fresh window is summarised inline instead."""
     summary = estimate_messages_tokens_rough([{"role": "user", "content": entry.summary}])
     if summary < estimate_messages_tokens_rough(messages[start:entry.compress_end]):
         return None
@@ -617,10 +617,12 @@ class PreparedCompaction:
 
     def take(
         self, messages: list[dict[str, Any]], session_id: str, start: int, *, eligible: bool,
+        originals: Optional[list[dict[str, Any]]] = None,
     ) -> Optional[PreparedSummary]:
         """The completed candidate when it still covers the same messages after ``compress()``'s head, else
         what a running pass whose window does publishes while this compaction waits for it, else None. Either way the state is
-        cleared and a running pass is cancelled: this compaction consumes or supersedes it."""
+        cleared and a running pass is cancelled: this compaction consumes or supersedes it. *originals* is the
+        unpruned transcript, index-aligned with the pruned *messages*; the summary's size is judged against it."""
         self._count_unspliced()
         with self._lock:
             entry, pending = self._entry, self._pending
@@ -648,7 +650,8 @@ class PreparedCompaction:
                         "running_not_fit", "running pass does not fit",
                     ) if pending is not None else _Miss("none", "no candidate")
             if reason is None and entry is not None:
-                reason = _no_shrink(entry, messages, start)
+                aligned = originals is not None and len(originals) == len(messages)
+                reason = _no_shrink(entry, originals if aligned else messages, start)
         finally:
             with self._lock:
                 if self._pending is pending:
