@@ -325,6 +325,19 @@
       ]
     },
     {
+      "id": "prepared-summary-size-check",
+      "reason": "A compaction summary prepared in the background is compared with the original messages it replaces, not with the copy whose old tool results are already cut to stubs, so a good summary is no longer discarded and written again while the user waits.",
+      "exit": "`tests/agent/test_fork_prepared_compaction_originals.py` passes on stock.",
+      "upstream": [
+        "https://github.com/NousResearch/hermes-agent/pull/168687"
+      ],
+      "paths": [
+        "agent/compaction/attempt.py",
+        "agent/compaction/prepared_compaction.py",
+        "agent/context_compressor.py"
+      ]
+    },
+    {
       "id": "lint-void-markers",
       "reason": "No runtime difference: two calls are marked void for the repository's lint gate.",
       "exit": "Nous adds the same markers, or `scripts/ci/oxlint-check.mjs` accepts the two files restored to stock.",
