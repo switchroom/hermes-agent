@@ -18,6 +18,7 @@ import { assertOwnerSttEnabled } from '@/lib/stt-gate'
 import { normalize } from '@/lib/text'
 import type { VoiceAside } from '@/lib/voice-aside'
 import { transcribeAudioClientDirect } from '@/lib/voice-client-direct'
+import { hasClarifyRequest } from '@/store/clarify'
 import {
   $composerAttachments,
   type ComposerAttachment,
@@ -1139,7 +1140,8 @@ export function usePromptActions({
         updateSessionState
       })
 
-      if (!text || !target) {
+      // The owner reads a steer as the open question's answer; a note is not one, so it queues.
+      if (!text || !target || (!voiceAside && hasClarifyRequest(target.sessionId))) {
         return false
       }
 

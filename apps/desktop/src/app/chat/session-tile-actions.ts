@@ -21,6 +21,7 @@ import { rejectsSlashAttachments } from '@/lib/desktop-slash-commands'
 import { triggerHaptic } from '@/lib/haptics'
 import { isGatewayStagedKind } from '@/lib/media-attachments'
 import type { VoiceAside } from '@/lib/voice-aside'
+import { hasClarifyRequest } from '@/store/clarify'
 import type { ComposerAttachment, ComposerAttachmentPatch } from '@/store/composer'
 import { resetSessionBackground } from '@/store/composer-status'
 import { confirm } from '@/store/confirm'
@@ -459,7 +460,8 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
       const text = rawText.trim()
       const sessionId = runtimeIdRef.current
 
-      if (!text || !sessionId) {
+      // The owner reads a steer as the open question's answer; a note is not one, so it queues.
+      if (!text || !sessionId || (!voiceAside && hasClarifyRequest(sessionId))) {
         return false
       }
 

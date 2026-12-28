@@ -147,7 +147,7 @@ def test_restart_fences_open_prompts_and_never_reruns_work(tmp_path, restart):
                         await asyncio.sleep(.03)
                 before['prompts'][kind] = prompt
                 for name in FOLLOWERS[kind]:
-                    receipt = await call(ws, 'prompt.submit', session_id=sid, input_id=name, text=name)
+                    receipt = await call(ws, 'prompt.submit', session_id=sid, input_id=name, text=name, queued=True)
                     before.setdefault('receipts', {})[name] = receipt['admission_id']
             rows = admissions()
             assert {k: rows[k]['status'] for k in rows} == {
@@ -204,7 +204,7 @@ def test_restart_fences_open_prompts_and_never_reruns_work(tmp_path, restart):
             # follower returns its original admission, never a new turn.
             for kind, sid in before['sessions'].items():
                 for name in FOLLOWERS[kind]:
-                    retried = await call(ws, 'prompt.submit', session_id=sid, input_id=name, text=name)
+                    retried = await call(ws, 'prompt.submit', session_id=sid, input_id=name, text=name, queued=True)
                     assert retried['admission_id'] == before['receipts'][name], (name, retried)
             return {kind: await call(ws, 'session.resume', session_id=sid) for kind, sid in before['sessions'].items()}
 

@@ -956,12 +956,15 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             return PromptResponse(stop_reason='cancelled')
         retry_key, input_id, staged = prepared
         text, attachments = staged
+        typed = text
         answered, text = await self._run_slash(held_id, session_id, text) if not attachments else (False, text)
         if answered:
             return PromptResponse(stop_reason='end_turn')
         # ... and every prepared control's (a slash keeps its own key: apply retires the rest).
         self._mutations.retire(session_id)
         submit = {'text': text}
+        if text != typed:
+            submit['queued'] = True  # a slash command's prompt is never an open question's answer
         if attachments:
             submit['attachments'] = attachments
         await self._reject_if_closed(session_id)
@@ -1031,6 +1034,9 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                 await self._conn.session_update(session_id=held_id, update=acp.update_agent_message_text(
                     t('cli.voice.stop_phrase_typed') + '\n'))
             return None
+        from gateway.session_clarify_typed import answered_question
+        if answered_question(receipt):
+            return None  # the text answered an open question; the turn that asked it reports itself
         admission_id = receipt["admission_id"]
         self._admissions[session_id] = admission_id
         if receipt.get("status") == "terminal":

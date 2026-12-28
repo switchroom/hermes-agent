@@ -172,6 +172,9 @@ class _Relay:
         try:
             return await client.rpc("prompt.submit", session_id=target, text=self.text,
                                     submission_id=self.request_id,
+                                    # Only the text crosses, so the owner cannot tell a hidden or queued note
+                                    # from typed words: a forwarded send never answers an open question (HF-1002).
+                                    queued=True,
                                     **({"goal_resume": self.goal_resume} if self.goal_resume else {}))
         except Exception as exc:
             # The owner names its refusal in ``data.reason``; ``message`` may be a display string.
