@@ -1011,6 +1011,9 @@ class GatewayAgent:
                 return self._failed(history, user_message, str(exc), failure_reason="gateway_connection")
             if (receipt or {}).get("voice_stopped") is True:
                 return self._voice_stopped(history)
+            from gateway.session_clarify_typed import answered_question
+            if answered_question(receipt):
+                return self._answered_question(history)
         self._epoch = getattr(self.connection, "epoch", None)
         turn.admission = self._admission = (receipt or {}).get("admission_id")
         if receipt and receipt.get("execution_generation") is not None:
@@ -1615,6 +1618,12 @@ class GatewayAgent:
         self._give_back_turn_route()  # nothing was admitted: a ``/model --once`` pick is still owed
         self._emit_print(t("cli.voice.stop_phrase_typed"))
         return {**_RESULT_DEFAULTS, "messages": list(history), "voice_stopped": True, "session_id": self.session_id}
+
+    def _answered_question(self, history):
+        """The send answered a question another viewer's turn was waiting on: no turn of its own follows."""
+        self._give_back_turn_route()
+        self._emit_print("Sent as your answer to the open question.")
+        return {**_RESULT_DEFAULTS, "messages": list(history), "session_id": self.session_id}
 
     def _unadmitted(self, history, user_message, error, *, failure_reason="gateway_connection", retryable=False):
         """A turn the owner definitively did not admit: the CLI

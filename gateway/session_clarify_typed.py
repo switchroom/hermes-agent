@@ -17,6 +17,12 @@ _TYPED_PARAMS = frozenset({
     'session_id', 'profile', 'text', 'submission_id', 'input_id', 'surface', 'title_preview',
     'voice_context', 'voice_turn', 'voice_aside', 'hud_origin', 'interrupted', 'observe_computer'})
 _REMEMBERED = 256
+_RECEIPT_PREFIX = 'clarify:'  # owner admission ids are bare hex
+
+
+def answered_question(receipt) -> bool:
+    """Whether this ``prompt.submit`` receipt is for text that answered a question: nothing was admitted."""
+    return str((receipt or {}).get('admission_id') or '').startswith(_RECEIPT_PREFIX)
 
 
 def is_typed_submit(params) -> bool:
@@ -59,9 +65,9 @@ def answer_waiting(connection, ref, generation, text) -> bool:
 
 
 def _receipt(connection, ref, request_id) -> dict:
-    """An admission that is already over: every client, older Desktops included, settles the send on it
-    without waiting for a turn of its own. The answer itself shows on the question's tool result."""
-    return {'admission_id': f'clarify:{request_id}', 'ref': {'profile_id': ref.profile_id, 'session_id': ref.session_id},
+    """An admission that is already over, so app clients settle the send on it. No admission row or turn
+    frame exists for it: a client that would wait for one checks ``answered_question``."""
+    return {'admission_id': f'{_RECEIPT_PREFIX}{request_id}', 'ref': {'profile_id': ref.profile_id, 'session_id': ref.session_id},
             'sequence': 0, 'status': 'terminal', 'outcome': 'completed', 'authority_epoch': connection.authority.epoch,
             'execution_generation': None}
 

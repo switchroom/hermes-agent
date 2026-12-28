@@ -405,6 +405,9 @@ class GatewayChatView:
                 print(t("cli.voice.stop_phrase_typed"), flush=True)
             return receipt
         admission = (receipt or {}).get("admission_id")
+        from gateway.session_clarify_typed import answered_question
+        if answered_question(receipt):
+            admission = None  # it answered an open question: no turn follows
         if admission and admission not in self.completions and self.session_id == sid:
             self.mine[admission] = None
             if self.gaps != gaps:  # a re-attach left after this submit: its snapshot covers it

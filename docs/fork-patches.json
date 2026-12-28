@@ -328,12 +328,19 @@
       "exit": "Nous issue 145101 is fixed for `prompt.submit`, `session.steer` and `session.redirect` on the session owner.",
       "upstream": "https://github.com/NousResearch/hermes-agent/issues/145101",
       "paths": [
+        "acp_adapter/gateway_server.py",
         "apps/desktop/src/app/chat/session-tile-actions.ts",
         "apps/desktop/src/app/session/hooks/use-prompt-actions/index.ts",
         "gateway/session_busy_controls.py",
         "gateway/session_clarify_typed.py",
         "gateway/session_controls.py",
-        "tests/gateway/test_fork_typed_clarify_reply.py"
+        "hermes_cli/gateway_agent.py",
+        "hermes_cli/gateway_chat_view.py",
+        "tests/acp_adapter/test_fork_typed_clarify_acp.py",
+        "tests/gateway/test_fork_typed_clarify_reply.py",
+        "tests/hermes_cli/test_fork_typed_clarify_cli.py",
+        "tests/tui_gateway/test_fork_typed_clarify_forward.py",
+        "tui_gateway/owner_forward.py"
       ]
     },
     {
