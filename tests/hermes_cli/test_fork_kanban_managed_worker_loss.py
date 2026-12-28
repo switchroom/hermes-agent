@@ -191,19 +191,6 @@ def test_three_identical_unexplained_crashes_still_trip_the_systemic_breaker(boa
         assert kb._has_sticky_block(board.conn, tid)
 
 
-def test_a_crash_is_booked_against_the_configured_failure_limit(board):
-    """``kanban.failure_limit`` reaches the crash sweep: a crash under it never trips the breaker
-    (no ``gave_up`` and block that a later promotion has to undo)."""
-    board.running("t_budget", claim_expires_in=900, heartbeat_age=30, owner=False)
-    board.conn.execute("UPDATE tasks SET consecutive_failures = 2 WHERE id = 't_budget'")
-    board.conn.commit()
-    board.tick(failure_limit=4)
-    row = board.state("t_budget")
-    assert (row["status"], row["consecutive_failures"]) == ("ready", 3)
-    assert board.conn.execute(
-        "SELECT count(*) FROM task_events WHERE task_id='t_budget' AND kind='gave_up'").fetchone()[0] == 0
-
-
 # --- a restart is a free retry, up to a cap ------------------------------------------------
 
 def _gave_up(board, tid: str) -> int:

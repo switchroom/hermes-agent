@@ -1,1 +1,1 @@
-"""Kanban extensions. The actions module supplies fallback GitHub evidence."""
+"""Kanban extensions: the per-run model choice (``worker``)."""
