@@ -382,7 +382,7 @@ def _cleanup_workspace(conn: sqlite3.Connection, task_id: str) -> None:
         # Defer while any child is not yet terminal so it can still read
         # handoff artifacts from this workspace.
         if _has_active_children(conn, task_id):
-            _kb._log.info(
+            _kb._log.debug(
                 "Deferring %s workspace cleanup for task %s: "
                 "active children still need workspace at %s",
                 kind, task_id, path,
@@ -411,7 +411,7 @@ def _cleanup_workspace(conn: sqlite3.Connection, task_id: str) -> None:
                 if not _defer_shared_workspace_cleanup(conn, task_id, path):
                     release_lsp_clients(str(wp))
                     shutil.rmtree(wp, ignore_errors=True)
-                    _kb._log.info("Removed scratch workspace for task %s: %s", task_id, wp)
+                    _kb._log.debug("Removed scratch workspace: %s", wp)
             else:
                 _kb._log.warning(
                     "Refusing to remove out-of-scratch workspace for task %s: %s "
@@ -501,7 +501,7 @@ def _cleanup_worktree_workspace(
                 task_id, wp, (result.stderr or result.stdout or "").strip(),
             )
             return
-        _kb._log.info("Removed worktree workspace for task %s: %s", task_id, wp)
+        _kb._log.debug("Removed worktree workspace: %s", wp)
         branch = (branch_name or "").strip() or f"wt/{task_id}"
         if branch.startswith("wt/"):
             _git(repo_root, "branch", "-D", branch, timeout=30)

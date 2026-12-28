@@ -3511,9 +3511,6 @@ def unblock_task(conn: sqlite3.Connection, task_id: str) -> bool:
     now = int(time.time())
     with write_txn(conn):
         status = _task_status(conn, task_id)
-        if status == "ready":
-            from hermes_cli.kanban_db_guard_wait import lift_for_one_run
-            return lift_for_one_run(conn, task_id)
         statuses = ("blocked", "scheduled")
         if status == "triage" and controls._triaged_by_block_loop(conn, task_id):
             statuses += ("triage",)

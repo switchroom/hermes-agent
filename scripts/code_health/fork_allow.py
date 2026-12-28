@@ -80,7 +80,7 @@ def _not_on_none(attribute: str) -> str:
 
 def _unresolved_on_crash_sweep(attribute: str) -> str:
     return (f"Unresolved attribute `{attribute}` on type `def detect_crashed_workers(conn: Connection, "
-            "board: str | None = None, failure_limit: int | None = None) -> list[str]`")
+            "board: str | None = None) -> list[str]`")
 
 
 def _probe_argument(function: str, expected_first: str, found_first: str) -> str:
