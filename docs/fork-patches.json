@@ -309,8 +309,8 @@
       ],
       "paths": [
         "agent/compaction/attempt.py",
-        "agent/compaction/prepared_compaction.py",
-        "agent/context_compressor.py"
+        "agent/compaction/modes/prepared.py",
+        "agent/compaction/context_compressor.py"
       ]
     },
     {
