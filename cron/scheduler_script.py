@@ -593,24 +593,18 @@ def _run_job_script_with_claim_heartbeat(
     the stale-claim TTL; without a heartbeat another scheduler would re-dispatch the one-shot.
     Recurring/unclaimed runs have no durable claim → no thread. The owner is captured from the
     dispatched job, never re-read, so a stale runner cannot extend a replacement owner's claim."""
-    def run() -> tuple[bool, str]:
-        return _run_job_script(script_path, workdir=workdir, cancel_event=cancel_event,
-                               interpreter=job.get("interpreter"))
-
-    schedule = job.get("schedule")
-    claim = job.get("run_claim")
-    owner = str(claim.get("by") or "") if isinstance(claim, dict) else ""
     raw_execution_id = job.get("execution_id")
     # Persisted execution IDs are opaque strings. Do not coerce malformed values:
     # scripts must see the exact durable ID or no execution context at all.
     execution_id = raw_execution_id if isinstance(raw_execution_id, str) and raw_execution_id else None
 
     def run() -> tuple[bool, str]:
-        return _run_job_script(
-            script_path, workdir=workdir, cancel_event=cancel_event,
-            execution_id=execution_id, interpreter=job.get("interpreter"),
-        )
+        return _run_job_script(script_path, workdir=workdir, cancel_event=cancel_event,
+                               execution_id=execution_id, interpreter=job.get("interpreter"))
 
+    schedule = job.get("schedule")
+    claim = job.get("run_claim")
+    owner = str(claim.get("by") or "") if isinstance(claim, dict) else ""
     if not (isinstance(schedule, dict) and schedule.get("kind") == "once" and owner):
         return run()
 
