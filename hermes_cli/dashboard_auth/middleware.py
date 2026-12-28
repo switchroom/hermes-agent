@@ -38,7 +38,6 @@ from hermes_cli.dashboard_auth.request_utils import (
     cookie_origin_is_allowed, extract_bearer as _extract_bearer, is_safe_next_path, keyed_identity,
     scan_session_providers, unreachable_response)
 from hermes_cli.inline_http_middleware import serve_with_headers
-from hermes_cli.web_server_static_assets import WEBAPP_INSTALL_FILES
 from hermes_cli.web_server_surface import surface
 
 _log = logging.getLogger(__name__)
@@ -56,12 +55,10 @@ _GATE_PUBLIC_PREFIXES: tuple[str, ...] = (
 
 # Root files matched exactly. Browsers fetch the page icons without cookies (the Webapp's page icon and
 # home-screen icon are ``/apple-touch-icon.png``), so behind the gate they hit the sign-in redirect
-# and log an auto-SSO ``login_start`` with no sign-in behind it, and the Webapp's install manifest
-# and icons are never offered for install. The browser fetches the Webapp's notification worker
-# again for each update check, which a notification click can start long after the sign-in
-# expired; a redirect there fails the update and starts the same stray ``login_start``.
-_GATE_PUBLIC_FILES: frozenset[str] = frozenset(
-    {"/apple-touch-icon.png", "/notification-worker.js", *(f"/{name}" for name in WEBAPP_INSTALL_FILES)})
+# and log an auto-SSO ``login_start`` with no sign-in behind it. The browser fetches the Webapp's
+# notification worker again for each update check, which a notification click can start long after
+# the sign-in expired; a redirect there fails the update and starts the same stray ``login_start``.
+_GATE_PUBLIC_FILES: frozenset[str] = frozenset({"/apple-touch-icon.png", "/notification-worker.js"})
 
 
 def _path_is_public(path: str) -> bool:

@@ -156,3 +156,25 @@ def test_a_removed_auto_placed_home_copy_stays_the_users_removal(tmp_path, monke
     assert homes.plugin_available("camofox", home) is ships
 
 
+@pytest.mark.parametrize("ships", [False, True])
+def test_a_provider_or_command_recovers_only_when_its_plugin_is_nowhere(tmp_path, monkeypatch, ships):
+    """Naming a left-core provider or command starts the plugin install, unless the image already ships it."""
+    from types import SimpleNamespace
+
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    if ships:
+        (bundled / "gone").mkdir()
+    monkeypatch.setenv("HERMES_BUNDLED_PLUGINS", str(bundled))
+    monkeypatch.setenv("HERMES_HOME", str(_home(tmp_path)))
+    feature = SimpleNamespace(plugin="gone", cli="gone", command=None, old_cli=(), providers=("gone-provider",))
+    recovered = []
+    monkeypatch.setattr(lcm_migrate.table, "LEFT_CORE", (feature,))
+    monkeypatch.setattr(lcm_migrate, "_provider_feature", lambda _name: feature)
+    monkeypatch.setattr(lcm_migrate, "feature_in_use", lambda *_a, **_k: True)
+    monkeypatch.setattr(lcm_migrate, "recover_at_startup", lambda **_k: recovered.append("ran"))
+
+    lcm_migrate.recover_for_provider("gone-provider")
+    lcm_migrate.recover_for_command("gone")
+
+    assert recovered == ([] if ships else ["ran", "ran"])

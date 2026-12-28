@@ -188,3 +188,41 @@ async def test_voice_reply_is_sent_to_its_originating_topic(tmp_path):
     kwargs = adapter.send_voice.await_args.kwargs
     assert kwargs["chat_id"] == CHAT
     assert kwargs["metadata"]["thread_id"] == "10"
+
+
+def test_adapter_topic_entry_speaks_only_in_that_topic(tmp_path):
+    """With no saved mode, the adapter's own per-topic entry decides, for runner replies and voice input alike."""
+    runner, adapter = _runner(tmp_path), _adapter()
+    runner.adapters[Platform.TELEGRAM] = adapter
+    adapter._auto_tts_enabled_chats = {f"{CHAT}:10"}
+    adapter._streaming_tts_turn_completed = lambda *_a, **_k: False
+
+    def wants(thread_id):
+        event = _event(thread_id=thread_id, message_type=MessageType.VOICE)
+        return BasePlatformAdapter._wants_auto_tts(adapter, event, "key", SimpleNamespace(), "Hello!", [])
+
+    assert _speaks(runner, thread_id="10") is True
+    assert _speaks(runner, thread_id="20") is False
+    assert wants("10") is True
+    assert wants("20") is False
+
+
+@pytest.mark.parametrize("thread_id,starts", [("10", True), ("20", False)])
+def test_streaming_speech_starts_only_in_the_topic_that_has_voice_on(tmp_path, monkeypatch, thread_id, starts):
+    runner, adapter = _runner(tmp_path), _adapter()
+    runner.adapters[Platform.TELEGRAM] = adapter
+    adapter._auto_tts_enabled_chats = {f"{CHAT}:10"}
+    runner._gateway_loop = SimpleNamespace()
+    consumer = SimpleNamespace(active=True, start=lambda: None)
+    monkeypatch.setattr("gateway.streaming_tts_consumer.StreamingTTSConsumer", lambda **_k: consumer)
+    holder = [None]
+    runner._run_agent_start_streaming_tts(_event(thread_id=thread_id).source, "voice", None, holder)
+    assert (holder[0] is consumer) is starts
+
+
+@pytest.mark.asyncio
+async def test_voice_off_in_a_topic_updates_only_that_topics_live_entry(tmp_path):
+    runner, adapter = _runner(tmp_path), _adapter()
+    runner.adapters[Platform.TELEGRAM] = adapter
+    await runner._handle_voice_command(_event("/voice off", thread_id="10"))
+    assert adapter._auto_tts_disabled_chats == {f"{CHAT}:10"}

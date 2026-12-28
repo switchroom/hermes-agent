@@ -2,8 +2,8 @@
   "patches": [
     {
       "id": "voice-reply-after-text-and-per-topic",
-      "reason": "The text reply is delivered before its auto-generated voice reply (except on Telegram's caption path), /voice can be set per Telegram topic, and reply audio is written to the profile's audio cache instead of the system temp directory.",
-      "exit": "Nous ships all three and `tests/gateway/test_auto_voice_reply_text_first.py` and `tests/gateway/test_voice_mode_topics.py` pass on stock; the open PR 126895 targets only the text-first part and its current diff differs from this edit.",
+      "reason": "The text reply is delivered before its auto-generated voice reply (except on Telegram's caption path), and /voice can be set per Telegram topic.",
+      "exit": "Nous ships both and `tests/gateway/test_auto_voice_reply_text_first.py` and `tests/gateway/test_voice_mode_topics.py` pass on stock; the open PR 126895 targets only the text-first part and its current diff differs from this edit.",
       "upstream": [
         "https://github.com/NousResearch/hermes-agent/pull/126895"
       ],
@@ -86,19 +86,6 @@
         "terminal_backends/process_registry.py",
         "tools/process_registry_handoff.py",
         "gateway/run_notifications.py"
-      ]
-    },
-    {
-      "id": "webapp-install",
-      "reason": "The web dashboard can be installed as an app, with its manifest and icons served without sign-in.",
-      "exit": "PR 149077 (or equivalent) is merged and `tests/hermes_cli/test_webapp_install_manifest.py` passes on stock.",
-      "upstream": [
-        "https://github.com/NousResearch/hermes-agent/pull/149077"
-      ],
-      "paths": [
-        "hermes_cli/dashboard_auth/middleware.py",
-        "hermes_cli/web_server_dashboard.py",
-        "hermes_cli/web_server_static_assets.py"
       ]
     },
     {
@@ -331,14 +318,6 @@
       "paths": [
         "apps/desktop/src/plugins/hermes-bots/data.ts",
         "web/src/pages/McpPage.tsx"
-      ]
-    },
-    {
-      "id": "no-behaviour-difference",
-      "reason": "No behaviour difference: a type-checking-only method stub that does not exist at run time.",
-      "exit": "Restore to Nous at the next sync.",
-      "paths": [
-        "terminal_backends/process_registry_output_log.py"
       ]
     }
   ]

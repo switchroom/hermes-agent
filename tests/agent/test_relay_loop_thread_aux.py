@@ -77,3 +77,16 @@ def test_smart_approve_on_running_loop_returns_verdict_in_caller_profile(tmp_pat
     assert verdict == "approve"
     assert seen.get("home") == str(caller_home)
     assert seen.get("thread") != threading.main_thread().ident
+
+
+def test_an_error_raised_off_the_running_loop_reaches_the_caller():
+    from agent.async_utils import run_blocking_off_running_loop
+
+    def fail():
+        raise ValueError("provider said no")
+
+    async def on_a_running_loop():
+        return run_blocking_off_running_loop(fail)
+
+    with pytest.raises(ValueError, match="provider said no"):
+        asyncio.run(on_a_running_loop())

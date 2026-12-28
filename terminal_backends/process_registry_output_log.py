@@ -13,7 +13,7 @@ import logging
 import os
 from pathlib import Path
 import time
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 from hermes_dir_acl import make_user_dir
 
 from hermes_constants import get_hermes_home
@@ -80,9 +80,6 @@ def recorded_exit_code(log) -> Optional[int]:
 class ProcessOutputLogMixin:
     """The subclass supplies ``_ingest_output``, ``_clean_shell_noise``, ``_finish_reader``,
     ``_finish_exited`` and ``_detached_host_fate``. See ProcessRegistry."""
-
-    if TYPE_CHECKING:
-        def _finish_reader(self, session, decoder, append, label, wait, exit_code) -> None: ...
 
     def _log_reader_loop(self, session) -> None:
         """Tail ``session.output_log`` until its process ends. The spawner decides the exit from
