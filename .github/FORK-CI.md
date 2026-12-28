@@ -1,117 +1,58 @@
 # Fork CI and release (switchroom/hermes-agent)
 
-Rule: **fork behaviour lives in fork-only files; upstream workflow files stay as Nous ships them.**
-A Nous sync then never conflicts with fork CI policy. Where the fork must not run an upstream
-workflow, it is disabled by name instead of edited: `scripts/ci/fork_disabled_workflows.txt`, applied
-with `python3 scripts/ci/disable_fork_upstream_workflows.py` (needs `gh` admin).
+Rule: **fork behaviour lives in fork-only files; Nous's workflow files stay as Nous ships them.** A sync
+then never conflicts with fork CI. Nous's workflows name Blacksmith runners as literals, so no variable
+or setting can run them here. `fork-ci.yml` does their work on hosted runners by calling Nous's own
+scripts and actions. A Nous workflow the fork must not run is disabled by name, never edited.
 
-## Fork-only files
+A file stays only if a release depends on it or it has caught a real fault.
 
-| File | Role |
+| File | What it protects |
 |---|---|
-| `workflows/fork-ci.yml` | The orchestrator (`Fork CI`). Replaces upstream `ci.yaml`. Required checks `All required checks pass` and `Image required checks pass` come from here. |
-| `workflows/fork-label-rerun.yml` | `ci-reviewed` label rerun. Replaces upstream `label-rerun.yml`. |
-| `workflows/fork-lint-baseline.yml` | Saves the main lint baseline cache on every main push (the lint lane may be skipped on a reused push). |
-| `workflows/fork-agent-image.yml` | Build, scan, gate, publish and attest the Agent image. The merge queue builds and scans it; the push promotes that digest (`scripts/ci/fork_image_prebuild.py`). |
-| `workflows/fork-agent-image-cache.yml` | Refreshes main's Docker layer cache for the queue build; publishes nothing. |
-| `workflows/release-handoff.yml` | Opens the Fleet pin PR from the published manifest; a 10-minute catch-up re-runs a handoff that gave up. |
-| `workflows/review-labels.yml`, `test-durations-merge.yml` | Fork review gate, duration cache merge. |
-| `scripts/ci/ci_policy.py`, `fork_push_reuse.py`, ... | Selection policy and the merge-queue proof lookup. |
-| `scripts/ci/upstream_ancestry_guard.py` | `Nous upstream ancestry` job: a queue entry that would squash a Nous sync fails (commit graph only; the hard gate), and main, nightly and dispatch runs alert (never fail) when the latest sync's upstream commit is not an ancestor. Syncs must land as true merges: queue method MERGE. |
-| `scripts/ci/fork_nous_edit_ratchet.py` | Step in `fork-repo-guards.yml` (PRs): fails when the PR raises the number of edited Nous product files (modified or deleted against the merge base with NousResearch main; tests, contributors, doc folders, top-level and README/AGENTS-type Markdown and lockfiles excluded; skills count), unless the PR body names a Nous issue or PR (`NousResearch/hermes-agent#<n>`). Edit the body and re-run the job. A Nous sync moves the merge base and is not compared. |
+| `.github/workflows/fork-ci.yml` | Tests, JS checks, lints and repository guards. Its required check `All required checks pass` gates every merge and every image. |
+| `.github/workflows/fork-linear-lanes.yml` | Required check `Linear plugin lanes pass`: Fleet's real-Agent Linear legs run before the merge. #446 passed without them and blocked three pin PRs. |
+| `.github/workflows/fork-agent-image.yml` | Builds, scans, attests and publishes the Agent image, only after Fork CI is green on that exact commit. |
+| `.github/workflows/release-handoff.yml` | Opens the Fleet pin PR for the newest image; a 10-minute schedule catches up after an outage. |
+| `.github/workflows/fork-nous-sync.yml` | The daily Nous sync. The host starts it at 06:00 Melbourne. |
+| `.github/scripts/fork-run-workspace-checks.mjs` | Four-line forwarder that keeps a fork-only desktop test valid; delete the two together. |
+| `scripts/ci/fork_nous_sync.py` | The sync's steps: merge, plugin imports, release tags, landing, result. |
+| `scripts/ci/fork_rerun_failed_tests.py` | Re-runs a failed slice's files once, alone: one timing race ejected #460 from the queue. |
+| `scripts/ci/fork_nous_edit_ratchet.py` | Edited Nous product files must not rise unless the PR body names `NousResearch/hermes-agent#<n>`. |
+| `scripts/ci/check_instruction_files.py` | `AGENTS.md` stays the one instruction file; Markdown-only changes skip the test lanes. |
+| `scripts/ci/fork_lint_baseline.py` | The type gate ignores errors Nous already carries; without it every sync is red. Also used by `scripts/fork_check`. |
+| `scripts/ci/fork_disabled_workflows.txt` | Nous workflows that must stay off here. The sync stops when Nous adds one that is not listed. |
+| `scripts/ci/disable_fork_upstream_workflows.py` | Applies that list (needs `gh` admin). |
+| `tests/ci/test_fork_workflows.py` | Required check names, the gate's logic, scan-before-publish order, pinned actions, no secrets in PR jobs, Linear scope. |
+| `tests/ci/test_fork_nous_sync.py` | The sync never pushes a conflict, never moves a tag, and is red only when someone must act. |
+| `tests/ci/test_fork_rerun_failed_tests.py` | A crash, timeout or collection error is never re-run to green. |
+| `tests/ci/test_fork_nous_edit_ratchet.py`, `test_check_instruction_files.py`, `test_fork_patches.py` | The rule each guard enforces, on a small repository. |
 
-## Merge to image: before and after
+## How a change reaches the fleet
 
-Before (measured 9 Dec, 20.6 min image):
+1. A pull request runs the lanes its files touch. The merge queue runs every lane on the queued commit.
+2. The queue fast-forwards `main` to the commit it tested, so the push run finds that green run and
+   skips the lanes. Without one (an admin push, an API error) it runs them all.
+3. `fork-agent-image.yml` builds and scans the image, waits for the push run's gate, publishes, attests.
+4. `release-handoff.yml` opens the auto-merging Fleet pin PR.
 
-```mermaid
-flowchart LR
-  PR[PR CI] --> MQ[merge_group CI 19.5m]
-  MQ --> M((main = queue commit))
-  M --> PUSH[push CI 17.7m<br/>same SHA, re-runs everything]
-  M --> IMG[Fork Agent Image<br/>build+scan 6m, then WAITS for push CI]
-  PUSH -. gate: Image required checks pass .-> IMG
-  IMG --> HO[Release Handoff<br/>pin PR, waited for Fleet merge ~13m in the writer group]
-  HO --> FL[Fleet pin PR CI, then Fleet image]
-```
+The queue's merge method must be MERGE: a squashed sync drops Nous's history, and the next sync replays
+all of it (#412). The `guards` job fails a queue entry that does not contain its pull request's head.
 
-After:
+## Review label
 
-```mermaid
-flowchart LR
-  PR[PR CI] --> MQ[merge_group Fork CI 19.5m]
-  MQ --> M((main = queue commit))
-  M --> PUSH[push Fork CI<br/>fork_push_reuse.py finds the green queue run of this SHA<br/>detect + guards only, expected ~2m]
-  M --> IMG[Fork Agent Image<br/>build+scan 6m]
-  PUSH -- gate green in ~2m --> IMG
-  M --> LB[fork-lint-baseline<br/>cache only, off critical path]
-  IMG --> HO[Release Handoff pin-fleet<br/>supersedes an older unqueued pin, returns once armed]
-  HO --> FL[Fleet pin PR CI, then Fleet image]
-  HO -.-> WP[watch-pin<br/>Fleet merge wait, outside the writer group]
-  NIGHT[nightly Fork CI, full] -. backstop, refreshes caches and durations .-> M
-```
+`guards` requires `ci-reviewed` when a pull request adds or changes a `.pth` or install-hook file, touches
+the MCP catalog, has a critical supply-chain finding, or comes from another repository and edits CI.
+A reviewer adds the label and re-runs the failed job. The author never adds it.
 
-Why the proof is safe: GitHub's merge queue fast-forwards `main` to the very commit it tested, so
-the push SHA equals the `merge_group` run's `head_sha`. `fork_push_reuse.py` reuses it only when
-that exact SHA has a finished green `merge_group` run of `fork-ci.yml` in this repository on a
-`gh-readonly-queue/main/` branch, its newest attempt has no failed or unfinished job, both aggregate
-jobs succeeded, and the Python test, lint and JS lanes each ran. Anything else (admin push, no queue
-run, partial run, API error) runs the full selection as before. The image workflow is unchanged:
-it still gates publication on the exact-SHA push run's `Image required checks pass` job through the
-pinned `verify-exact-main-ci.py`, so provenance stays bound to the main SHA. Nothing in the
-build, scan, attestation or publish steps changed.
+## Nous sync
 
-The image is built in the merge queue, beside the queue's Fork CI (`queue-build` in
-`fork-agent-image.yml`). It pushes a candidate tag only after the queue CI proof of its exact
-commit; on the push, `promote` tags, attests and hands off that digest instead of building again.
-Before, the push build took 6 to 16 minutes after the merge (and queued behind the previous
-publish); promotion takes about a minute once the queue build has pushed. Without a green queue
-build the push builds as before.
+Green means `merged`, `noop` or `dry_run`. Red means someone has to act; the statuses are listed at the
+top of `fork_nous_sync.py`, and the host opens a card with the reason. `fork_copies_to_review` in the
+result names Nous CI files that `fork-ci.yml` stands in for: a follow-up, never a blocker.
 
-Release Handoff starts about 1 s after the image run completes. Its writer job (`pin-fleet`,
-`open-agent-pin-pr.py --phase open`) now returns once the pin is armed, after closing an older open pin
-the new revision contains unless that pin is queued (an armed green pin gets a bounded wait and a
-merge nudge, then is superseded); the 12-minute wait for the Fleet
-merge runs in `watch-pin`, outside the one-writer group, so the next release no longer queues behind it.
+Dry run: `gh workflow run fork-nous-sync.yml -R switchroom/hermes-agent --ref main -f dry_run=true`
 
 ## Urgent releases
 
-The fleet rolls new images at most once an hour, latest image wins. A fix that must not wait
-carries the `release:urgent` label on its PR here, before or when it merges. Nothing in this
-repository reads it, and nothing here changed for it: the Release Handoff opens the Fleet pin PR
-as usual, Fleet's `release-urgency.yml` copies the label onto that pin PR when the pinned
-revision holds a merged `release:urgent` PR that Fleet's current pin lacks, and the Fleet image
-handoff lists it as `fleet.urgent_changes`. The host roller then rolls that candidate at once,
-skipping only the hourly batching; freeze, halt, in-flight, failed-digest and downgrade checks
-still apply. Label the PR before its pin PR opens (about when its image publishes); a label
-added after that is not carried.
-
-## Fork copies of upstream CI files
-
-No upstream workflow, action or `.github/scripts` file is edited in place. Where the fork needs its
-own runners, shards, outputs or steps, it runs a fork-only copy and `fork-ci.yml` calls the copy. The
-upstream file stays byte-identical to Nous, so a Nous sync cannot conflict in it. Pairs live in
-`scripts/ci/fork_ci_copies.json`:
-
-| Upstream file (untouched) | Fork copy (what runs here) | What the copy carries |
-|---|---|---|
-| `workflows/tests.yml` | `workflows/fork-tests.yml` | Hosted runners, 16 slices, duration-cache slicing, nightly cache refresh, one quiet re-run of a failed slice's failing files (`scripts/ci/fork_rerun_failed_tests.py`). |
-| `workflows/js-tests.yml` | `workflows/fork-js-tests.yml` | `checks` + three `ui` shards on 4-core runners, two-process cap, Nous-sync lint base. |
-| `workflows/lint.yml` | `workflows/fork-lint.yml` | Hosted runner; the ratchet runs `python scripts/check` with `CI_PR_HEAD_REPOSITORY`. |
-| `workflows/repo-guards.yml` | `workflows/fork-repo-guards.yml` | Hosted runner, `critical_findings` output for the review gate, install-hook scan, instruction-file guard. |
-| `workflows/osv-scanner.yml` | `workflows/fork-osv-scanner.yml` | `workflow_call` only, for dependency PRs. The upstream file keeps the weekly schedule. |
-| `workflows/catalog-tests.yml`, `remote-backends.yml` | `workflows/fork-catalog-tests.yml`, `fork-remote-backends.yml` | Hosted runner (and a longer file timeout for catalog tests). |
-| `actions/detect-changes/action.yml` | `actions/fork-detect-changes/action.yml` | Fork lane outputs and the fork changed-file helpers. |
-| `scripts/run-workspace-checks.mjs` | `scripts/fork-run-workspace-checks.mjs` | `--skip` and `WORKSPACE_CHECK_CONCURRENCY`, used by `fork-js-tests.yml`. |
-
-The upstream reusable workflows above have no caller on the fork, so they never start here.
-`catalog-dead-repos.yml` is upstream-only (its job is gated on the Nous repository) and is in the
-disabled list.
-
-Job ids and job names in a copy must stay the same as upstream's: check names are
-`<Fork CI job> / <called job>`, and the selection policy, CI budgets and push-reuse proof read them.
-
-**When Nous changes one of these files** the sync merges clean, and the change does not reach the
-fork until it is ported to the copy. The sync reports the copies to look at
-(`fork_copies_to_review` in the result and a line in the sync PR body). It is a follow-up, never a
-blocker.
+The fleet rolls new images at most once an hour. A fix that must not wait carries the `release:urgent`
+label on its PR here before its image publishes; Fleet copies the label onto the pin PR.

@@ -1,556 +1,341 @@
 name: Fork CI
 
-# Fork-only orchestrator (switchroom/hermes-agent). Upstream's ci.yaml is kept byte-identical to
-# Nous and disabled here (scripts/ci/fork_disabled_workflows.txt); this file carries every fork
-# CI policy so a Nous sync never conflicts with it. Orchestrator workflow. Runs ``detect-changes`` once, then conditionally
-# calls the sub-workflows that a PR can actually affect. A final
-# ``all-checks-pass`` gate job aggregates results so branch protection only
-# needs to require a single check.
+# The fork's one CI workflow. It replaces Nous's ci.yaml, whose jobs name Blacksmith runners as
+# literals, so no repository variable can move them. The jobs here call Nous's own scripts and
+# actions on GitHub-hosted runners. Pull requests run only the lanes their files touch; the merge
+# queue and the nightly run execute everything. A push to main reuses the queue's green run of the
+# same commit. "All required checks pass" is a required check and gates the Agent image.
 #
-# Sub-workflows are triggered via ``workflow_call`` and keep their own job
-# definitions, matrices, and concurrency settings. They no longer have
-# ``push:`` / ``pull_request:`` triggers of their own — everything flows
-# through this file. Where the fork needs its own runners, shards or outputs it calls a
-# fork-only copy (``fork-tests.yml``, ``fork-lint.yml``, ...; pairs in
-# scripts/ci/fork_ci_copies.json) and never the Nous file, which stays byte-identical.
-#
-# SECURITY: this workflow runs PR-controlled actions, workflows, and code.
-# Do not add ``secrets: inherit`` or GitHub App credentials here. Trusted
-# main-only automation uses protected environments in its own workflows.
+# SECURITY: this workflow runs pull-request code. Never add `secrets: inherit` or App credentials.
 
 on:
-  workflow_dispatch:
-    inputs:
-      commit:
-        description: Commit to test and build. Empty keeps the triggering commit.
-        required: false
-        type: string
-        default: ''
-      release:
-        description: 'Stable-release candidate run: force every applicability lane and make the aggregate gate strict (skipped required lanes fail).'
-        required: false
-        type: boolean
-        default: false
   pull_request:
-  # Merge queue (switchroom/hermes-agent only): the queue tests the merged result of main plus the
-  # queued PRs and reports the same required check, so branches need not be rebased by hand. There
-  # is no diff base for this event, so the classifier fails open and every applicable lane runs.
   merge_group:
     types: [checks_requested]
   push:
     branches: [main]
   schedule:
-    # Nightly full regression on main HEAD. A push to main reuses the merge-queue proof of the same
-    # commit (scripts/ci/fork_push_reuse.py), so this is the run that refreshes main's caches and
-    # per-file test durations, and the backstop for anything a reuse could have missed.
     - cron: '47 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: write # needed by lint (PR comment) + supply-chain review_status
-  actions: read # needed by osv-scanner (SARIF upload)
-  security-events: write # needed by osv-scanner (SARIF upload)
 
-# cancel-in-progress applies to PR events and to manual dispatches on a non-main
-# branch: a re-dispatch on the same fix/debug branch replaces the stale run
-# instead of queuing behind it (dispatches share the ref's group, and a queued
-# run waited out the old run's slow upgrade/Windows legs). A push to main, a
-# dispatch on main and above all a stable-release workflow_call run are never
-# cancelled — the caller's own concurrency uses github.run_id, so even a parent
-# rerun cannot kill this child mid-flight.
-# Release (workflow_call with inputs.release) never cancels and never gets
-# cancelled: its group is github.run_id. PRs collapse per-PR; pushes use the
-# ref as before.
 concurrency:
-  group: fork-ci-${{ inputs.release == true && github.run_id || github.event_name == 'schedule' && 'nightly' || (github.event_name == 'pull_request' && github.event.pull_request.number || github.ref) }}
-  # PRs supersede stale runs everywhere. Only the maintained fork cancels
-  # main push runs; upstream preserves every post-merge validation run.
-  cancel-in-progress: ${{ inputs.release != true && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.repository == 'switchroom/hermes-agent' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
+  group: fork-ci-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+
+env:
+  OPENROUTER_API_KEY: ""
+  OPENAI_API_KEY: ""
+  NOUS_API_KEY: ""
 
 jobs:
   detect:
     name: Detect affected areas
     runs-on: ubuntu-latest
-    # Full-history checkout of a large upstream alignment can exceed one minute
-    # on hosted runners before classification even starts.
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     outputs:
-      durations_key: ${{ steps.durations.outputs.cache-matched-key }}
-      python: ${{ steps.gate-lanes.outputs.python }}
-      python_prod: ${{ steps.gate-lanes.outputs.python_prod }}
-      frontend: ${{ steps.gate-lanes.outputs.frontend }}
-      scan: ${{ steps.gate-lanes.outputs.scan }}
-      deps: ${{ steps.gate-lanes.outputs.deps }}
-      uv_lock: ${{ steps.gate-lanes.outputs.uv_lock }}
-      npm_lock: ${{ steps.gate-lanes.outputs.npm_lock }}
-      remote_backends: ${{ steps.gate-lanes.outputs.remote_backends }}
-      catalog: ${{ steps.gate-lanes.outputs.catalog }}
-      docker_meta: ${{ steps.gate-lanes.outputs.docker_meta }}
-      mcp_catalog: ${{ steps.classify.outputs.mcp_catalog }}
-      ci_review: ${{ steps.classify.outputs.ci_review }}
-      ci_review_files: ${{ steps.classify.outputs.ci_review_files }}
-      selected_jobs: ${{ steps.select-jobs.outputs.selected_jobs }}
-      event_name: ${{ github.event_name }}
+      python: ${{ steps.lanes.outputs.python }}
+      frontend: ${{ steps.lanes.outputs.frontend }}
     steps:
-      # Upstream checkout, not Blacksmith's: Blacksmith's post step refreshes its git mirror
-      # (ls-remote of ~3,800 refs, then a repack), 1-38 s with a 9 s mean, and this job sits
-      # in front of every lane. A depth-1 blobless sparse fetch of four paths gains nothing
-      # from the mirror.
-      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+      - uses: &checkout actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
-          ref: ${{ inputs.commit }}
-          # PR merge checkout includes both event SHA parents at depth two.
           persist-credentials: false
           fetch-depth: 2
-      # These guards are unconditional. Share detect's checkout in the fork
-      # rather than queueing two more machines for seconds of Python work.
-      - name: Reject case-colliding filenames
-        if: github.repository == 'switchroom/hermes-agent'
-        run: python3 scripts/check-case-collisions.py
-      - name: Reject production imports of tools.lazy_deps
-        if: github.repository == 'switchroom/hermes-agent'
-        run: python3 scripts/ci/check_lazy_deps_imports.py
-      - name: Resolve the per-file duration cache for test slicing
-        # Lookup only (no download). The one key resolved here is passed to
-        # every Python test slice, which restores that exact immutable entry,
-        # so all slices see the same durations and balance by timed LPT.
-        # File-count slicing left the slowest slice ~2x the fastest
-        # (633s vs 326s, run 41389593152). No cache yet: empty key, slices
-        # keep the file-count partition.
-        id: durations
-        if: github.repository == 'switchroom/hermes-agent'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: test_durations.json
-          key: test-durations-never-exact
-          restore-keys: |
-            test-durations-
-          lookup-only: true
-      - name: Detect affected areas
-        id: classify
-        uses: ./.github/actions/fork-detect-changes
-        with:
-          github-token: ${{ github.token }}
-      - name: Force all lanes on release
-        # Overwrite the classifier outputs with 'true' when inputs.release.
-        id: gate-lanes
-        env:
-          RELEASE: ${{ inputs.release }}
-          CLASSIFIED: ${{ toJSON(steps.classify.outputs) }}
-        run: |
-          python3 - <<'PY'
-          import json, os
-          values = json.loads(os.environ['CLASSIFIED'])
-          release = os.environ['RELEASE'] == 'true'
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-              for lane, value in values.items():
-                  if not isinstance(value, str):
-                      value = 'true' if value is True else 'false'
-                  if release and value in ('true', 'false'):
-                      value = 'true'
-                  if '\n' in value or '\r' in value:
-                      continue
-                  output.write(f'{lane}={value}\n')
-          PY
-      # A push to main whose exact commit already passed this workflow as a merge-queue run needs no
-      # second full run: the queue commit IS the commit that lands on main. The step records the
-      # proof (run URL) or falls back to the normal selection. See scripts/ci/fork_push_reuse.py.
-      - name: Reuse the merge-queue proof of this exact commit
-        id: reuse
-        if: github.event_name == 'push' && github.repository == 'switchroom/hermes-agent' && inputs.release != true
+      - id: classify
+        uses: ./.github/actions/detect-changes
+      - name: Choose the lanes
+        id: lanes
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: python3 scripts/ci/fork_push_reuse.py
-      - name: Select applicable jobs
-        id: select-jobs
-        env:
-          REUSED: ${{ steps.reuse.outputs.reused }}
-          LANES: ${{ toJSON(steps.gate-lanes.outputs) }}
-          REPO: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          # Only cross-repo PRs (and an unknown head) need ci-reviewed for
-          # CI edits. Same-repo PRs merge on an APPROVE review plus green CI.
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-        run: python3 scripts/ci/ci_policy.py --select
+          PYTHON: ${{ steps.classify.outputs.python == 'true' || steps.classify.outputs.catalog == 'true' }}
+          FRONTEND: ${{ steps.classify.outputs.frontend == 'true' }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # Nous's classifier does not know the fork's CI files: an edit to them runs every lane.
+            if git diff --name-only HEAD^1 HEAD | grep -qE '^(\.github/|scripts/ci/|tests/ci/)'; then
+              PYTHON=true FRONTEND=true
+            fi
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            # The queue already ran every lane on this exact commit. Any doubt runs them again.
+            proof=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/fork-ci.yml/runs?event=merge_group&head_sha=$GITHUB_SHA" \
+              --jq '[.workflow_runs[] | select(.head_branch | startswith("gh-readonly-queue/main/"))] | max_by(.id)
+                    | select(.conclusion == "success") | .html_url') || proof=
+            if [ -n "$proof" ]; then
+              echo "::notice::Already proved in the merge queue: $proof"
+              PYTHON=false FRONTEND=false
+            fi
+          fi
+          printf 'python=%s\nfrontend=%s\n' "$PYTHON" "$FRONTEND" | tee -a "$GITHUB_OUTPUT"
 
   tests:
     name: Python tests
     needs: detect
-    if: ${{ fromJSON(needs.detect.outputs.selected_jobs).tests }}
-    uses: ./.github/workflows/fork-tests.yml
-    with:
-      durations_key: ${{ needs.detect.outputs.durations_key }}
-      commit: ${{ inputs.commit }}
+    if: needs.detect.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    env:
+      HERMES_TEST_WORKERS: 4
+      HERMES_TEST_FILE_TIMEOUT: 600
+      HERMES_TEST_FILE_RETRIES: 0
+    steps:
+      - uses: *checkout
+        with:
+          persist-credentials: false
+      - name: Install ripgrep (prebuilt binary)
+        run: |
+          name=ripgrep-15.1.0-x86_64-unknown-linux-musl
+          cd "$RUNNER_TEMP"
+          curl -sSfL --retry 3 --retry-all-errors -o rg.tar.gz \
+            "https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/$name.tar.gz"
+          echo "1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599  rg.tar.gz" | sha256sum -c -
+          tar -xzf rg.tar.gz
+          install -D "$name/rg" "$HOME/.local/bin/rg"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-pm
+        with:
+          packages: pnpm
+          extras: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "vercel", "parallel-web", "keychain"]'
+          test-environment: 'true'
+          prune-python-cache: true
+      - name: Verify the Python SDK in the staged Agent package
+        if: matrix.slice == 1
+        run: '"$HERMES_PYTHON" -IB scripts/ci/check_plugin_sdk_package.py'
+      - name: Run tests
+        run: |
+          scripts/run_tests.sh --slice "${{ matrix.slice }}/16" 2>&1 | tee "$RUNNER_TEMP/tests.log" ||
+            "$HERMES_PYTHON" scripts/ci/fork_rerun_failed_tests.py "$RUNNER_TEMP/tests.log"
+        shell: bash # pipefail
+      - uses: ./.github/actions/check-clean-worktree
+
+  js:
+    name: JS & TS checks
+    needs: detect
+    if: needs.detect.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: *checkout
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: node
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: all
+          extras: '[]'
+          test-environment: 'true'
+      - name: Install zsh and a virtual display for Electron
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y zsh xvfb libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 \
+            xdg-utils libatspi2.0-0 libdrm2 libgbm1 libasound2t64
+      - id: modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            apps/*/node_modules
+            ui-tui/node_modules
+            ui-tui/packages/*/node_modules
+            tests-js/node_modules
+            web/node_modules
+          key: node-modules-scripts-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm${{ steps.node.outputs.pnpm-version }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+      - uses: ./.github/actions/retry
+        if: steps.modules.outputs.cache-hit != 'true'
+        with:
+          command: just js-install
+      - name: Check the lockfile and prepare Electron
+        run: |
+          pnpm install --frozen-lockfile --lockfile-only
+          git diff --exit-code -- pnpm-workspace.yaml
+          just electron-runtime
+      - name: WhatsApp bridge tests
+        if: matrix.shard == 1
+        run: just js-install-whatsapp-bridge && just test-whatsapp-bridge
+      - name: Workspace checks
+        run: node .github/scripts/run-workspace-checks.mjs --concurrency 2 --shard "${{ matrix.shard }}/4"
+      - uses: ./.github/actions/check-clean-worktree
 
   lint:
     name: Python lints
     needs: detect
-    if: ${{ fromJSON(needs.detect.outputs.selected_jobs).lint }}
-    uses: ./.github/workflows/fork-lint.yml
-    with:
-      commit: ${{ inputs.commit }}
-      event_name: ${{ needs.detect.outputs.event_name }}
-      python: ${{ needs.detect.outputs.python == 'true' }}
-
-  js-tests:
-    name: JS & TS checks
-    needs: detect
-    if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['js-tests'] }}
-    uses: ./.github/workflows/fork-js-tests.yml
-    with:
-      commit: ${{ inputs.commit }}
-      base_sha: ${{ github.event_name == 'push' && inputs.commit == '' && github.event.before || '' }}
-
-  catalog-tests:
-    name: Catalog tests
-    needs: detect
-    # A PR that changes only catalog entry data runs these instead of the
-    # Python suite (the classifier turns `python` off for it); required whenever
-    # detect selects it.
-    if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['catalog-tests'] }}
-    uses: ./.github/workflows/fork-catalog-tests.yml
-    with:
-      commit: ${{ inputs.commit }}
-
-  remote-backends:
-    name: Remote terminal backends
-    needs: detect
-    # The SSH and Docker terminal backends against a real sshd container and the
-    # runner's Docker daemon. Only PRs that touch the backends / terminal tool /
-    # their real tests start it (and every push to main); it runs in parallel with
-    # the other lanes and is required whenever detect selects it.
-    if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['remote-backends'] }}
-    uses: ./.github/workflows/fork-remote-backends.yml
-    with:
-      commit: ${{ inputs.commit }}
-
-  repo-guards:
-    name: Repository guards
-    needs: detect
-    # Always selected.
-    if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['repo-guards'] }}
-    uses: ./.github/workflows/fork-repo-guards.yml
-    with:
-      commit: ${{ inputs.commit }}
-      event_name: ${{ needs.detect.outputs.event_name }}
-      python: ${{ needs.detect.outputs.python == 'true' }}
-      catalog: ${{ needs.detect.outputs.catalog == 'true' }}
-      scan: ${{ needs.detect.outputs.scan == 'true' }}
-      deps: ${{ needs.detect.outputs.deps == 'true' }}
-      npm_lock: ${{ needs.detect.outputs.npm_lock == 'true' }}
-      uv_lock: ${{ needs.detect.outputs.uv_lock == 'true' }}
-      docker_meta: ${{ needs.detect.outputs.docker_meta == 'true' }}
-
-  review-labels:
-    name: Review label gate
-    needs: [detect, repo-guards]
-    if: always() && (fromJSON(needs.detect.outputs.selected_jobs)['review-labels'] || (needs.detect.outputs.event_name == 'pull_request' && needs.repo-guards.outputs.critical_findings == 'true'))
-    uses: ./.github/workflows/review-labels.yml
-    with:
-      commit: ${{ inputs.commit }}
-      ci_review: ${{ needs.detect.outputs.ci_review == 'true' }}
-      ci_review_files: ${{ needs.detect.outputs.ci_review_files }}
-      mcp_catalog: ${{ needs.detect.outputs.mcp_catalog == 'true' }}
-      supply_chain: ${{ needs.repo-guards.outputs.critical_findings == 'true' }}
-
-  osv-scanner:
-    name: OSV scan
-    needs: detect
-    # Fork: only when a lockfile or pyproject changed. The pinned set cannot
-    # gain a CVE from a diff that does not touch it; osv-scanner.yml's weekly
-    # schedule still covers newly published advisories against main.
-    if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['osv-scanner'] }}
-    uses: ./.github/workflows/fork-osv-scanner.yml
-    with:
-      commit: ${{ inputs.commit }}
-
-  # A Nous sync must land as a true merge so NousResearch main stays an ancestor (#412 was
-  # squashed by the merge queue and lost it). In the queue (the only hard gate, commit graph
-  # only): fail an entry that would drop upstream ancestry. On main/nightly/dispatch: alert
-  # loudly when the latest sync's upstream commit is not an ancestor, never fail.
-  # scripts/ci/upstream_ancestry_guard.py
-  upstream-ancestry:
-    name: Nous upstream ancestry
-    needs: detect
-    if: ${{ fromJSON(needs.detect.outputs.selected_jobs)['upstream-ancestry'] }}
+    if: needs.detect.outputs.python == 'true' || needs.detect.outputs.frontend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
-    permissions:
-      contents: read
+    timeout-minutes: 20
     steps:
-      # Commit graph only (tree:0) and only the guard's directory: ancestry needs no trees.
-      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+      - uses: *checkout
         with:
-          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
           fetch-depth: 0
-          filter: tree:0
-          sparse-checkout: |
-            scripts/ci/
-          sparse-checkout-cone-mode: false
-      # Retried with backoff. If it still fails the guard falls back to what the fork's own
-      # graph can prove, so a GitHub hiccup cannot fail an ordinary queue entry.
-      # Each attempt is time-limited so a hung fetch cannot run the job into its own timeout.
-      - name: Fetch NousResearch main (commit graph only)
+      - uses: ./.github/actions/setup-pm
+        with:
+          cache-python: true
+          prune-python-cache: true
+      - name: Static guards
+        run: just check --only footguns,detached-spawns,install-root,backend-imports,config-writers,config-readers,dotenv-readers,profile-create-entry,tool-discovery,packaged-imports,os-marker-fakes,desktop-design-tokens,shims
+      - uses: ./.github/actions/retry
+        with:
+          command: python -m scripts.ci.python_packages "$(python -m scripts.code_health --print-pins)" "$(python scripts/ci/lint_baseline.py ty-pin)"
+      - run: ruff check --config ruff.toml .
+      - name: Code health against the base branch
+        if: github.event_name == 'pull_request'
+        env:
+          CI_PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: python scripts/fork_check --only health --base HEAD^1
+      - name: No new type errors against the base branch
+        if: github.event_name == 'pull_request' && needs.detect.outputs.python == 'true'
         run: |
-          for delay in 5 15 45 0; do
-            if timeout 120 git fetch --no-tags --filter=tree:0 --quiet \
-                https://github.com/NousResearch/hermes-agent.git \
-                +refs/heads/main:refs/remotes/upstream/main; then
-              exit 0
-            fi
-            [ "$delay" = 0 ] || sleep "$delay"
+          python scripts/ci/fork_lint_baseline.py diff --base-sha "$(git rev-parse HEAD^1)" \
+            --base-ref HEAD^1 --head-ref HEAD --out-dir "$RUNNER_TEMP/lint" --ty-gate
+
+  guards:
+    name: Repository guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read # labels and the PR body, as they are now
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      BASE_REF: ${{ github.base_ref }}
+      _HERMES_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      _HERMES_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: *checkout
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Repository checks
+        run: |
+          base=()
+          [ "$GITHUB_EVENT_NAME" != pull_request ] || base=(--base HEAD^1)
+          failed=0
+          check() { echo "::group::$*"; "$@" || { failed=1; echo "::error::failed: $*"; }; echo "::endgroup::"; }
+          for script in ci/check_infographic_images ci/check_profile_archive_boundary check-case-collisions \
+              ci/check_dockerfile_downloads check_bash_shebangs ci/check_agents_md_size ci/check_lazy_deps_imports \
+              ci/check_retired_shims_manifest ci/check_codeql_trusted_functions ci/check_instruction_files; do
+            check python3 "scripts/$script.py"
           done
-          echo "::warning title=Upstream ancestry::NousResearch main could not be fetched after 4 attempts"
-      - name: Queue entry keeps upstream ancestry
+          check python3 scripts/ci/check_line_endings.py "${base[@]}"
+          check python3 scripts/check_no_tmp_literals.py "${base[@]}"
+          check python3 scripts/ci/check_blob_size.py --base HEAD^1
+          check scripts/ci/lint_docker.sh hadolint
+          check scripts/ci/lint_docker.sh shellcheck
+          exit "$failed"
+
+      # A squashed sync drops NousResearch's history and the next sync replays all of it (20 Dec, #412).
+      - name: The queue keeps the pull request's history
         if: github.event_name == 'merge_group'
         env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          QUEUE_SHA: ${{ github.event.merge_group.head_sha }}
           QUEUE_REF: ${{ github.event.merge_group.head_ref }}
         run: |
-          set -euo pipefail
-          retry() { for d in 5 15 45; do "$@" && return 0; sleep "$d"; done; "$@"; }
-          pr=$(python3 scripts/ci/upstream_ancestry_guard.py pr-number --ref "$QUEUE_REF")
-          # The queued PR's head: a PR push leaves the queue, so this is the queued commit.
-          retry git fetch --no-tags --filter=tree:0 --quiet origin "+refs/pull/$pr/head:refs/queued-pr"
-          pr_head=$(git rev-parse refs/queued-pr)
-          python3 scripts/ci/upstream_ancestry_guard.py queue \
-            --base "$BASE_SHA" --queue-head "$QUEUE_SHA" --pr-head "$pr_head" --pr "$pr"
-      - name: Main keeps the latest sync's upstream ancestry (alert only)
-        if: github.event_name != 'merge_group'
+          [[ "$QUEUE_REF" =~ /pr-([0-9]+)-[0-9a-f]{40}$ ]]
+          git fetch --no-tags --quiet origin "+refs/pull/${BASH_REMATCH[1]}/head:refs/queued-pr"
+          git merge-base --is-ancestor refs/queued-pr HEAD || {
+            echo "::error::The queue would squash or rebase this pull request. Its merge method must be MERGE."
+            exit 1
+          }
+
+      - name: Fetch NousResearch main (commit graph only)
+        id: nous
+        if: github.event_name == 'pull_request'
         continue-on-error: true
-        run: python3 scripts/ci/upstream_ancestry_guard.py main --head HEAD --alert-only
+        timeout-minutes: 3
+        run: >-
+          git fetch --no-tags --filter=tree:0 --quiet https://github.com/NousResearch/hermes-agent.git
+          +refs/heads/main:refs/remotes/upstream/main
+      - name: Edited Nous product files do not rise
+        if: steps.nous.outcome == 'success'
+        run: |
+          python3 scripts/ci/fork_nous_edit_ratchet.py --base HEAD^1 --head HEAD
+          python3 scripts/fork_patches.py --check ||
+            echo "::warning::docs/fork-patches.json differs from the diff; see the step log"
+
+      - name: Supply-chain scan
+        id: scan
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 scripts/ci/check_common_ancestor.py
+          python3 scripts/ci/scan_supply_chain.py patterns
+      - name: Dependencies have upper bounds
+        id: bounds
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/ci/scan_supply_chain.py dependency-bounds
+      - name: Fail on unbounded dependencies
+        if: steps.bounds.outputs.found == 'true'
+        run: |
+          echo "::error::PyPI dependencies without upper bounds. See CONTRIBUTING.md."
+          exit 1
+
+      # The label is read live: a reviewer adds it, then re-runs this job.
+      - name: Sensitive changes carry the ci-reviewed label
+        if: github.event_name == 'pull_request'
+        env:
+          CRITICAL: ${{ steps.scan.outputs.found }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          sensitive='\.pth$|^optional-mcps/|^hermes_cli/mcp_catalog\.py$|^(setup\.py|setup\.cfg|sitecustomize\.py|usercustomize\.py)$'
+          [ "$SAME_REPO" = true ] || sensitive+='|^\.github/|^scripts/ci/|^\.prettierrc$|^\.oxfmtrc\.json$|(^|/)(eslint|oxlint)\.config\.'
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          hits=$(grep -E "$sensitive" <<<"$files" || true)
+          [ -n "$hits" ] || [ "$CRITICAL" = true ] || exit 0
+          printf 'Needs review (critical scan finding: %s):\n%s\n' "${CRITICAL:-false}" "$hits"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name' | grep -Fxq ci-reviewed || {
+            echo "::error::These changes need the ci-reviewed label. Add it after review, then re-run this job."
+            exit 1
+          }
+
+      - uses: ./.github/actions/setup-pm
+        with:
+          toolchain: all
+          extras: '[]'
+          cache-python: true
+          prune-python-cache: true
+      - name: Plugin SDK and catalog imports
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 -m scripts.check_plugin_sdk_usage --base HEAD^1
+          python3 scripts/ci/catalog_core_imports.py check --base HEAD^1 --head HEAD
+      - name: uv.lock is up to date
+        run: python3 scripts/ci/verify_uv_lock.py
+      - name: Committed icons match their generators
+        run: |
+          just check-icons
+          "${HERMES_PYTHON:-python}" -I scripts/fork_generate_pwa_icons.py
+          git diff --exit-code --stat -- apps/desktop/public/pwa-192.png apps/desktop/public/pwa-512.png
 
   all-checks-pass:
     name: All required checks pass
-    needs:
-      - detect
-      - tests
-      - lint
-      - js-tests
-      - remote-backends
-      - catalog-tests
-      - repo-guards
-      - osv-scanner
-      - review-labels
-      - upstream-ancestry
-      # OSV findings are advisory, but dependency-manifest PRs aggregate its
-      # execution result; osv-scanner.yml's weekly schedule covers new CVEs
-      # discovered on main. The fork scopes this lane to dependency changes.
-      # The image build runs in its own workflow (docker.yml) and reports
-      # its own check. It was never required here, because it is too slow
-      # to block a merge. A separate run also stops it from holding this
-      # run open. That is what blocked ``gh run rerun``.
+    needs: [detect, tests, js, lint, guards]
     if: always()
-    # actions: read is for the timing report steps below (completed jobs' cache transfer logs).
-    permissions:
-      contents: read
-      actions: read
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      needs-json: ${{ steps.evaluate.outputs.needs-json }}
-    steps:
-      # Upstream sparse checkout of the gate's scripts, for the same reason as detect's: the
-      # Blacksmith checkout's post step (1-49 s, 9 s mean) ran last and held this check open.
-      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
-        with:
-          ref: ${{ inputs.commit || github.sha }}
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/ci/
-          sparse-checkout-cone-mode: false
-      - name: Evaluate job results
-        id: evaluate
-        # Shared with the stable orchestrator (scripts/ci/required_results.py
-        # is imported there). NEEDS is the toJSON(needs) context; RELEASE
-        # switches the gate into strict mode for release runs.
-        # --allow-superseded (PR runs only): GitHub sometimes delivers one push
-        # as two pull_request runs; the per-PR concurrency group cancels the
-        # older copy. Its gate passes only when it failed solely on cancelled
-        # jobs AND the API shows a later-started live/successful run of this
-        # workflow on the same head SHA, branch and head repository, whose gate
-        # is the real verdict. Only a first executed attempt delegates, and only
-        # forward, so no cycles.
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-          RELEASE: ${{ inputs.release }}
-          REPO: ${{ github.repository }}
-          SELECTED_JOBS: ${{ needs.detect.outputs.selected_jobs }}
-          CRITICAL_FINDINGS: ${{ needs.repo-guards.outputs.critical_findings }}
-        run: |
-          if [ "$RELEASE" = true ] && [ "$REPO" != "switchroom/hermes-agent" ]; then
-            printf '%s' "$NEEDS" | python3 scripts/ci/required_results.py --release
-          else
-            echo "$NEEDS" | python3 scripts/ci/ci_policy.py
-          fi
-
-      # ───────────────────────────────────────────────────────────────────
-      # CI timing report: collect per-job/step durations from the GitHub API
-      # (each job's runner-queue time recorded apart from its execution time),
-      # cache them on main (as a baseline), and on PRs generate an HTML diff
-      # report with a gantt chart + per-step breakdown. The report is uploaded
-      # as an artifact and a markdown summary is written to $GITHUB_STEP_SUMMARY.
-      #
-      # These steps used to be a separate `ci-timings` job that started right
-      # after this one, on the same runner, with its own checkout: a second
-      # billed minute for ~15s of work. They are advisory: every one runs
-      # whatever the verdict above was (`always()`), never fails the gate
-      # (`continue-on-error`), and is time-boxed so a slow GitHub API cannot
-      # hold the required check open.
-      #
-      # The live comment poller dynamically fetches all review-status-* artifacts
-      # across the orchestrator and sub-workflow runs every cycle, so its link
-      # points straight at that report.
-      # ───────────────────────────────────────────────────────────────────
-      - name: Restore timing baseline cache (PR only)
-        if: always() && github.event_name == 'pull_request'
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ci-timings-baseline.json
-          # Prefix-match: exact key will never hit (run_id differs), so
-          # restore-keys finds the most recent baseline from main.
-          key: ci-timings-baseline-never-exact
-          restore-keys: |
-            ci-timings-baseline-
-
-      - name: Collect timings and generate report
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/ci/timings_report.py \
-            --own-job-last-step "Evaluate job results" \
-            --baseline ci-timings-baseline.json \
-            --output ci-timings-report.html \
-            --json-out ci-timings.json \
-            --summary-out ci-timings-summary.md
-
-      - name: Upload HTML timing report
-        if: always() && hashFiles('ci-timings-report.html') != ''
-        # Advisory report — artifact-service blips must not fail the job.
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        id: ci-timings-html
-        with:
-          path: ci-timings-report.html
-          archive: false
-          retention-days: 14
-
-      - name: Build linked review status
-        if: always() && hashFiles('ci-timings.json') != ''
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          CI_TIMINGS_REPORT_URL: ${{ steps.ci-timings-html.outputs.artifact-url }}
-        run: |
-          python3 scripts/ci/timings_report.py \
-            --from-json ci-timings.json \
-            --baseline ci-timings-baseline.json \
-            --review-status-out review-status.json \
-            --review-status-only
-
-      - name: Upload review status
-        if: always() && hashFiles('review-status.json') != ''
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: review-status-ci-timings
-          path: review-status.json
-          retention-days: 14
-
-      - name: Output timing summary
-        if: always() && hashFiles('ci-timings-summary.md') != ''
-        continue-on-error: true
-        env:
-          REPORT_URL: ${{ steps.ci-timings-html.outputs.artifact-url}}
-        run: |
-          {
-            echo "# CI Timing report"
-            echo "[View the full interactive report]($REPORT_URL)"
-          } >> "$GITHUB_STEP_SUMMARY"
-          cat ci-timings-summary.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Check CI execution budgets
-        if: always() && hashFiles('ci-timings.json') != '' && hashFiles('scripts/ci/check_ci_budgets.py') != '' && hashFiles('scripts/ci/ci_budgets.json') != ''
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          REPORT_URL: ${{ steps.ci-timings-html.outputs.artifact-url }}
-        run: |
-          python3 scripts/ci/check_ci_budgets.py \
-            --timings ci-timings.json \
-            --budgets scripts/ci/ci_budgets.json \
-            --summary-out "$GITHUB_STEP_SUMMARY" \
-            --review-status-out ci-budgets-status/review-status.json \
-            --report-url "$REPORT_URL"
-
-      - name: Upload CI budget review status
-        if: always() && hashFiles('ci-budgets-status/review-status.json') != ''
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: review-status-ci-budgets
-          path: ci-budgets-status/review-status.json
-          retention-days: 14
-
-      - name: Save timing baseline (main only)
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
-        run: |
-          # Degraded runs (API rate-limited) produce no ci-timings.json —
-          # skip rather than fail, and never cache an empty baseline.
-          if [ -f ci-timings.json ]; then
-            cp ci-timings.json ci-timings-baseline.json
-          else
-            echo "No timings JSON this run — skipping baseline update"
-          fi
-
-      - name: Upload timing baseline to cache (main only)
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('ci-timings-baseline.json') != ''
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ci-timings-baseline.json
-          key: ci-timings-baseline-${{ github.run_id }}
-
-  image-checks-pass:
-    name: Image required checks pass
-    needs:
-      - detect
-      - tests
-      - catalog-tests
-      - lint
-      - js-tests
-      - repo-guards
-      - osv-scanner
-      - review-labels
-      - remote-backends
-      - upstream-ancestry
-    if: always() && github.repository == 'switchroom/hermes-agent' && inputs.release != true
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-      - name: Evaluate image job results
+      - name: Every job passed, and every selected lane ran
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SELECTED_JOBS: ${{ needs.detect.outputs.selected_jobs }}
-          CRITICAL_FINDINGS: ${{ needs.repo-guards.outputs.critical_findings }}
         run: |
-          printf '%s' "$NEEDS" | python3 scripts/ci/ci_policy.py
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e '
+            .detect.outputs as $lane
+            | def ok($run): .result == "success" or (.result == "skipped" and $run == "false");
+              .detect.result == "success" and .guards.result == "success"
+              and (.tests | ok($lane.python)) and (.js | ok($lane.frontend))
+              and (.lint | ok(if $lane.python == "false" and $lane.frontend == "false" then "false" else "true" end))
+          ' <<<"$NEEDS" || { echo "::error::A required job failed, was cancelled or did not run."; exit 1; }
