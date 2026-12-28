@@ -3,27 +3,13 @@ name: Fork Agent Image
 # Builds, scans, attests and publishes the Agent image for main. Nothing reaches GHCR until the image
 # passes its runtime checks and critical scan and that exact commit's Fork CI gate is green.
 # release-handoff.yml then opens the Fleet pin pull request.
+# Every push builds, with no paths filter: a filter sees one push, so a docs-only push after a failed
+# or superseded publication would leave the earlier image change unpublished (#479, then #480).
 # workflow_dispatch with publish=true replays the selected main commit.
 
 on:
   push:
     branches: [main]
-    # What .dockerignore keeps out of the image, and docs/, needs no new image. The last matching
-    # line wins. Only top-level Markdown is left out: plugins and skills ship theirs.
-    paths:
-      - '**'
-      - '!.github/**'
-      - .github/workflows/fork-agent-image.yml
-      - '!tests/**'
-      - '!website/**'
-      - '!nix/**'
-      - '!packaging/**'
-      - '!plans/**'
-      - '!apps/**'
-      - apps/shared/**
-      - apps/desktop/**
-      - '!docs/**'
-      - '!*.md'
   workflow_dispatch:
     inputs:
       publish:

@@ -32,7 +32,7 @@ A file stays only if a release depends on it or it has caught a real fault.
 1. A pull request runs the lanes its files touch. The merge queue runs every lane on the queued commit.
 2. The queue fast-forwards `main` to the commit it tested, so the push run finds that green run and
    skips the lanes. Without one (an admin push, an API error) it runs them all.
-3. `fork-agent-image.yml` builds and scans the image, waits for the push run's gate, publishes, attests.
+3. On every push, `fork-agent-image.yml` builds and scans the image, waits for the push run's gate, publishes, attests.
 4. `release-handoff.yml` opens the auto-merging Fleet pin PR.
 
 The queue's merge method must be MERGE: a squashed sync drops Nous's history, and the next sync replays

@@ -69,6 +69,11 @@ def test_the_image_is_scanned_and_gated_before_registry_access_then_attested():
     assert not any(s.get("continue-on-error") for s in job["steps"])
 
 
+def test_every_main_push_builds_an_image():
+    # A per-push filter strands an earlier change whose own publication failed or was superseded.
+    assert load("fork-agent-image")[True]["push"] == {"branches": ["main"]}  # YAML reads `on` as True
+
+
 def test_own_workflows_use_hosted_runners_and_pinned_actions():
     for name in OWN:
         text = (WORKFLOWS / f"{name}.yml").read_text(encoding="utf-8")
