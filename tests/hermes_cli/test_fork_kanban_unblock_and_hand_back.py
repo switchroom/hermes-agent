@@ -56,9 +56,9 @@ def test_hf654_human_steps_after_a_merged_pr_never_park_or_triage(kanban_home):
         assert kb.block_task(conn, tid, reason="restart the gateway", kind="needs_input")
         assert _status(conn, tid) == "triage"
 
-        # Supported path back: unblock (CLI ``hermes kanban unblock`` / ``kanban_unblock``).
+        # Supported path back: a person unblocks it (``hermes kanban unblock <id>``).
         assert kb.promote_task(conn, tid, actor="ken")[0] is False
-        assert kb.unblock_task(conn, tid)
+        assert kb.unblock_task(conn, tid, allow_loop_parked=True)
         assert _status(conn, tid) == "ready"
         kbd.dispatch_once(conn, spawn_fn=spawn)
         assert calls == [tid]
@@ -72,7 +72,7 @@ def test_unblock_does_not_skip_specification_of_a_filed_triage_card(kanban_home)
     with kbc.connect() as conn:
         tid = kb.create_task(conn, title="rough idea", assignee="dev", triage=True)
         assert _status(conn, tid) == "triage"
-        assert kb.unblock_task(conn, tid) is False
+        assert kb.unblock_task(conn, tid, allow_loop_parked=True) is False
         assert _status(conn, tid) == "triage"
 
 
@@ -85,7 +85,8 @@ def test_unblock_from_block_loop_triage_lands_ready(kanban_home):
             if _status(conn, tid) == "blocked":
                 assert kb.unblock_task(conn, tid)
         assert _status(conn, tid) == "triage"
-        assert kb.unblock_task(conn, tid)
+        assert kb.unblock_task(conn, tid) is False  # held: only a person releases it
+        assert kb.unblock_task(conn, tid, allow_loop_parked=True)
         assert _status(conn, tid) == "ready"
 
 

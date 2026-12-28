@@ -309,8 +309,8 @@
       ],
       "paths": [
         "agent/compaction/attempt.py",
-        "agent/compaction/prepared_compaction.py",
-        "agent/context_compressor.py"
+        "agent/compaction/modes/prepared.py",
+        "agent/compaction/context_compressor.py"
       ]
     },
     {
@@ -336,6 +336,15 @@
         "hermes_cli/gateway_agent.py",
         "hermes_cli/gateway_chat_view.py",
         "tui_gateway/owner_forward.py"
+      ]
+    },
+    {
+      "id": "tui-compression-moved-import",
+      "reason": "Nous left one import of the old compressor module name in the live-config path, which fails its own shim and type gates.",
+      "exit": "`python scripts/check --only shims --full` passes on stock.",
+      "upstream": [],
+      "paths": [
+        "tui_gateway/session_compression.py"
       ]
     }
   ]

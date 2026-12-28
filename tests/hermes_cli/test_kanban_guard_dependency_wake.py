@@ -111,6 +111,8 @@ def test_block_loop_promoted_card_stays_guarded(kanban_home):
     """The loop breaker sends the card to triage; specifying it re-queues it
     behind an open parent and the parent's completion promotes it. A loop is
     not a wake, even though a dependency wait came first."""
+    from hermes_cli.kanban_triage.promote import specify_triage_task
+
     calls, spawn = _spawned()
     with kbc.connect() as conn:
         coord = kb.create_task(conn, title="coordinator", assignee="dev")
@@ -127,7 +129,7 @@ def test_block_loop_promoted_card_stays_guarded(kanban_home):
 
         gate = kb.create_task(conn, title="gate", assignee="worker")
         kb.link_tasks(conn, gate, coord)
-        assert kb.specify_triage_task(conn, coord)
+        assert specify_triage_task(conn, coord, allow_loop_parked=True)  # a person releases it
         assert kb.get_task(conn, coord).status == "todo"
         kb.complete_task(conn, gate, result="done", force=True)
         assert kb.get_task(conn, coord).status == "ready"
