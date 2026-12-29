@@ -188,6 +188,10 @@ export async function uploadComposerAttachment(
   attachment: ComposerAttachment,
   opts: {
     backendCwd?: null | string
+    /** True when `requestGateway` is the window's ambient dispatcher, not a
+     *  gateway already pinned to the chat's owner. Only an ambient request is
+     *  re-resolved/failed closed here (see captureSubmissionDestination). */
+    ambientRequestGateway?: boolean
     remote: boolean
     requestGateway: GatewayRequest
     sessionId: string
@@ -202,7 +206,9 @@ export async function uploadComposerAttachment(
 ): Promise<ComposerAttachment> {
   const { backendCwd, remote, storedSessionId, onRecovered, onSessionRecovered, terminalBackend } = opts
 
-  const destination = captureSubmissionDestination(storedSessionId ?? opts.sessionId, opts.requestGateway)
+  const destination = captureSubmissionDestination(storedSessionId ?? opts.sessionId, opts.requestGateway, undefined, {
+    ambient: opts.ambientRequestGateway
+  })
   const requestGateway = destination.requestGateway
 
   const path = attachment.path ?? ''
@@ -229,7 +235,7 @@ export async function uploadComposerAttachment(
   if (attachment.kind === 'image' && serverOwnsComposerQueue(storedSessionId ?? opts.sessionId)) {
     // Pin HTTP to the same owner before the native byte read yields. Images
     // are immutable admission payloads, never legacy agent.pending_images.
-    return await uploadServerOwnedImage(attachment, destination, path, label, opts.sessionId)
+    return await uploadServerOwnedImage(attachment, destination, path, label, opts.sessionId, false, opts.sessionId)
   }
 
   // Read bytes/paths ONCE, outside the retry. Only the session-scoped RPC is
@@ -492,7 +498,8 @@ export function usePromptActions({
 
       const uploadRequest =
         options.requestGateway ??
-        captureSubmissionDestination(storedSessionId ?? sessionId, requestGateway).requestGateway
+        captureSubmissionDestination(storedSessionId ?? sessionId, requestGateway, undefined, { ambient: true })
+          .requestGateway
 
       const backendCwd = $currentCwd.get()
       const terminalBackend = $terminalBackend.get()
@@ -611,6 +618,7 @@ export function usePromptActions({
         // don't resurrect it — just drop the staged result on the floor.
         updateComposerAttachment(
           await uploadComposerAttachment(attachment, {
+            ambientRequestGateway: true,
             backendCwd: $currentCwd.get(),
             remote,
             requestGateway,
