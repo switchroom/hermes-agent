@@ -3085,8 +3085,7 @@ def block_task(
     is supplied: ``block_kind``/``block_recurrences`` are set and a ``blocked``
     audit event is appended, while status, failure evidence and the terminal
     runs stay exactly as the breaker left them. A typed block, a card with a
-    live run, or a kind-less call on a blocked card are still refused. An
-    operator Stop (``needs_input``, no run id) can also park queued work.
+    live run, or a kind-less call on a blocked card are still refused.
     """
     if kind is not None and kind not in VALID_BLOCK_KINDS:
         raise ValueError(f"block kind must be one of {sorted(VALID_BLOCK_KINDS)} or None")
@@ -3118,11 +3117,7 @@ def block_task(
                 "kind": kind, "reason": reason, "classified_in_place": True,
             })
             return True
-        if cur_row["status"] in ("todo", "scheduled", "review") and (kind != "needs_input" or expected_run_id is not None):
-            return False
         source_status = _retry_status_for_run(conn, task_id) if cur_row["status"] == "running" else "ready"
-        if cur_row["status"] == "review":
-            source_status = "review"
         requested_kind = kind
         rekind_reason = None
         # ``dependency`` only waits on incomplete parents. A worker filing that
@@ -3147,7 +3142,7 @@ def block_task(
                        worker_pid    = NULL,
                        {set_sql}
                  WHERE id = ?
-                   AND status IN ('running', 'ready', 'todo', 'scheduled', 'review')
+                   AND status IN ('running', 'ready')
                 """
         params = (*params, task_id)
         if expected_run_id is not None:
