@@ -285,14 +285,6 @@
       ]
     },
     {
-      "id": "plugin-config-read-api",
-      "reason": "Plugins are promised a supported way to read a profile's raw configuration and find the managed configuration directory.",
-      "exit": "Stock's `hermes_cli/data/plugin_api.json` lists `read_config_doc_readonly` and `get_managed_dir`.",
-      "paths": [
-        "hermes_cli/data/plugin_api.json"
-      ]
-    },
-    {
       "id": "dev-yaml-pin",
       "reason": "The development dependency group pins PyYAML so the fork's CI tests can import yaml.",
       "exit": "The dev environment installs without this line and `import yaml` still works in the fork's CI tests, or those tests stop importing it.",
