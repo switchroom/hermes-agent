@@ -188,8 +188,8 @@
     },
     {
       "id": "kanban-operator-unblock-and-stop",
-      "reason": "An operator can unblock a card that repeated blocks sent to triage, and Stop can park a queued card. A review that parked and was handed back keeps its implementer, so it can still request changes.",
-      "exit": "Stock passes `tests/hermes_cli/test_fork_kanban_stop_parks_queued_work.py` and `tests/hermes_cli/test_fork_kanban_unblock_and_hand_back.py` and `tests/hermes_cli/test_fork_kanban_review_resume.py`.",
+      "reason": "An operator can unblock a card that repeated blocks sent to triage. A review that parked and was handed back keeps its implementer, so it can still request changes.",
+      "exit": "Stock passes `tests/hermes_cli/test_fork_kanban_unblock_and_hand_back.py` and `tests/hermes_cli/test_fork_kanban_review_resume.py`.",
       "paths": [
         "hermes_cli/kanban_db.py"
       ]
