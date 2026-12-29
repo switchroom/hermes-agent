@@ -253,14 +253,6 @@
       ]
     },
     {
-      "id": "image-runtime-reuse",
-      "reason": "An image-built environment is accepted without a rebuild when enabled plugins need nothing extra, and one with a missing interpreter is reported stale.",
-      "exit": "Stock passes `tests/pm/test_baked_selection.py` and `tests/pm/test_fork_runtime_selection.py`.",
-      "paths": [
-        "pm/install.py"
-      ]
-    },
-    {
       "id": "sealed-payload-launcher",
       "reason": "Sealed installs such as the Docker image build commands from their own launchers instead of a source-install path that does not exist there.",
       "exit": "`tests/bots/desktop/test_fork_sealed_payload_launcher.py` passes against stock Nous code.",
