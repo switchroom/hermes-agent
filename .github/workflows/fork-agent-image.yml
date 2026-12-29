@@ -104,6 +104,13 @@ jobs:
           python3 scripts/write_install_stamp.py --output install-stamp.json \
             --distribution docker --source ci --update-mechanism external "${identity[@]}"
 
+      # The Debian layer is cached; a new cache scope each week refreshes it, so
+      # security updates arrive without a Dockerfile edit. The critical scan below
+      # stays the gate.
+      - name: Choose this week's build cache
+        id: cache
+        run: echo "scope=fork-agent-amd64-$(date -u +%G%V)" >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
@@ -118,10 +125,10 @@ jobs:
           tags: ${{ env.TEST_IMAGE }}
           build-args: |
             HERMES_IMAGE_IDENTITY=${{ env.IMAGE_REPOSITORY }}
-          cache-from: type=gha,scope=fork-agent-amd64
+          cache-from: type=gha,scope=${{ steps.cache.outputs.scope }}
           # mode=min: measured equal on unchanged, app and frontend changes, and
           # 99-202s faster on empty and pm/ changes (smaller cache upload).
-          cache-to: type=gha,mode=min,scope=fork-agent-amd64,ignore-error=true
+          cache-to: type=gha,mode=min,scope=${{ steps.cache.outputs.scope }},ignore-error=true
 
       - name: Verify exact scanned candidate runtime
         env:
