@@ -271,7 +271,7 @@
     {
       "id": "image-security-and-provenance",
       "reason": "The image build upgrades selected Debian packages with a security floor for kernel headers, and lets a downstream build record its own image name and revision.",
-      "exit": "Stock's Dockerfile meets `tests/test_dockerfile_debian_security.py` and accepts image identity and revision build arguments (`tests/ci/test_fork_image_workflow.py` expectations).",
+      "exit": "Stock's Dockerfile meets `tests/test_dockerfile_debian_security.py` and accepts an image identity build argument.",
       "paths": [
         "Dockerfile"
       ]
