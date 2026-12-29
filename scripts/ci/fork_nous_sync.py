@@ -170,10 +170,9 @@ def release_tags(cwd, remote):
 
 def starts_on_tag(text):
     """Whether a workflow runs when a tag is pushed. Unreadable YAML raises: the tag is held."""
-    import yaml
+    from ruamel.yaml import YAML
 
-    data = yaml.safe_load(text)
-    on = data[True] if True in data else data["on"]  # YAML 1.1 reads a bare ``on`` as True
+    on = YAML(typ="safe", pure=True).load(text)["on"]
     on = {on: None} if isinstance(on, str) else dict.fromkeys(on) if isinstance(on, list) else on
     push = on.get("push") or {}
     return "create" in on or ("push" in on and (

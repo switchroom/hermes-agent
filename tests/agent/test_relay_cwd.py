@@ -77,7 +77,7 @@ def test_gateway_session_key_uses_its_recorded_cwd(monkeypatch):
             "cli",
             "local",
             Path("/workspace"),
-            "/workspace",
+            str(Path("/workspace").resolve()),
             True,
         ),
         ("", "local", Path("."), str(Path.cwd().resolve()), True),

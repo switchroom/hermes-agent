@@ -4215,7 +4215,7 @@ class SlackAdapter(AssistantThreadTitles, SlackSocketLifecycleMixin, SlackVaultC
                 if parent_text and f"<@{bot_uid}>" in parent_text:
                     # Remember so later replies skip the fetch.
                     if not self._slack_strict_mention():
-                        self._register_mentioned_thread(event_thread_ts, team_id=team_id)
+                        self._register_mentioned_thread(event_thread_ts)
                     return True
         return False
 

@@ -582,7 +582,6 @@ all = [
 # Build and test tooling never ships in runtime payloads.
 dev = [
   "debugpy==1.8.22",
-  "PyYAML==6.0.3",
   "hypothesis==6.173.3",
   "pytest==9.1.1",
   "pytest-asyncio==1.5.0",
