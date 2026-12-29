@@ -117,7 +117,6 @@ jobs:
           push: false
           tags: ${{ env.TEST_IMAGE }}
           build-args: |
-            HERMES_GIT_SHA=${{ github.sha }}
             HERMES_IMAGE_IDENTITY=${{ env.IMAGE_REPOSITORY }}
           cache-from: type=gha,scope=fork-agent-amd64
           # mode=min: measured equal on unchanged, app and frontend changes, and

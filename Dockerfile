@@ -429,11 +429,9 @@ RUN mkdir -p /opt/hermes/bin && \
 # The versioned, non-secret provenance marker is the authoritative runtime
 # signal that this filesystem came from an immutable image.  It deliberately
 # lives outside both /opt/hermes (which operators sometimes bind-mount as a
-# checkout) and /opt/data (the mutable HERMES_HOME volume). The stamp is the
-# default revision source; HERMES_GIT_SHA is accepted for fork builds that
-# provide it as an explicit immutable build argument. The fallback stamp's
-# all-zero commit maps to null.
-ARG HERMES_GIT_SHA=
+# checkout) and /opt/data (the mutable HERMES_HOME volume). Its `revision`
+# is read from the install stamp; the fallback stamp's all-zero commit maps
+# to null.
 ARG HERMES_IMAGE_IDENTITY=nousresearch/hermes-agent
 RUN set -eu; \
     if [ ! -f /opt/hermes/install-stamp.json ]; then \
@@ -442,7 +440,7 @@ RUN set -eu; \
     fi; \
     python3 -c 'import json; from pathlib import Path; path = Path("/opt/hermes/install-stamp.json"); stamp = json.loads(path.read_text()); stamp["pmRuntime"] = "/opt/hermes/pm-runtime"; path.write_text(json.dumps(stamp) + "\n")'; \
     mkdir -p /etc/hermes; \
-    HERMES_GIT_SHA="${HERMES_GIT_SHA}" HERMES_IMAGE_IDENTITY="${HERMES_IMAGE_IDENTITY}" python3 -c 'import json, os, pathlib, tomllib; project = tomllib.loads(pathlib.Path("/opt/hermes/pyproject.toml").read_text(encoding="utf-8"))["project"]; stamp = json.loads(pathlib.Path("/opt/hermes/install-stamp.json").read_text(encoding="utf-8")); commit = os.environ.get("HERMES_GIT_SHA") or stamp.get("commit"); revision = commit if commit and set(commit) != {"0"} else None; marker = pathlib.Path("/etc/hermes/image-provenance.json"); marker.write_text(json.dumps({"schema": 1, "deployment_kind": "image", "manager": "docker", "image": os.environ["HERMES_IMAGE_IDENTITY"], "version": project["version"], "revision": revision}, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8"); marker.chmod(0o444)'
+    HERMES_IMAGE_IDENTITY="${HERMES_IMAGE_IDENTITY}" python3 -c 'import json, os, pathlib, tomllib; project = tomllib.loads(pathlib.Path("/opt/hermes/pyproject.toml").read_text(encoding="utf-8"))["project"]; stamp = json.loads(pathlib.Path("/opt/hermes/install-stamp.json").read_text(encoding="utf-8")); commit = stamp.get("commit"); revision = commit if commit and set(commit) != {"0"} else None; marker = pathlib.Path("/etc/hermes/image-provenance.json"); marker.write_text(json.dumps({"schema": 1, "deployment_kind": "image", "manager": "docker", "image": os.environ["HERMES_IMAGE_IDENTITY"], "version": project["version"], "revision": revision}, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8"); marker.chmod(0o444)'
 
 # ---------- s6-overlay service wiring ----------
 # Static services declared at build time: main-hermes, dashboard and
