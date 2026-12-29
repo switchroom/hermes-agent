@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import yaml
+from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -18,7 +18,7 @@ OWN = ("fork-ci", "fork-linear-lanes", "fork-agent-image", "release-handoff", "f
 
 
 def load(name):
-    return yaml.safe_load((WORKFLOWS / f"{name}.yml").read_text(encoding="utf-8"))
+    return YAML(typ="safe", pure=True).load((WORKFLOWS / f"{name}.yml").read_text(encoding="utf-8"))
 
 
 def step(job, name):
@@ -71,7 +71,7 @@ def test_the_image_is_scanned_and_gated_before_registry_access_then_attested():
 
 def test_every_main_push_builds_an_image():
     # A per-push filter strands an earlier change whose own publication failed or was superseded.
-    assert load("fork-agent-image")[True]["push"] == {"branches": ["main"]}  # YAML reads `on` as True
+    assert load("fork-agent-image")["on"]["push"] == {"branches": ["main"]}
 
 
 def test_own_workflows_use_hosted_runners_and_pinned_actions():

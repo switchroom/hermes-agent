@@ -20,7 +20,6 @@ from typing import Any, Dict, List, Optional
 
 from agent.i18n import t
 from gateway.config import Platform
-from gateway.platforms.auto_tts_delivery import should_auto_tts_for_source, voice_scope_id
 from gateway.platforms.base import build_auto_tts_output_path
 from gateway.platforms.base_auto_tts import report_voice_reply
 from gateway.platforms.event import MessageEvent, MessageType
@@ -79,29 +78,10 @@ class GatewayVoiceMixin(GatewayVoiceRealtimeMixin):
         return base if not profile or profile == "default" else f"{profile}:{base}"
 
     def _voice_key_for_source(self, source: SessionSource) -> str:
-        """Voice mode belongs to the (bot, chat[, topic]) triple: namespace is the profile that OWNS
-        the receiving adapter, not the routed profile. On topic-scoped platforms (Telegram) a topic
-        message keys ``<platform>:<chat_id>:<thread_id>`` so ``/voice`` applies to that topic only
-        (HF-672). This is the writer key for every ``/voice`` change."""
+        """Voice mode belongs to the (bot, chat) pair: namespace is the profile that OWNS the
+        receiving adapter, not the routed profile."""
         profile = self._adapter_profile_for_source(source)
-        return self._voice_key(source.platform, self._voice_scope_for_source(source), profile=profile)
-
-    @staticmethod
-    def _voice_scope_for_source(source: SessionSource) -> str:
-        """Adapter auto-TTS set entry for ``source``: ``<chat_id>[:<thread_id>]``."""
-        return voice_scope_id(source.platform, source.chat_id, getattr(source, "thread_id", None))
-
-    def _voice_mode_for_source(self, source: SessionSource) -> Optional[str]:
-        """Effective ``/voice`` mode: the topic's own choice, else the chat-level one, else None
-        (``voice.auto_tts`` decides). Readers use this; writers use :meth:`_voice_key_for_source`."""
-        # Read at every messaging turn's start: a runner built without __init__ has no saved modes.
-        modes = getattr(self, "_voice_mode", None) or {}
-        key = self._voice_key_for_source(source)
-        if (mode := modes.get(key)) is not None:
-            return mode
-        profile = self._adapter_profile_for_source(source)
-        chat_key = self._voice_key(source.platform, source.chat_id, profile=profile)
-        return modes.get(chat_key) if chat_key != key else None
+        return self._voice_key(source.platform, source.chat_id, profile=profile)
 
     def _bind_voice_input_callback(self, adapter) -> None:
         """Route voice transcripts back through the adapter that captured them."""
@@ -561,7 +541,7 @@ class GatewayVoiceMixin(GatewayVoiceRealtimeMixin):
             message_type is not None
             and str(getattr(message_type, "value", message_type)).lower() == "voice"
         )
-        if _stts_adapter is None or not _is_voice_input or not should_auto_tts_for_source(_stts_adapter, source):
+        if _stts_adapter is None or not _is_voice_input or not _stts_adapter._should_auto_tts_for_chat(source.chat_id):
             return
         try:
             from gateway.streaming_tts_consumer import StreamingTTSConsumer
@@ -597,14 +577,14 @@ class GatewayVoiceMixin(GatewayVoiceRealtimeMixin):
             return False
         chat_id = source.chat_id
         # Also read at every messaging turn's start: a runner built without __init__ has no saved modes.
-        voice_mode = self._voice_mode_for_source(source)
+        voice_mode = (getattr(self, "_voice_mode", None) or {}).get(self._voice_key_for_source(source))
         is_voice_input = str(getattr(message_type, "value", message_type) or "").lower() == "voice"
         # The runner's authz mixin provides it (every GatewayRunner composes both mixins).
         adapter = self._delivery_adapter_for(source)  # ty: ignore[missing-attribute]
         adapter_auto_tts = False
         adapter_auto_tts_mode = "all"
         with suppress(Exception):  # adapters without the probe read as False
-            adapter_auto_tts = should_auto_tts_for_source(adapter, source)
+            adapter_auto_tts = bool(adapter._should_auto_tts_for_chat(chat_id))
             adapter_auto_tts_mode = getattr(adapter, "_auto_tts_mode", "all")
         # ``voice.auto_tts`` (synced into the adapter at startup) is the fallback only when the
         # chat has no explicit mode; the chat-level all/voice_only/off choice takes precedence.
@@ -643,7 +623,7 @@ class GatewayVoiceMixin(GatewayVoiceRealtimeMixin):
         return bool(getattr(self.config, "stt_echo_transcripts", True))
 
     async def _send_voice_reply(self, event: MessageEvent, text: str) -> None:
-        """Generate TTS audio and send it as a voice message (after the text reply; see _hmwa_deliver_turn_response). The TTS tool
+        """Generate TTS audio and send as a voice message before the text reply. The TTS tool
         may return one combined file or several separately valid ones (combination unavailable /
         over a platform limit); legacy single-file results keep working."""
         audio_path, actual_paths, error = None, [], None

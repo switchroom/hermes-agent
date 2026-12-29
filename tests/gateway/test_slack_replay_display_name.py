@@ -55,6 +55,11 @@ async def _deliver(adapter, event):
         await asyncio.wait_for(asyncio.gather(*drains), 10)
 
 
+def list_session_admissions(authority, **kwargs):
+    from gateway.session_authority import admission_row
+    return [admission_row(record) for record in authority.persistence.admissions.list(**kwargs)]
+
+
 def _rows(authority):
     from gateway.session_authority import admission_row
     return [admission_row(row) for sid in authority.sessions
@@ -105,7 +110,6 @@ async def test_slack_answered_root_restart_replay_preserves_identity(tmp_path, m
               'ts': '1793821400.000200', 'event_ts': '1793821400.000200', 'message': message}
     try:
         await _deliver(adapter, replay)
-        from tests.gateway.test_native_inbound_retry import list_session_admissions
         # Read the durable rows directly: a replay dropped before admission loads no live session.
         after = list_session_admissions(authority, session_id=before[0]['target_session_id'], pending_only=False)
         assert calls == [], 'neither the answered request nor a changed copy may execute again'

@@ -82,6 +82,11 @@ def edited_nous_files(commit: str, base: str) -> set[str]:
     return {path for path in out.splitlines() if path and is_product(path)}
 
 
+def added_fork_files(commit: str, base: str) -> set[str]:
+    out = git("diff", "--no-renames", "--name-only", "--diff-filter=A", base, commit)
+    return {path for path in out.splitlines() if path.endswith(".py") and is_product(path)}
+
+
 def names_nous_reference(body: str | None) -> bool:
     return bool(body and NOUS_REF.search(body))
 
@@ -108,7 +113,7 @@ def judge(base: str, head: str, upstream: str, body: str | None) -> tuple[int, s
     before, after = edited_nous_files(base, base_mb), edited_nous_files(head, head_mb)
     added, restored = sorted(after - before), sorted(before - after)
     summary = f"Edited Nous product files: {len(before)} -> {len(after)} (merge base {base_mb[:12]})."
-    lines = [summary]
+    lines = [summary, f"Fork-added Python product modules (not counted above): {len(added_fork_files(head, head_mb))}."]
     if restored:
         lines.append("Back to stock: " + ", ".join(restored))
     if added:

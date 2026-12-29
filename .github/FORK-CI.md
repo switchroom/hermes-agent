@@ -14,7 +14,6 @@ A file stays only if a release depends on it or it has caught a real fault.
 | `.github/workflows/fork-agent-image.yml` | Builds, scans, attests and publishes the Agent image, only after Fork CI is green on that exact commit. |
 | `.github/workflows/release-handoff.yml` | Opens the Fleet pin PR for the newest image; a 10-minute schedule catches up after an outage. |
 | `.github/workflows/fork-nous-sync.yml` | The daily Nous sync. The host starts it at 06:00 Melbourne. |
-| `.github/scripts/fork-run-workspace-checks.mjs` | Four-line forwarder that keeps a fork-only desktop test valid; delete the two together. |
 | `scripts/ci/fork_nous_sync.py` | The sync's steps: merge, plugin imports, release tags, landing, result. |
 | `scripts/ci/fork_rerun_failed_tests.py` | Re-runs a failed slice's files once, alone: one timing race ejected #460 from the queue. |
 | `scripts/ci/fork_nous_edit_ratchet.py` | Edited Nous product files must not rise unless the PR body names `NousResearch/hermes-agent#<n>`. |

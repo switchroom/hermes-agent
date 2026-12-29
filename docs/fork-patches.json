@@ -1,17 +1,15 @@
 {
   "patches": [
     {
-      "id": "voice-reply-after-text-and-per-topic",
-      "reason": "The text reply is delivered before its auto-generated voice reply (except on Telegram's caption path), and /voice can be set per Telegram topic.",
-      "exit": "Nous ships both and `tests/gateway/test_auto_voice_reply_text_first.py` and `tests/gateway/test_voice_mode_topics.py` pass on stock; the open PR 126895 targets only the text-first part and its current diff differs from this edit.",
+      "id": "voice-reply-after-text",
+      "reason": "The text reply is delivered before its auto-generated voice reply (except on Telegram's caption path).",
+      "exit": "Nous ships it and `tests/gateway/test_auto_voice_reply_text_first.py` passes on stock; the open PR 126895 targets this and its current diff differs from this edit.",
       "upstream": [
         "https://github.com/NousResearch/hermes-agent/pull/126895"
       ],
       "paths": [
         "gateway/platforms/base.py",
-        "gateway/run_turn_persistence.py",
-        "gateway/run_voice.py",
-        "gateway/slash_commands.py"
+        "gateway/run_turn_persistence.py"
       ]
     },
     {
@@ -75,17 +73,15 @@
       ]
     },
     {
-      "id": "background-process-output-and-handoff",
-      "reason": "A PTY command keeps the output still buffered when it exits and is never run a second time in pipe mode after it started, and a process a subagent hands off stays visible to and notifies the parent's chat.",
-      "exit": "Stock passes both `tests/terminal_backends/test_process_registry_reader_fixes.py` (PR 174586 or 133468 covers the output drain) and `tests/tools/test_fork_subagent_process_handoff.py`, and a handed-off completion reaches the parent session.",
+      "id": "background-process-output",
+      "reason": "A PTY command keeps the output still buffered when it exits and is never run a second time in pipe mode after it started.",
+      "exit": "Stock passes `tests/terminal_backends/test_process_registry_reader_fixes.py` (PR 174586 or 133468 covers the output drain).",
       "upstream": [
         "https://github.com/NousResearch/hermes-agent/pull/174586",
         "https://github.com/NousResearch/hermes-agent/pull/133468"
       ],
       "paths": [
-        "terminal_backends/process_registry.py",
-        "tools/process_registry_handoff.py",
-        "gateway/run_notifications.py"
+        "terminal_backends/process_registry.py"
       ]
     },
     {
@@ -135,16 +131,6 @@
       ]
     },
     {
-      "id": "delegation-repo-root-worktree",
-      "reason": "delegate_task accepts a repo_root so a coding child gets its own git worktree of that checkout even when global worktree isolation is off.",
-      "exit": "Stock delegate_task takes a per-task checkout path and `tests/agent/subagents/test_delegate_isolation_opt_in.py` passes on stock.",
-      "paths": [
-        "agent/subagents/child_run.py",
-        "agent/subagents/spawn.py",
-        "tools/delegate_task_tool.py"
-      ]
-    },
-    {
       "id": "onepassword-headless-dbus",
       "reason": "The 1Password CLI on a headless Linux host does not autolaunch a D-Bus daemon, and an existing session bus address is passed through.",
       "exit": "`tests/agent/test_fork_onepassword_dbus_env.py` passes against stock Nous code.",
@@ -172,28 +158,11 @@
       ]
     },
     {
-      "id": "no-home-channel-platforms",
-      "reason": "A platform can declare that it has no home channel, so its users are not told to run /sethome.",
-      "exit": "`tests/gateway/test_first_contact_no_home_channel_platform.py` passes against stock Nous code.",
-      "paths": [
-        "gateway/platform_registry.py",
-        "gateway/run_turn_prepare.py"
-      ]
-    },
-    {
       "id": "container-memory-heartbeat",
       "reason": "The gateway heartbeat records the container's cgroup memory limit and headroom instead of the host's, so out-of-memory restarts can be diagnosed.",
       "exit": "`tests/gateway/test_fork_lifecycle_ledger.py` passes against stock Nous code.",
       "paths": [
         "gateway/lifecycle_ledger.py"
-      ]
-    },
-    {
-      "id": "kanban-wake-only-artifacts",
-      "reason": "A wake-only Kanban subscription still uploads a completed or review-requested card's files to the chat once.",
-      "exit": "`tests/gateway/test_fork_kanban_notifier_wake_only_ordering.py` passes against stock Nous code.",
-      "paths": [
-        "gateway/kanban_watchers_notifier.py"
       ]
     },
     {
@@ -263,7 +232,7 @@
     {
       "id": "image-security-and-provenance",
       "reason": "The image build upgrades selected Debian packages with a security floor for kernel headers, and lets a downstream build record its own image name and revision.",
-      "exit": "Stock's Dockerfile meets `tests/test_dockerfile_debian_security.py` and accepts image identity and revision build arguments (`tests/ci/test_fork_image_workflow.py` expectations).",
+      "exit": "Stock's Dockerfile meets `tests/test_dockerfile_debian_security.py` and accepts an image identity build argument.",
       "paths": [
         "Dockerfile"
       ]
@@ -274,14 +243,6 @@
       "exit": "`tests/terminal_backends/test_fork_bot_desktop_xdg_env.py` passes against stock Nous code.",
       "paths": [
         "terminal_backends/local.py"
-      ]
-    },
-    {
-      "id": "dev-yaml-pin",
-      "reason": "The development dependency group pins PyYAML so the fork's CI tests can import yaml.",
-      "exit": "The dev environment installs without this line and `import yaml` still works in the fork's CI tests, or those tests stop importing it.",
-      "paths": [
-        "pyproject.toml"
       ]
     },
     {

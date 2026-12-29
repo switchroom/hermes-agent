@@ -40,9 +40,6 @@ ALLOW: dict[tuple[str, str, str], str] = {
     ("gateway/run_busy.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("gateway/run_inbound.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("gateway/run_notifications.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
-    ("gateway/session_authority.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
-    ("gateway/session_authority.py", "CC", "SessionAuthority._claim_with_retry"):
-        "Nous's function plus the house readiness-wake re-check; Nous's own branches stay inline",
     ("hermes_cli/config_defaults.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("hermes_cli/kanban_db.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
     ("hermes_cli/kanban_db_dispatch.py", "FILE_LINES", MODULE_SCOPE): _NOUS_SIZE,
@@ -102,6 +99,7 @@ _TUI_SERVER_NAMES = ("_stdio_transport", "_transport_auth_user_id", "current_tra
 
 # (path, ty rule, message) of type errors Nous main carries on its own lines.
 TY_GRANDFATHERED: frozenset[tuple[str, str, str]] = frozenset({
+    ("gateway/slash_commands.py", _MIXIN, _self_lacks("_handle_voice_command", "_voice_mode")),
     ("gateway/platforms/api_server.py", "missing-union-attribute", _not_on_none("json_response")),
     ("gateway/platforms/api_server.py", "missing-union-attribute", _not_on_none("Request")),
     ("gateway/platforms/api_server.py", "missing-union-attribute", _not_on_none("Response")),
