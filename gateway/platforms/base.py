@@ -441,7 +441,7 @@ from gateway.platforms.base_streaming_tts import (
     AudioFormat, StreamingTTSHandle, streaming_tts_should_skip_whole_file, streaming_tts_turn_key)
 from agent.secret_scope import is_multiplex_active
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome, TextBatchKey, abandon_processing, closing_turn, shared_sender_suffix, text_batch_slot
-from gateway.platforms.auto_tts_delivery import run_auto_tts, run_deferred_voice_reply, should_auto_tts_for_source
+from gateway.platforms.auto_tts_delivery import run_auto_tts, run_deferred_voice_reply
 from gateway.warning_notifications import diagnostic_wake_muted
 from hermes_cli.observability.shared_metrics_gateway import records_delivery, stop_reply_clock
 from hermes_cli.home_data_layout import CREDENTIAL_STORE_DIRS, HOME_ENV_FILES, PROXY_TOKEN_FILE, SECRET_CACHE_STORES
@@ -3933,7 +3933,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         TTS already delivered audio this turn or the reply carries audio (an image or a file still speaks)."""
         generation = getattr(interrupt_event, "_hermes_run_generation", None)
         return bool(
-            should_auto_tts_for_source(self, event.source) and event.message_type == MessageType.VOICE
+            self._should_auto_tts_for_chat(event.source.chat_id) and event.message_type == MessageType.VOICE
             and text_content and not any(os.path.splitext(p)[1].lower() in _AUDIO_EXTS for p, _ in media_files)
             and not event.voice_reply_consumed
             and not self._streaming_tts_turn_completed(session_key, generation, event=event))

@@ -34,14 +34,10 @@ def handoff_process(session_id: str, args: dict, task_id: Optional[str]) -> dict
     note = str(args.get("data") or "").strip()
     if not note:
         return {"error": "handoff requires `data`: one sentence saying what the process is for and what the parent should do with its result."}
-    # The parent's gateway route and owning chat session, not its bare agent id: the gateway selects a
-    # chat's processes by route key and spawning session (Desktop process.list / process.stop).
     session = process_registry.transfer_ownership(
         session_id, from_owner=str(task_id or ""), to_owner=parent_owner,
         to_task_id=_resolve_container_task_id(parent_owner),
-        to_session_key=str(getattr(parent, "_gateway_session_key", "") or getattr(parent, "session_id", "") or ""),
-        note=note,
-        to_parent_session_id=str((record or {}).get("owner_session_id") or getattr(parent, "session_id", "") or ""))
+        to_session_key=str(getattr(parent, "session_id", "") or ""), note=note)
     if session is None:
         return {"error": f"cannot hand off {session_id}: not a running process you own (already exited? read its result "
                          "with poll/log and report it instead)."}

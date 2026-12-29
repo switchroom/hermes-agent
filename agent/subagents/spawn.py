@@ -60,7 +60,6 @@ from tools.delegate_tool_tasks import (
 )
 from agent.subagents.resumable import refused_start
 from agent.subagents.tuning import pin_child_service_tier
-from agent.subagents.worktree import resolve_repo_root
 from agent.subagents.toolsets import (
     DELEGATE_BLOCKED_TOOLS, _expand_parent_toolsets, _resolve_child_toolsets, _strip_blocked_tools, child_role,
 )
@@ -246,7 +245,6 @@ def _build_child_agent(
     routing_cfg: Optional[dict[str, Any]] = None,
     # Legacy; accepted for wire compat but ignored (capability is depth-derived).
     role: str = "leaf",
-    repo_root: Optional[str] = None,
     # Per-task route from the delegation provider (agent/subagents/routes.py): a reasoning
     # effort that beats delegation.reasoning_effort, and the profile home the child runs as.
     override_reasoning_effort: Any = None,
@@ -397,9 +395,6 @@ def _build_child_agent(
     child._delegate_context = context  # rides the first user turn, not the system prompt
     child._inherited_cache_scope = sibling_cache_scope(parent_agent)
     child._subagent_id, child._parent_subagent_id = subagent_id, parent_subagent_id
-    # Opt-in isolation: an explicit repo_root gets the child its own linked worktree. Validate it
-    # here so a wrong path fails this spawn by name instead of silently sharing the workspace.
-    child._delegate_repo_root = _explicit_repo_root(repo_root)
     _apply_child_compression_cap(child, delegation_cfg)
     # Ownership chain for action=list/steer/stop; weakref so a finished parent
     # can be collected while a detached child record lingers in the registry.
@@ -442,16 +437,6 @@ def _build_child_agent(
             child_role=effective_role, child_goal=goal,
         )
     return child
-
-
-def _explicit_repo_root(repo_root: Optional[str]) -> Optional[str]:
-    """Git toplevel of an explicit ``repo_root``; None when omitted. A path that is not a checkout raises."""
-    if not (isinstance(repo_root, str) and repo_root.strip()):
-        return None
-    resolved = resolve_repo_root(repo_root.strip())
-    if not resolved:
-        raise ValueError(f"repo_root is not a git checkout: {repo_root.strip()}")
-    return resolved
 
 
 def _stopped_before_start(task_index: int, child: Any, parent_agent: Any,
@@ -615,7 +600,6 @@ def _build_children(
             child = _build_child_preserving_parent_tools(
                 task_index=i, goal=t["goal"], context=_child_context, max_iterations=max_iterations,
                 task_count=len(task_list), parent_agent=parent_agent, role=_normalize_role(t.get("role") or top_role),
-                repo_root=t.get("repo_root"),
                 base_prompts=base_prompts,
                 **_route_overrides(route),
                 # A spawn inherits the parent's toolsets (narrowed by a route cap); a continued child keeps its own.
