@@ -1,9 +1,9 @@
 {
   "patches": [
     {
-      "id": "voice-reply-after-text-and-per-topic",
+      "id": "voice-reply-after-text",
       "reason": "The text reply is delivered before its auto-generated voice reply (except on Telegram's caption path).",
-      "exit": "Nous ships both and `tests/gateway/test_auto_voice_reply_text_first.py` passes on stock; the open PR 126895 targets only the text-first part and its current diff differs from this edit.",
+      "exit": "Nous ships it and `tests/gateway/test_auto_voice_reply_text_first.py` passes on stock; the open PR 126895 targets this and its current diff differs from this edit.",
       "upstream": [
         "https://github.com/NousResearch/hermes-agent/pull/126895"
       ],
