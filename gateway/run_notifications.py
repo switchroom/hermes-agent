@@ -34,7 +34,6 @@ from gateway.run_notifications_update import GatewayUpdateNotificationsMixin
 from gateway.run_notifications_ownership import GatewayNotificationOwnershipMixin, _local_completion_card
 from gateway.run_notifications_restart import GatewayRestartNoticeMixin
 from gateway import run_notifications_ledger as _ledger
-from gateway import run_notifications_fork as _fork
 from session_rules.automation import process_completion_identity
 
 # Log-record parity with the origin module.
@@ -1798,7 +1797,6 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
             _out = f"[… output truncated — showing last {len(_tail)} chars]\n{_tail}"
         else:
             _out = _raw
-        watcher = _fork.handed_off_watcher(session, watcher)
         return {
             "type": "completion",
             "session_id": session_id,
