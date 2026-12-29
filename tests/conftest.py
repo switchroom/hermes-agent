@@ -513,12 +513,17 @@ def _isolate_hermes_home(_hermetic_environment):
 def _isolate_s6_container_identity(monkeypatch, tmp_path):
     """Inside a Hermes s6 container ``/run/s6/container_environment/HERMES_HOME`` names the live
     install; tests that fake the s6 branch must not resolve against it. Absent = no container
-    identity, the CI host's view. Tests of the guard point the seam at their own file."""
+    identity, the CI host's view. Tests of the guard point the seam at their own file.
+
+    With no identity the guard allows every home, so the service directory is redirected too: a
+    test can then never write to the live ``/run/hermes-service``."""
     try:
         from hermes_cli import service_manager as _sm
     except Exception:
         return
     monkeypatch.setattr(_sm, "_S6_CONTAINER_HERMES_HOME", tmp_path / "no-s6-container-env", raising=False)
+    monkeypatch.setattr(_sm, "S6_DYNAMIC_SCANDIR", tmp_path / "s6-scandir", raising=False)
+    monkeypatch.setenv("S6_PROFILE_GATEWAY_SCANDIR", str(tmp_path / "s6-scandir"))  # children
 
 
 @pytest.fixture(autouse=True)

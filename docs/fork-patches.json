@@ -235,8 +235,8 @@
     },
     {
       "id": "s6-foreign-home-dispatch",
-      "reason": "Running gateway commands in a container with a different HERMES_HOME no longer starts, stops or removes the container's own supervised gateway.",
-      "exit": "`tests/hermes_cli/test_s6_foreign_home_dispatch.py` passes against stock Nous code.",
+      "reason": "Running gateway commands in a container with a different HERMES_HOME no longer starts, stops or removes the container's own supervised gateway, and the fork's tests never write its service directory.",
+      "exit": "`tests/hermes_cli/test_s6_foreign_home_dispatch.py` and `tests/hermes_cli/test_fork_s6_live_slot_isolation.py` pass against stock Nous code.",
       "paths": [
         "hermes_cli/service_manager.py",
         "hermes_cli/gateway.py",

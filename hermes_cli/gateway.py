@@ -4577,8 +4577,8 @@ def _print_info_lines(*lines: str) -> None:
 
 
 def _running_under_s6() -> bool:
-    from hermes_cli.service_manager import detect_service_manager
-    return detect_service_manager() == "s6"
+    from hermes_cli.service_manager import s6_serves_home  # a foreign home never sees the slots
+    return s6_serves_home(get_hermes_home())
 
 
 def _systemd_unit_installed() -> bool:
