@@ -50,9 +50,16 @@ function storeFile(): string {
 function realBridge(file: string) {
   let changed: ((snapshot: UiPreferencesSnapshot) => void) | null = null
 
+  const writes: Promise<unknown>[] = []
+
   const bridge: UiPreferencesBridge = {
     read: async () => readUiPreferences(file),
-    write: payload => writeUiPreferences(file, parseUiPreferencesWrite(payload)),
+    write: payload => {
+      const write = writeUiPreferences(file, parseUiPreferencesWrite(payload))
+      writes.push(write)
+
+      return write
+    },
     onChanged: callback => {
       changed = callback
 
@@ -60,7 +67,11 @@ function realBridge(file: string) {
     }
   }
 
-  return { bridge, push: () => changed?.(readUiPreferences(file)) }
+  // Sync applies an acknowledgement (to localStorage, even after stop) from an
+  // earlier reaction to the same promise, so this resolves after it has.
+  const acknowledged = () => Promise.all(writes)
+
+  return { acknowledged, bridge, push: () => changed?.(readUiPreferences(file)) }
 }
 
 /** One page load, as boot.ts + main.tsx run it: capture, hydrate, then the app's stores. */
@@ -69,12 +80,12 @@ async function load(file: string, app: () => Promise<void>) {
   const sync = await import('./sync')
   sync.captureOwnPreferences()
   sync.hydrateFromSnapshot(readUiPreferences(file))
-  const { bridge, push } = realBridge(file)
+  const { acknowledged, bridge, push } = realBridge(file)
   const stop = sync.startUiPreferencesSync(bridge)
   await app()
   await tick()
 
-  return { push, stop }
+  return { acknowledged, push, stop }
 }
 
 /** One page load in production order: the app's stores evaluate before main.tsx starts the sync. */
@@ -167,6 +178,7 @@ it('a migrated auto-speak value stays put here while the store lacks it, and a r
   await vi.waitFor(() => expect(readUiPreferences(file).values).toEqual({ [AUTO_SPEAK]: 'false', [THEME]: 'mono' }), {
     timeout: 5000
   })
+  await native.acknowledged()
   native.stop()
 })
 
