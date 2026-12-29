@@ -495,8 +495,9 @@ class S6ServiceManager:
 
     kind: ServiceManagerKind = "s6"
 
-    def __init__(self, scandir: Path = S6_DYNAMIC_SCANDIR) -> None:
-        self.scandir = scandir
+    def __init__(self, scandir: Path | None = None) -> None:
+        # Read at call time, so a redirected S6_DYNAMIC_SCANDIR reaches every default manager.
+        self.scandir = S6_DYNAMIC_SCANDIR if scandir is None else scandir
 
     @staticmethod
     def _s6(cmd: str, *args: str, timeout: float = 5, check: bool = False):
