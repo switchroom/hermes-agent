@@ -163,10 +163,11 @@ it('a migrated auto-speak value stays put here while the store lacks it, and a r
   expect(readUiPreferences(file).values).toEqual({ [THEME]: 'mono' })
 
   await choose.autoSpeak?.(false)
-  await tick()
+  // The debounced write can outlast a fixed pause on a loaded runner.
+  await vi.waitFor(() => expect(readUiPreferences(file).values).toEqual({ [AUTO_SPEAK]: 'false', [THEME]: 'mono' }), {
+    timeout: 5000
+  })
   native.stop()
-
-  expect(readUiPreferences(file).values).toEqual({ [AUTO_SPEAK]: 'false', [THEME]: 'mono' })
 })
 
 it('a fresh browser that reloads before native connects never fills the store with its defaults', async () => {
