@@ -19,6 +19,9 @@ import pytest
 
 from tests.tools.docker_root_script_harness import dropped_command, redirect_root_tools
 
+# Bound at collection, before the suite redirects the live directory for each test.
+from hermes_cli.service_manager import S6_DYNAMIC_SCANDIR as PRODUCT_SCANDIR
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCKER_DIR = REPO_ROOT / "docker"
 ROOT_SCANDIR = "/run/service"
@@ -94,9 +97,7 @@ def test_reconcile_cont_init_leaves_root_scandir_root_owned(tmp_path: Path) -> N
 def test_profile_gateway_scandir_is_supervised_unprivileged(tmp_path: Path) -> None:
     """Per-profile gateway slots are hermes-writable, so the s6-svscan watching them must run as
     hermes (never as root), and on the same directory the service manager registers into."""
-    from hermes_cli.service_manager import S6ServiceManager
-
-    gateway_scandir = str(S6ServiceManager().scandir)
+    gateway_scandir = str(PRODUCT_SCANDIR)
     log = tmp_path / "calls.log"
     bindir = _fake_bin(tmp_path, log, {"id": "0", "s6-setuidgid": "", "s6-svscan": "", "sleep": ""})
     rc_dir = DOCKER_DIR / "s6-rc.d"
