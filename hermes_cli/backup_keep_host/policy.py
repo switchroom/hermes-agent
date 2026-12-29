@@ -118,7 +118,6 @@ from hermes_cli.service_manager import (
     S6Error,
     detect_service_manager,
     get_service_manager,
-    s6_supervises_home,
 )
 from hermes_constants import (
     _PROFILE_IDENTITY_MARKERS,
@@ -833,7 +832,7 @@ def _publish_auth(zf: zipfile.ZipFile, member: str, target: Path, mode: Optional
 
 def _s6_slot(home: Path) -> Optional[str]:
     """The s6 slot whose gateway serves ``home`` and is up; None outside an s6 container."""
-    if detect_service_manager() != "s6" or not s6_supervises_home(home):
+    if detect_service_manager() != "s6":
         return None
     slot = f"{S6_SERVICE_PREFIX}{profile_name_for_home(home) or 'default'}"
     try:

@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
-from hermes_constants import profile_layout_root
+from hermes_constants import get_hermes_home, profile_layout_root
 
 ServiceManagerKind = Literal["systemd", "launchd", "windows", "s6", "none"]
 
@@ -499,6 +499,15 @@ class S6ServiceManager:
         # Read at call time, so a redirected S6_DYNAMIC_SCANDIR reaches every default manager.
         self.scandir = S6_DYNAMIC_SCANDIR if scandir is None else scandir
 
+    def _foreign_to_live_slots(self) -> bool:
+        """True when this process's home is not one the live slots serve."""
+        return self.scandir == S6_DYNAMIC_SCANDIR and not s6_supervises_home(get_hermes_home())
+
+    def _refuse_foreign_home(self) -> None:
+        if self._foreign_to_live_slots():
+            raise S6Error(f"{get_hermes_home()} is not served by this container's gateway slots; "
+                          "nothing was changed")
+
     @staticmethod
     def _s6(cmd: str, *args: str, timeout: float = 5, check: bool = False):
         """Run an s6 tool against the hermes-owned tree, as hermes when called as root.
@@ -649,6 +658,7 @@ class S6ServiceManager:
     def _run_svc(self, action_flag: str, action_label: str, name: str) -> None:
         """``s6-svc <action_flag>``; a missing service dir raises ``GatewayNotRegisteredError``
         (instead of s6-svc's opaque failure) and any other failure ``S6CommandError``."""
+        self._refuse_foreign_home()
         service_dir = self.scandir / name
         if not service_dir.is_dir():
             raise GatewayNotRegisteredError(_profile_from_service(name))
@@ -689,6 +699,7 @@ class S6ServiceManager:
         """``s6-svc -d``, after writing a planned-stop marker for the supervised PID so the gateway's
         shutdown handler classifies this SIGTERM as operator-initiated and persists
         ``gateway_state=stopped``."""
+        self._refuse_foreign_home()  # before the planned-stop marker
         pid = self._supervised_pid(name)
         if pid is not None:
             try:
@@ -705,6 +716,8 @@ class S6ServiceManager:
         _write_gateway_desired_state(name, "running")
 
     def is_running(self, name: str) -> bool:
+        if self._foreign_to_live_slots():
+            return False  # nothing to pause or stop from here
         values = self._svstat_fields(name, "up")
         return values == ["true"]
 
@@ -722,6 +735,7 @@ class S6ServiceManager:
         ``gateway start``. Raises ValueError on an invalid name or existing directory, RuntimeError
         if ``s6-svscanctl`` fails.
         """
+        self._refuse_foreign_home()
         svc_dir = self._service_dir(profile)
         if os.path.lexists(svc_dir):
             raise ValueError(f"profile gateway {profile!r} already registered at {svc_dir}")
@@ -786,6 +800,7 @@ class S6ServiceManager:
         root-owned but the parent ``supervise/`` is hermes-owned (see ``_seed_supervise_skeleton``)
         and POSIX only needs write+execute on the parent to remove them.
         """
+        self._refuse_foreign_home()
         svc_dir = self._service_dir(profile)
         if not svc_dir.exists():
             return

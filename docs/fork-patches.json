@@ -240,9 +240,7 @@
       "paths": [
         "hermes_cli/service_manager.py",
         "hermes_cli/gateway.py",
-        "hermes_cli/profiles.py",
-        "hermes_cli/backup_keep_host/policy.py",
-        "hermes_cli/container_boot.py"
+        "hermes_cli/profiles.py"
       ]
     },
     {

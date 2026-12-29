@@ -67,32 +67,33 @@ def test_migrate_sees_s6_only_from_a_home_the_container_serves(monkeypatch, tmp_
 
 
 @pytest.mark.parametrize("served", [True, False])
-def test_keep_host_restore_pauses_only_a_slot_serving_its_home(monkeypatch, tmp_path, container_root, served):
-    from hermes_cli.backup_keep_host import policy
-
-    monkeypatch.setattr(policy, "detect_service_manager", lambda: "s6")
-    monkeypatch.setattr(policy, "get_service_manager",
-                        lambda: type("Up", (), {"is_running": lambda self, name: True})())
-
-    slot = policy._s6_slot(container_root if served else tmp_path / "foreign")
-
-    assert slot == ("gateway-default" if served else None)
-
-
-@pytest.mark.parametrize("served", [True, False])
-def test_boot_reconcile_writes_the_live_scandir_only_for_the_container_home(
-    monkeypatch, tmp_path, container_root, served,
-):
-    from hermes_cli import container_boot
-
-    calls: list[Path] = []
-    monkeypatch.setattr(container_boot, "_read_container_argv", lambda: ())
-    monkeypatch.setattr(container_boot, "reconcile_profile_gateways",
-                        lambda **kwargs: calls.append(kwargs["scandir"]) or [])
-    # Stand-in for the live directory; the reconciler above is a stub either way.
-    monkeypatch.setattr(sm, "S6_DYNAMIC_SCANDIR", tmp_path / "live-scandir")
-    monkeypatch.delenv("S6_PROFILE_GATEWAY_SCANDIR", raising=False)
+def test_manager_touches_live_slots_only_for_a_served_home(monkeypatch, tmp_path, container_root, served):
+    """Every caller goes through the manager, ``import --keep-host`` and ``gateway migrate`` included."""
+    live = tmp_path / "live-scandir"  # stand-in for /run/hermes-service
+    (live / "gateway-default").mkdir(parents=True)
+    monkeypatch.setattr(sm, "S6_DYNAMIC_SCANDIR", live)
     monkeypatch.setenv("HERMES_HOME", str(container_root if served else tmp_path / "foreign"))
+    calls: list[str] = []
 
-    assert container_boot.main() == 0
-    assert calls == ([tmp_path / "live-scandir"] if served else [])
+    def fake_s6(cmd, *args, **kwargs):
+        calls.append(cmd)
+        return type("Done", (), {"returncode": 0, "stderr": "", "stdout": "true"})()
+
+    monkeypatch.setattr(sm.S6ServiceManager, "_s6", staticmethod(fake_s6))
+    monkeypatch.setattr(sm, "_write_gateway_desired_state", lambda *args: None)
+    manager = sm.S6ServiceManager()
+    assert manager.scandir == live  # must hold before anything is allowed to write
+
+    assert manager.is_running("gateway-default") is served
+    writes = [lambda: manager.start("gateway-default"), lambda: manager.restart("gateway-default"),
+              lambda: manager.register_profile_gateway("coder"),
+              lambda: manager.unregister_profile_gateway("default")]
+    if served:
+        writes[0]()
+        assert calls == ["s6-svstat", "s6-svc"]
+        return
+    for write in writes + [lambda: manager.stop("gateway-default")]:
+        with pytest.raises(sm.S6Error):
+            write()
+    assert calls == []
+    assert sorted(p.name for p in live.iterdir()) == ["gateway-default"]
