@@ -158,7 +158,7 @@ jobs:
           python-version: "3.14"
       - uses: ./.github/actions/retry
         with:
-          command: pip install pyyaml==6.0.3
+          command: pip install ruamel.yaml==0.18.16
       - id: app-token
         if: ${{ !inputs.dry_run }}
         uses: &app-token ./.github/actions/get-app-token
