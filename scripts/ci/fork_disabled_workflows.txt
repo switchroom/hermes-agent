@@ -24,6 +24,7 @@ desktop-release-win32-bundle.yml
 docker-preview.yml
 docker.yml
 docs-search-monitor.yml
+flake-watchdog.yml
 install-e2e-macos-bundled.yml
 install-e2e-macos-run.yml
 install-e2e-red.yml

@@ -233,7 +233,7 @@ _TURNS_DONE = threading.Event()
 
 def watch_worker_task(frame, stop):
     context = json.loads(frame['policy'].get('kanban_json') or 'null')
-    if context is not None:
+    if context is not None and context.get('db'):
         _watch_submitter(Path(context['db']), context['run_id'], stop=stop)
 
 
