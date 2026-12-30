@@ -62,7 +62,10 @@ stays visible when sessions are hidden. Sessions appear only in Chats; other glo
 use that space, and returning to Chats preserves your sidebar visibility preference.
 
 Enabled plugins that contribute pages appear beneath Routines in the rail.
-Select a page to open it; use the Plugins tab in Capabilities to manage plugin settings. Pinned chats
+Select a page to open it; when you return to Chats you land back in the conversation you left,
+on the same machine and agent. If you were working in a split or a stacked tab, Chats brings that
+conversation back to the front for as long as its tab is open; a tab you closed stays closed, and
+choosing a different chat replaces it. Use the Plugins tab in Capabilities to manage plugin settings. Pinned chats
 live in Pinned and are not duplicated under their agents; pinned rows show the agent name, while
 rows under an agent show age.
 Drag the line under Pinned (or focus it and use the arrow keys, Home and End) to give Pinned more or
@@ -340,6 +343,8 @@ desktop:
 Changing any of these values invalidates only that agent's disk-discovery cache and starts a policy-compliant refresh. **Hide from sidebar** remains a separate per-item curation action.
 
 With **Group by → Projects**, each project row previews its three most recent sessions. A project with more ends in a **Show all N sessions** row that expands the rest in place; the sidebar menu's **Show all sessions** toggle removes the preview cap for every project at once.
+
+In Advanced mode, a new chat's composer carries a **project tab** on its top-left edge. It shows the project and folder the chat will start in. Open it to search your projects, create one (name and folder), open a folder (which joins the project that already holds it, or makes a new one named after it), or choose **No project**. The list, and the folders you browse, are those of the machine and agent the chat is for. Choosing keeps the message you were writing. The tab leaves with the first message: it never moves a chat that has started. It sets where the agent starts working, not what it may reach. Use approvals or a sandboxed terminal backend for that.
 
 To reorder projects, drag a project row onto another, or use **Move up** / **Move down** in the project's menu. The order is saved per agent.
 
@@ -1120,7 +1125,7 @@ clearing the entry — the latch resets and the next boot dials fresh.
 
 The build downloads the Electron runtime (~114&nbsp;MB) from `github.com/electron/electron/releases`. If the installer hangs on the **Build desktop app** step with the live output repeating `retrying attempt=…`, GitHub is being blocked or throttled on your network (firewall, proxy, or region).
 
-The build does not fall back to a mirror on its own and does not retry a failed download: a build that fails for any reason leaves the previous app untouched (stage-and-swap, see [Updating](../getting-started/updating.md#what-happens-during-an-update)), the update itself fails, and `hermes desktop --build-only --force-build` (or the next `hermes update`) runs the build again. If the failure was a corrupt cached Electron zip, delete it from `@electron/get`'s cache (`~/.cache/electron/` on Linux, `~/Library/Caches/electron/` on macOS, `%LOCALAPPDATA%\electron\Cache` on Windows) before rebuilding. `@electron/get` SHASUM-checks every download, but the checksums come from the same host, so a mirror you point it at is trusted for both.
+The build does not fall back to a mirror on its own and does not retry a failed download: a build that fails for any reason leaves the previous app untouched (stage-and-swap, see [Updating](../getting-started/updating.md#what-happens-during-an-update)), the update itself fails, and `hermes desktop --build-only --force-build` (or the next `hermes update`) runs the build again. If the failure was a corrupt cached Electron zip, delete it from `@electron/get`'s cache (`~/.cache/electron/` on Linux, `~/Library/Caches/electron/` on macOS, `%LOCALAPPDATA%\electron\Cache` on Windows) before rebuilding. The Electron zip is checked against the SHA-256 list inside the lock-pinned `electron` npm package, so a mirror has to serve the original release files. If yours serves its own Electron build on purpose, set `electron_use_remote_checksums=1` (lower case) as well: the checksums then come from the mirror, which is trusted for both.
 
 To **use a mirror** (e.g. a corporate one, or `npmmirror.com`, the de-facto Electron community mirror), set `ELECTRON_MIRROR` before installing or rebuild manually — the build honors it and never overrides one you've set:
 
