@@ -174,18 +174,26 @@ def _require_ancestor(repo: Path, parent: str, head: str | None) -> None:
 
 
 def trusted_parents(repo: Path, upstream_ref: str | None, base: str, head: str | None) -> tuple[str, ...]:
-    """The upstream merge-base is derived from a ref the caller fetched, never named by the change
-    under test, and it must precede the head (``head`` as given on the command line)."""
+    """The upstream merge-bases are derived from a ref the caller fetched, never named by the change
+    under test, and they must precede the head (``head`` as given on the command line).
+
+    Two of them: what Nous had when the fork last synced (merge-base with ``base``), and what the
+    head carries now (merge-base with ``head``). On a sync the second is the new cutoff, so a file
+    byte-identical to it is not the fork's growth. On any other change the two are the same."""
     if not upstream_ref:
         return ()
     tip = gitio.resolve_rev(repo, upstream_ref)
-    proc = subprocess.run(["git", "merge-base", tip, base], cwd=repo, capture_output=True,
-                          text=True, stdin=subprocess.DEVNULL, timeout=60, check=False)
-    if proc.returncode != 0 or not proc.stdout.strip():
-        raise RuntimeError(f"no merge-base between {upstream_ref} and the base")
-    parent = proc.stdout.strip()
-    _require_ancestor(repo, parent, head)
-    return (parent,)
+    parents: list[str] = []
+    for side, rev in (("base", base), ("head", head or "HEAD")):
+        proc = subprocess.run(["git", "merge-base", tip, rev], cwd=repo, capture_output=True,
+                              text=True, stdin=subprocess.DEVNULL, timeout=60, check=False)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            raise RuntimeError(f"no merge-base between {upstream_ref} and the {side}")
+        parent = proc.stdout.strip()
+        _require_ancestor(repo, parent, head)
+        if parent not in parents:
+            parents.append(parent)
+    return tuple(parents)
 
 
 def main(argv: list[str] | None = None) -> int:
