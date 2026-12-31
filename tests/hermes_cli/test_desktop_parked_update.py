@@ -31,7 +31,9 @@ def _pack(root, base, tag):
     dist = resources / "app.asar.unpacked" / "dist"
     dist.mkdir(parents=True)
     (dist / "index.html").write_text(tag, encoding="utf-8")
-    shutil.copy2("/bin/sleep", base / "linux-unpacked" / "hermes")  # a real program living in the build tree
+    # A real program living in the build tree. bash, not sleep: a uutils /bin/sleep is a multi-call binary that
+    # exits at once when copied under another name.
+    shutil.copy2(shutil.which("bash"), base / "linux-unpacked" / "hermes")
     (resources / "install-stamp.json").write_text(json.dumps({"commit": tag}), encoding="utf-8")
     stamp_product(root, "desktop", dist)
 
@@ -43,7 +45,8 @@ def _installed(desktop_dir):
 
 @pytest.fixture
 def parked_under_running_desktop(desktop_dir):
-    app = subprocess.Popen([str(desktop_dir / "release" / "linux-unpacked" / "hermes"), "120"])
+    exe = desktop_dir / "release" / "linux-unpacked" / "hermes"
+    app = subprocess.Popen([str(exe), "-c", "read"], stdin=subprocess.PIPE)  # waits until killed
     try:
         wait_until(lambda: os.readlink(f"/proc/{app.pid}/exe").endswith("/hermes"), timeout=10)
         staging = main_desktop._desktop_staging_dir(desktop_dir)
