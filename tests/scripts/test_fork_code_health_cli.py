@@ -38,7 +38,7 @@ def test_cli_two_parent_intersection_credits_inherited_occurrences_once(tmp_path
 
 
 def test_sync_merge_trusts_the_new_upstream_cutoff_but_not_fork_edits(tmp_path, capsys):
-    repo, root = _ratchet_repo(tmp_path)
+    repo, _root = _ratchet_repo(tmp_path)
     old = _commit(repo, {"pkg/common.py": _SWALLOW})
     _git(repo, "checkout", "-q", "-b", "upstream", old)
     cutoff = _commit(repo, {"pkg/nous.py": _SWALLOW})
