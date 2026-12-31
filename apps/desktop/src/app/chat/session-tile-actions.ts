@@ -48,7 +48,7 @@ import { clearSessionTodos } from '@/store/todos'
 import type { SessionInfo } from '@/types/hermes'
 
 import type { GatewayRequester } from '../contrib/types'
-import { uploadComposerAttachment } from '../session/hooks/use-prompt-actions'
+import { needsStaging, uploadComposerAttachment } from '../session/hooks/use-prompt-actions'
 import { isStaleTargetError } from '../session/hooks/use-prompt-actions'
 import {
   applyBranchVisibility,
@@ -239,7 +239,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
   }, [])
 
   // Tile-side attachment staging: same upload rules as the primary submit
-  // (skip synced/pathless, byte-upload files+images), against the tile scope.
+  // (`needsStaging`, byte-upload files+images), against the tile scope.
   const syncAttachmentsForSubmit = useCallback(
     async (
       sessionId: string,
@@ -258,7 +258,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
       }
 
       for (const attachment of attachments) {
-        if (!attachment.path || attachment.attachedSessionId === liveSessionId) {
+        if (!needsStaging(attachment, liveSessionId)) {
           synced.push(attachment)
 
           continue
@@ -418,7 +418,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
       )
 
       if (stopHoldNotStored(reply)) {
-        notify({ kind: 'warning', message: copy.stopHoldNotStored })
+        notify({ kind: 'warning', durationMs: 0, message: copy.stopHoldNotStored })
       }
 
       // A new send while the Stop was pending owns the tile now: leave its panels.
@@ -833,7 +833,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
 
       if (!plan) {
         // The edited turn moved while the confirm was open: nothing was sent.
-        notify({ kind: 'warning', message: copy.editFailed })
+        notify({ kind: 'warning', durationMs: 0, message: copy.editFailed })
 
         return
       }
@@ -877,7 +877,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
         }))
 
         if (!isDeepTruncateRefusal(err) || plan.confirmDeepTruncate) {
-          notifyError(err, copy.editFailed)
+          notifyError(err, copy.editFailed, { durationMs: 0 })
         } else if ((await confirmDeep()) && runtimeIdRef.current === sessionId) {
           // Re-run from the top: the session is re-read and re-validated after this wait. The answer
           // belongs to this runtime: a rebind during the dialog drops it.
