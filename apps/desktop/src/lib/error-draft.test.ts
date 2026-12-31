@@ -145,7 +145,8 @@ it.each([
   const start = performance.now()
   draft(text)
   const took = performance.now() - start
-  expect(took).toBeLessThan(50)
+  // Runaway backtracking takes seconds. `a://` alone costs over 100 ms on a hosted runner.
+  expect(took).toBeLessThan(500)
 })
 
 it('cannot attach a file or run a command', () => {
