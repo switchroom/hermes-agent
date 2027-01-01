@@ -24,6 +24,10 @@ from tests.hermes_cli import test_local_download_jobs
 
 client = test_local_download_jobs.client
 
+# Copied under the engine's name. A uutils sleep is one multi-call binary that picks its tool from that name and
+# exits at once; where it is the default (Ubuntu 26.04), the GNU one is installed as gnusleep.
+REAL_SLEEP = shutil.which("gnusleep") or shutil.which("sleep")
+
 
 @pytest.fixture
 def runtime_env(tmp_path, monkeypatch):
@@ -250,7 +254,7 @@ def test_an_engine_another_live_hermes_runs_is_refused_before_the_download(repin
     from hermes_cli.local_runtime import supervisor
 
     write_config(repinned.store, 18555, 2)
-    shutil.copy(shutil.which("sleep"), repinned.binary)
+    shutil.copy(REAL_SLEEP, repinned.binary)
     record_engine_facts(repinned.store, repinned.version)
     owner = subprocess.Popen(
         [sys.executable, "-c", RECORD_A_SERVER, str(repinned.binary), str(supervisor.state_path())],
@@ -350,7 +354,7 @@ def real_servers(repinned, monkeypatch):
 
     def install_binary(digest):
         repinned.binary.unlink()  # a running copy keeps its own inode
-        shutil.copy(shutil.which("sleep"), repinned.binary)
+        shutil.copy(REAL_SLEEP, repinned.binary)
         record_engine_facts(repinned.store, repinned.version, digest)
 
     servers = []
