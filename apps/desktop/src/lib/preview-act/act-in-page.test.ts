@@ -1755,7 +1755,8 @@ describe('a field and its own label', () => {
       expect(JSON.stringify(told)).toContain('filled')
       expect(JSON.stringify(told).toLowerCase()).not.toMatch(/tr0u|b4dor/)
     }
-  })
+    // The 1,990-node label has taken 37s on a hosted runner.
+  }, 120_000)
 })
 
 describe('scrolled controls', () => {

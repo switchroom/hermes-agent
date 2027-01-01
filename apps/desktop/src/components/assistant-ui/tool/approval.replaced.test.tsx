@@ -119,6 +119,8 @@ describe.each([
   })
 
   it('takes no Enter, Escape or click until it alone has been in view, then takes a fresh one', async () => {
+    // Stamped before the pause can start: a stamp taken once A is seen gone is late.
+    const alone = performance.now()
     settle('A')
     expect([press('Enter'), press('Escape')], 'the shortcuts reached the chat behind the card').toEqual([true, true])
     releaseApprovalKey()
@@ -127,7 +129,6 @@ describe.each([
     expect(card('B')!.hasAttribute('inert')).toBe(true)
 
     await waitFor(() => expect(card('A')).toBeNull())
-    const alone = performance.now()
     press('Enter')
     releaseApprovalKey()
     fireEvent.click(run('B'))

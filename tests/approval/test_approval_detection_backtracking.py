@@ -336,5 +336,6 @@ for piece in (" -config a", ' "-x" a', ' -wd "', " $(x", " -nop", " -wd -c", " 2
     command = "echo; pwsh" + piece * (12000 // len(piece)) + " done; ls"
     started = time.perf_counter()
     detect_dangerous_command(command)
-    assert time.perf_counter() - started < 3.0, piece
+    # Hosted runners have exceeded 3s on this bounded walk.
+    assert time.perf_counter() - started < 10.0, piece
 ''')

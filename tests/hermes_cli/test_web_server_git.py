@@ -475,7 +475,9 @@ def test_worktree_create_keeps_gits_real_error_instead_of_asking_to_init(client,
     orphan.mkdir()
     (orphan / ".git").write_text(f"gitdir: {tmp_path}/moved/.git/worktrees/orphan\n", encoding="utf-8")
     broken = client.post("/api/git/worktree/create", json={"path": str(orphan), "name": "wt"})
-    assert broken.status_code == 400 and "not a git repository: " in broken.json()["detail"]
+    assert broken.status_code == 400
+    # Git versions word a moved repository differently.
+    assert any(said in broken.json()["detail"] for said in ("not a git repository: ", "gitfile does not point to a valid repository"))
 
     repo = tmp_path / "someone-elses"
     repo.mkdir()

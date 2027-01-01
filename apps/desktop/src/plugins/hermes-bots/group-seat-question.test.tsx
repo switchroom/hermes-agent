@@ -506,7 +506,8 @@ describe('a machine that was removed and added again, so its connection has a ne
     await send('private numbers')
     await settle()
     expect([asks(), got()]).toEqual(expected)
-    expect(copyOn('again').includes('private')).toBe(expected[1].includes('again/support'))
+    // The machine's copy can be written after the replies have settled.
+    await waitFor(() => expect(copyOn('again').includes('private')).toBe(expected[1].includes('again/support')))
   })
 
   it.each([['no machine id', [HOME, noId(OLD)], 2], ['no stored member', [HOME, LEGAL], 3]] as const)('one tick in Manage members repairs it: %s', async (_case, members, count) => {
