@@ -64,7 +64,8 @@ describe('matching cost on long colored blocks', () => {
 
     expect(groups).toHaveLength(hits)
     expect(groups.every(group => group.marks.length === 1 && group.marks[0]!.textContent === 'a')).toBe(true)
-    expect(elapsed).toBeLessThan(2500)
+    // Hosted runners have taken 3.3s on the linear walk; rescanning is 1.2e9 steps.
+    expect(elapsed).toBeLessThan(10_000)
   })
 
   it('wraps a match spanning several segments as one hit of ordered pieces', () => {

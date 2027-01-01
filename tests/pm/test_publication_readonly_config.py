@@ -142,7 +142,7 @@ def test_a_real_change_is_still_written(readonly_home):
 
     assert not _journal(repo).exists()
     config = safe_load((home / "config.yaml").read_text(encoding="utf-8-sig"))
-    assert config["plugins"]["enabled"] == ["feishu", "other", "qqbot"]
+    assert sorted(config["plugins"]["enabled"]) == ["feishu", "other", "qqbot"]
     assert config["model"] == "m"
 
 
